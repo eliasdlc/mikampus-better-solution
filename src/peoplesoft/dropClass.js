@@ -1,3 +1,4 @@
+import { assertNoConsentGate } from './consentGate.js';
 import { DROP_URL } from './constants.js';
 import { splitCourseCode, courseCodeToString } from '../shared/courseCode.ts';
 import { knownSubjects } from './browseCatalog.js';
@@ -116,6 +117,9 @@ export async function dropClass(page, { term, courseCode, classNbr, onStep = () 
   if (!confirmation.hasFinish || !confirmation.classes.some((label) => label.includes(option.classNbr))) {
     throw new Error('PeopleSoft no confirmó la misma materia; no se ejecutó la baja');
   }
+  // mikampus no acepta términos ni declaraciones por nadie: si la confirmación
+  // trae alguno, la baja no se hace (src/peoplesoft/consentGate.js).
+  await assertNoConsentGate(frame);
 
   onStep(`confirmando la baja de ${courseCode}…`);
   // Único click destructivo. El endpoint solo llega acá después de que la UI

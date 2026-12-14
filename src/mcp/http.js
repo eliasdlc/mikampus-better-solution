@@ -10,26 +10,39 @@ import { configureRuntimePaths } from '../paths.js';
 // Es un proceso propio y no una ruta del Express del agente, por la misma razón
 // que stdio.js: los datos contestan aunque el agente esté apagado.
 //
-// Solo lectura, sin excepción. El carril de acción pide un código que llega al
-// teléfono, pero un cliente remoto no es el lugar donde se decide una baja: si
-// el proceso arranca con --allow-actions, se niega a escuchar. actions.js no se
-// importa en ningún camino de este archivo.
+// Dos carriles, elegidos por el token con que llega cada petición:
+//
+//   MIKAMPUS_MCP_TOKEN        solo lectura. Es el de siempre y sigue igual.
+//   MIKAMPUS_MCP_WRITE_TOKEN  lectura más las herramientas de escritura de
+//                             src/mcp/write.js. Opcional: sin él, este proceso
+//                             es de solo lectura como antes.
+//
+// La escritura no la hace este proceso: write.js le pide al agente, que es el
+// dueño de la sesión del portal (src/writeLane.js), y cada escritura exige un
+// preview y un confirmToken atado a ese contenido. La conexión a la base de
+// este proceso sigue siendo readOnly + query_only en los dos carriles.
+//
+// El carril de acción viejo (propose/confirm con código por push) sigue sin
+// servirse por HTTP: con --allow-actions el proceso no arranca, y actions.js
+// no se importa en ningún camino de este archivo.
 //
 // A diferencia de stdio.js, no carga el .env: ahí viven la contraseña del portal
-// y la llave del vault, y el carril de lectura no necesita ninguna. Un proceso
+// y la llave del vault, y ningún carril de este proceso las necesita. Un proceso
 // que atiende peticiones de afuera no debería tenerlas en su entorno.
 //
 // Tres cierres antes de que una petición toque una herramienta:
 //   1. escucha solo en loopback (127.0.0.1 por defecto);
-//   2. exige un bearer token propio (MIKAMPUS_MCP_TOKEN, 32 caracteres o más),
-//      comparado en tiempo constante;
-//   3. solo POST /mcp, con el cuerpo limitado a 1 MiB.
+//   2. exige un bearer token (32 caracteres o más), comparado en tiempo
+//      constante, y el de escritura tiene que ser distinto del de lectura;
+//   3. solo POST /mcp, con el cuerpo limitado a 1 MiB en lectura y a 48 MiB
+//      en escritura, donde viajan archivos en base64.
 // Sin estado: cada petición arma su servidor y su transporte, así no hay sesión
 // que se quede colgada si el gateway se reinicia.
 
 export const DEFAULT_HOST = '127.0.0.1';
 export const DEFAULT_PORT = 8793;
 export const MAX_BODY = 1 << 20;
+export const MAX_WRITE_BODY = 48 << 20;
 export const MIN_TOKEN_LENGTH = 32;
 
 function digest(value) {
@@ -48,13 +61,13 @@ function plain(res, status, body, headers = {}) {
   res.end(body);
 }
 
-function readBody(req) {
+function readBody(req, limit) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
     req.on('data', (chunk) => {
       size += chunk.length;
-      if (size > MAX_BODY) {
+      if (size > limit) {
         reject(Object.assign(new Error('body too large'), { status: 413 }));
         req.destroy();
         return;
@@ -66,29 +79,41 @@ function readBody(req) {
   });
 }
 
-export async function createHandler({ token, now } = {}) {
+export async function createHandler({ token, writeToken = null, now } = {}) {
   if (typeof token !== 'string' || token.length < MIN_TOKEN_LENGTH) {
     throw new Error(`MIKAMPUS_MCP_TOKEN falta o tiene menos de ${MIN_TOKEN_LENGTH} caracteres`);
   }
+  if (writeToken != null) {
+    if (typeof writeToken !== 'string' || writeToken.length < MIN_TOKEN_LENGTH) {
+      throw new Error(`MIKAMPUS_MCP_WRITE_TOKEN tiene menos de ${MIN_TOKEN_LENGTH} caracteres`);
+    }
+    // Si fueran iguales, todo cliente de lectura sería de escritura.
+    if (writeToken === token) throw new Error('MIKAMPUS_MCP_WRITE_TOKEN tiene que ser distinto de MIKAMPUS_MCP_TOKEN');
+  }
   const { StreamableHTTPServerTransport } = await import('@modelcontextprotocol/sdk/server/streamableHttp.js');
-  const { createMcpServer } = await import('./server.js');
+  const { createMcpServer, registerWrites } = await import('./server.js');
 
   return async function handle(req, res) {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (url.pathname !== '/mcp') return plain(res, 404, 'not found');
-    if (!tokenMatches(token, req.headers.authorization)) return plain(res, 401, 'unauthorized');
+    // Se comparan los dos siempre, para que el tiempo no diga cuál coincidió.
+    const isRead = tokenMatches(token, req.headers.authorization);
+    const isWrite = writeToken != null && tokenMatches(writeToken, req.headers.authorization);
+    if (!isRead && !isWrite) return plain(res, 401, 'unauthorized');
     if (req.method !== 'POST') return plain(res, 405, 'only POST', { allow: 'POST' });
-    if (Number(req.headers['content-length'] ?? '0') > MAX_BODY) return plain(res, 413, 'body too large');
+    const limit = isWrite ? MAX_WRITE_BODY : MAX_BODY;
+    if (Number(req.headers['content-length'] ?? '0') > limit) return plain(res, 413, 'body too large');
 
     let parsed;
     try {
-      const body = await readBody(req);
+      const body = await readBody(req, limit);
       parsed = JSON.parse(body.toString('utf8'));
     } catch (error) {
       return plain(res, error.status ?? 400, error.status ? error.message : 'invalid JSON');
     }
 
-    const server = createMcpServer(now ? { now } : {});
+    const server = createMcpServer({ allowWrites: isWrite, ...(now ? { now } : {}) });
+    if (isWrite) await registerWrites(server);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => {
       transport.close();
@@ -106,10 +131,10 @@ export async function createHandler({ token, now } = {}) {
 
 export async function start({ env = process.env, argv = process.argv } = {}) {
   if (argv.includes('--allow-actions') || env.MIKAMPUS_MCP_ACTIONS === 'on') {
-    throw new Error('mikampus-mcp-http es solo lectura: el carril de acción no se sirve por HTTP');
+    throw new Error('mikampus-mcp-http es solo lectura en el carril de acción: propose/confirm no se sirve por HTTP (la escritura va con MIKAMPUS_MCP_WRITE_TOKEN)');
   }
   configureRuntimePaths();
-  const handle = await createHandler({ token: env.MIKAMPUS_MCP_TOKEN });
+  const handle = await createHandler({ token: env.MIKAMPUS_MCP_TOKEN, writeToken: env.MIKAMPUS_MCP_WRITE_TOKEN || null });
   const host = env.MIKAMPUS_MCP_HOST || DEFAULT_HOST;
   const port = Number(env.MIKAMPUS_MCP_PORT || DEFAULT_PORT);
   const server = http.createServer((req, res) => {
@@ -123,7 +148,9 @@ export async function start({ env = process.env, argv = process.argv } = {}) {
   });
   // stdout no es protocolo acá, pero la vida del proceso va a stderr igual que
   // en stdio.js, para que el journal la lea en el mismo lugar.
-  process.stderr.write(`mikampus-mcp-http listo en http://${host}:${port}/mcp (solo lectura)\n`);
+  process.stderr.write(
+    `mikampus-mcp-http listo en http://${host}:${port}/mcp (${env.MIKAMPUS_MCP_WRITE_TOKEN ? 'lectura, y escritura con su token' : 'solo lectura'})\n`
+  );
   return server;
 }
 

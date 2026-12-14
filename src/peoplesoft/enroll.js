@@ -1,4 +1,5 @@
 import { CART_URL, CONTENT_FRAME_NAME } from './constants.js';
+import { consentGateIn } from './consentGate.js';
 
 function contentFrame(page) {
   return page.frame({ name: CONTENT_FRAME_NAME }) || page.mainFrame();
@@ -38,6 +39,12 @@ export async function finishPreparedEnrollment(page) {
   if ((await step2Button.count()) === 0) {
     return { ok: false, reason: 'not-prepared', results: [] };
   }
+  // Si la confirmación pide aceptar términos, una declaración o un pago, no hay
+  // clic final (src/peoplesoft/consentGate.js). Se devuelve como rechazo y no
+  // como excepción: así el audit log dice que el submit NO salió, en vez del
+  // "no se sabe" de un error a mitad de camino.
+  const gate = await consentGateIn(contentFrame(page));
+  if (gate) return { ok: false, reason: gate, results: [] };
   await step2Button.click();
   await page.waitForTimeout(7000);
 

@@ -58,6 +58,7 @@ import {
 import * as plans from './plans.js';
 import * as goals from './goals.js';
 import * as scheduler from './scheduler.js';
+import { createWriteLaneRouter } from './writeLane.js';
 import { startCatalogCron, stopCatalogCron } from './cron.js';
 import { readEnrollmentWindows, syncEnrollmentWindows } from './peoplesoft/enrollmentWindows.js';
 import { dropClass } from './peoplesoft/dropClass.js';
@@ -82,6 +83,11 @@ import { setReminderSettings, reminderStatus, startClassReminders, stopClassRemi
 
 const DIST_DIR = resourcePath('public', 'dist');
 const app = express();
+// El carril de escritura del MCP va ANTES del parser global (sus archivos
+// viajan en base64 y pasan el tope de 100 kB) y de la sesión de la web: tiene
+// su propio cierre, loopback más el token del agente, sin cookie
+// (src/writeLane.js).
+app.use('/api/agente', createWriteLaneRouter());
 app.use(express.json());
 app.use(express.static(DIST_DIR));
 

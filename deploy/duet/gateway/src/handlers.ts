@@ -5,8 +5,10 @@
 // grants a token only to the GitHub login in ALLOWED_GITHUB_LOGIN. With that token,
 // POST /mcp is forwarded through a Workers VPC service over a Cloudflare Tunnel with
 // no public hostname to `src/mcp/http.js` on the owner's server, which asks for its own
-// bearer token (ORIGIN_TOKEN). Nothing here can change the portal: the HTTP origin
-// refuses to start with the action lane (deploy/duet/README.md).
+// bearer token (ORIGIN_TOKEN). The same code deploys twice: the read-only connector,
+// and with LANE "write" a second Worker whose ORIGIN_TOKEN is the origin's write token,
+// so a client that should only read never holds a token that writes
+// (deploy/duet/README.md).
 
 import type { AuthRequest, OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 
@@ -19,6 +21,19 @@ export interface Env {
   GITHUB_CLIENT_SECRET: string;
   ORIGIN_TOKEN: string;
   ALLOWED_GITHUB_ID: string; // the numeric GitHub user id, which survives a login rename
+  // "write" for the second deploy (wrangler.write.example.jsonc), whose ORIGIN_TOKEN is
+  // the origin's MIKAMPUS_MCP_WRITE_TOKEN. Anything else is the read-only connector.
+  LANE?: string;
+}
+
+export function isWriteLane(env: Pick<Env, "LANE">): boolean {
+  return (env.LANE ?? "").trim() === "write";
+}
+
+// Files travel base64 inside a tool call on the write lane, so its cap matches the
+// origin's MAX_WRITE_BODY in src/mcp/http.js.
+export function maxBody(env: Pick<Env, "LANE">): number {
+  return isWriteLane(env) ? MAX_WRITE_BODY : MAX_BODY;
 }
 
 export interface Props {
@@ -28,6 +43,7 @@ export interface Props {
 
 export const ORIGIN_URL = "http://127.0.0.1:8793/mcp";
 export const MAX_BODY = 1 << 20;
+export const MAX_WRITE_BODY = 48 << 20;
 const PASS_THROUGH = ["content-type", "accept", "mcp-session-id", "mcp-protocol-version"];
 
 // Tokens go only to Claude's own OAuth callback, so a client registered by someone
@@ -71,12 +87,13 @@ export const mcpHandler = {
     if (request.method !== "POST") {
       return text(405, "only POST", { allow: "POST" });
     }
+    const limit = maxBody(env);
     const declared = Number(request.headers.get("content-length") ?? "0");
-    if (declared > MAX_BODY) {
+    if (declared > limit) {
       return text(413, "body too large");
     }
     const body = await request.arrayBuffer();
-    if (body.byteLength > MAX_BODY) {
+    if (body.byteLength > limit) {
       return text(413, "body too large");
     }
     const headers = new Headers({ authorization: `Bearer ${env.ORIGIN_TOKEN}` });
@@ -107,12 +124,15 @@ function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
 
-function consentPage(clientName: string, redirectHost: string, handle: string): string {
+function consentPage(clientName: string, redirectHost: string, handle: string, write = false): string {
+  const asks = write
+    ? `pide leer tus datos académicos de mikampus <strong>y escribir en tu nombre</strong>: entregas y foros de la PVA, mensajes a profesores, el carrito, la inscripción y las bajas de MiCampus. Cada escritura muestra antes un preview y solo se ejecuta con tu sí a ese preview.`
+    : `pide leer tus datos académicos de mikampus: expediente, horario, notas y el aula de la PVA, solo lectura. No puede cambiar nada en el portal.`;
   return `<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>mikampus</title>
 <body style="font:16px system-ui;max-width:32rem;margin:3rem auto;padding:0 1rem">
-<h1 style="font-size:1.25rem">mikampus</h1>
-<p><strong>${escapeHtml(clientName)}</strong> pide leer tus datos académicos de mikampus: expediente, horario, notas y el aula de la PVA, solo lectura. No puede cambiar nada en el portal.</p>
+<h1 style="font-size:1.25rem">mikampus${write ? " (escritura)" : ""}</h1>
+<p><strong>${escapeHtml(clientName)}</strong> ${asks}</p>
 <p>El acceso se entrega a <strong>${escapeHtml(redirectHost)}</strong>. Si no es claude.ai o claude.com, cancela.</p>
 <p>Solo la cuenta de GitHub del dueño de este servidor puede aprobarlo.</p>
 <form method="post" action="/authorize">
@@ -157,7 +177,7 @@ export const authHandler = {
         const consent = await oauth.beginConsent(authReq);
         const headers = new Headers(consent.headers);
         headers.set("content-type", "text/html; charset=utf-8");
-        return new Response(consentPage(described.clientName, described.redirectHost, consent.handle), { headers });
+        return new Response(consentPage(described.clientName, described.redirectHost, consent.handle, isWriteLane(env)), { headers });
       }
       if (url.pathname === "/authorize" && request.method === "POST") {
         const form = await request.clone().formData();

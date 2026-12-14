@@ -127,16 +127,19 @@ export async function pvaClient({ fetchImpl } = {}) {
  * forma de preguntar si un token sigue vivo, el `errorcode` de la siguiente
  * llamada es la única señal (MAPA §"Estados que el cliente debe distinguir").
  */
-export async function callPva(wsfunction, args = {}, { fetchImpl } = {}) {
+// `once` lo pasan las escrituras: sin reintento por error transitorio. El
+// reintento por token vencido sí queda, porque un token rechazado es una
+// petición que el servidor no procesó.
+export async function callPva(wsfunction, args = {}, { fetchImpl, once = false } = {}) {
   const client = await pvaClient({ fetchImpl });
   try {
-    return await client.call(wsfunction, args);
+    return await client.call(wsfunction, args, { once });
   } catch (err) {
     if (err?.kind !== 'token') throw err;
     forgetPvaToken();
     cached = null;
     const retryClient = await pvaClient({ fetchImpl });
-    return retryClient.call(wsfunction, args);
+    return retryClient.call(wsfunction, args, { once });
   }
 }
 

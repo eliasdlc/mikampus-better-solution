@@ -284,7 +284,11 @@ export function createMoodleClient({
    * un desempaquetador único no cubre los tres, así que desempaqueta el que
    * llama, que sabe qué pidió.
    */
-  async function call(wsfunction, args = {}) {
+  // `once` es para las escrituras: un 5xx o un corte después de que el servidor
+  // procesó la petición, reintentado, publica dos veces el mismo mensaje. Una
+  // escritura se intenta una vez y lo que pase se reporta tal cual.
+  async function call(wsfunction, args = {}, { once = false } = {}) {
+    const attemptsAllowed = once ? 1 : maxAttempts;
     if (catalog && !catalog.has(wsfunction)) {
       throw new MoodleError(`${wsfunction}: esta instancia no expone la función a este token`, {
         kind: 'capability',
@@ -293,11 +297,11 @@ export function createMoodleClient({
     }
     return limit(async () => {
       let last;
-      for (let attemptNumber = 1; attemptNumber <= maxAttempts; attemptNumber += 1) {
+      for (let attemptNumber = 1; attemptNumber <= attemptsAllowed; attemptNumber += 1) {
         try {
           return await attempt(wsfunction, args, attemptNumber);
         } catch (err) {
-          if (!(err instanceof MoodleError) || !err.retryable || attemptNumber === maxAttempts) throw err;
+          if (!(err instanceof MoodleError) || !err.retryable || attemptNumber === attemptsAllowed) throw err;
           last = err;
           await sleep(retryDelay(attemptNumber, err.retryAfter, { baseDelayMs, maxDelayMs, random }));
         }
