@@ -25,6 +25,7 @@ const {
   deriveSubmissionState,
   readAssignments,
 } = await import('../src/moodle/assignments.js');
+const { MoodleError } = await import('../src/moodle/client.js');
 
 const fixture = async (name) => JSON.parse(await readFile(`fixtures/${name}`, 'utf8'));
 const siteInfo = await fixture('pva-site-info.json');
@@ -175,6 +176,26 @@ try {
       'una tarea vencida, cerrada y calificada ya no cambia: no se vuelve a preguntar nunca'
     );
     db.prepare('UPDATE pva_assignment SET cutoffdate = NULL WHERE assignment_id = 900001').run();
+
+    // Un cmid que Moodle ya declaró inaccesible no se vuelve a pedir, aunque la
+    // tarea siga sin calificar y con el estado vencido: la respuesta va a ser
+    // "No access rights in module context" siempre. Vale con course_id 0 (el
+    // warning sin curso atribuible) y con el curso real.
+    const cmid = db.prepare('SELECT cmid FROM pva_assignment WHERE assignment_id = 900006').get().cmid;
+    db.prepare("UPDATE pva_submission SET fetched_at = 0, grading_status = 'notgraded' WHERE assignment_id = 900006").run();
+    assert.ok(assignmentsNeedingStatus(USER, { now: AHORA }).includes(900006), 'sin warning, la tarea vencida entra');
+    for (const courseId of [0, 800101]) {
+      db.prepare(
+        `INSERT INTO pva_assignment_inaccessible (user_id, course_id, cmid, warningcode, message, fetched_at)
+         VALUES (?, ?, ?, '1', 'No access rights in module context', ?)`
+      ).run(USER, courseId, cmid, Math.floor(AHORA / 1000));
+      assert.equal(
+        assignmentsNeedingStatus(USER, { now: AHORA }).includes(900006),
+        false,
+        `un cmid inaccesible (course_id ${courseId}) no se pide aunque esté notgraded`
+      );
+      db.prepare('DELETE FROM pva_assignment_inaccessible WHERE user_id = ? AND cmid = ?').run(USER, cmid);
+    }
   }
 
   // ── El lote y sus fallos ──
@@ -198,13 +219,41 @@ try {
     db.prepare("UPDATE pva_submission SET fetched_at = 0 WHERE assignment_id IN (900001, 900006)").run();
     const status = await syncSubmissions(USER, {
       call: async (fn, args) => {
-        if (args.assignid === 900001) throw new Error('se cayó esa');
+        if (args.assignid === 900001) {
+          throw new MoodleError('No access rights in module context', {
+            kind: 'exception',
+            errorcode: 'nopermission',
+            wsfunction: fn,
+          });
+        }
         return notGraded;
       },
       now: AHORA,
     });
     assert.equal(status.failed, 1);
     assert.equal(status.saved, 1, 'la otra se guardó igual');
+    assert.deepEqual(
+      status.errors,
+      [{ assignmentId: 900001, cmid: 910001, errorcode: 'nopermission', message: 'No access rights in module context' }],
+      'el error de cada tarea se conserva con su id, cmid y errorcode'
+    );
+    const log = db
+      .prepare("SELECT status, detail FROM sync_log WHERE kind = 'pvaSubmissions' ORDER BY id DESC LIMIT 1")
+      .get();
+    assert.equal(log.status, 'ok', 'con una guardada el lote no es un fallo');
+    assert.equal(log.detail, '1 estado(s) al día, 1 con error: tarea 900001 (nopermission)', 'el sync_log dice cuál y por qué');
+
+    // Todo el lote falla: el log queda en error y el detalle sigue diciendo por qué.
+    db.prepare("UPDATE pva_submission SET fetched_at = 0 WHERE assignment_id IN (900001, 900006)").run();
+    const todo = await syncSubmissions(USER, {
+      call: async () => {
+        throw new Error('se cayó todo');
+      },
+      now: AHORA,
+    });
+    assert.equal(todo.saved, 0);
+    assert.equal(todo.failed, 2);
+    assert.match(todo.detail, /^0 estado\(s\) al día, 2 con error: tarea \d+ \(se cayó todo\)/);
   }
 
   // ── La lectura une tarea, entrega y nota ──

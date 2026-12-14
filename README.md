@@ -277,7 +277,13 @@ invento.
 | Plataforma | Herramientas |
 | --- | --- |
 | MiCampus (expediente) | `get_overview`, `get_cycle`, `get_schedule`, `get_academics`, `get_degree_progress`, `find_courses`, `suggest_load`, `get_blockers`, `get_upcoming`, `get_activity` |
-| PVA (el aula, Moodle) | `get_pva_courses`, `get_pva_due`, `get_pva_assignment`, `get_pva_grades`, `get_pva_announcements`, `get_pva_section`, `search_pva_files`, `get_pva_file` |
+| PVA (el aula, Moodle) | `get_pending`, `get_pva_news`, `get_pva_courses`, `get_pva_due`, `get_pva_assignment`, `get_pva_grades`, `get_pva_announcements`, `get_pva_forum`, `get_pva_section`, `search_pva_files`, `get_pva_file` |
+
+Para un recordatorio diario: `get_pending` (lo que vence y lo vencido sin hacer,
+con hora de Santo Domingo y enlace), `get_pva_news` (anuncios con su texto y lo
+nuevo del aula desde una fecha) y `get_cycle` (retiro, modificación y fechas del
+calendario académico). Las herramientas del aula aceptan `term`; sin él usan el
+ciclo que corre o, entre ciclos, el próximo, y lo dicen en el resumen.
 
 El recurso `mikampus://about` trae el glosario y la lista de lo que mikampus no
 sabe; conviene que el cliente lo cargue antes de la primera pregunta.

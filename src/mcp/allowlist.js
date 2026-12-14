@@ -165,6 +165,14 @@ export const READ_ALLOWLIST = {
     'contexturl', 'contexturl_name', 'cmid', 'course_id', 'instance_id', 'customdata_duedate',
     'created_at', 'read_remote', 'deleted_remote',
   ],
+  // Lo que el sync del aula detectó como nuevo. Es el registro de "qué cambió
+  // desde ayer" que pide un recordatorio diario; delivered_at y kino_at son
+  // estado de entrega de la app y no salen.
+  pva_alert: ['alert_id', 'user_id', 'kind', 'source', 'subject_key', 'course_id', 'title', 'url', 'occurred_at'],
+
+  // El calendario académico público de pucmm.edu.do: no es dato de la persona,
+  // y es la única fuente de las fechas de retiro, modificación y notas.
+  academic_calendar: ['event_id', 'title', 'starts_on', 'ends_on', 'url', 'source_url', 'fetched_at'],
 };
 
 // Nombres de columna que no pueden aparecer en una consulta del MCP ni siquiera

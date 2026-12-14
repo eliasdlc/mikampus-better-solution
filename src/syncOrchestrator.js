@@ -292,6 +292,12 @@ export const SOURCES = [
     invalidates: ['pva-assignments', 'dashboard'],
     async run({ userId }) {
       const result = await syncSubmissions(userId);
+      // syncSubmissions no tira cuando todo el lote falla (una tarea no tumba
+      // las demás), pero si NINGUNA salió bien la corrida es un fallo: sin el
+      // throw, sync_sources quedaba en 'ok', la frescura (que sale del sync_log
+      // en 'error') seguía vencida y el tick reintentaba cada minuto sin la
+      // espera de FAILURE_COOLDOWN_MS. Mismo criterio que el status del log.
+      if (result.failed && !result.saved) throw new Error(result.detail);
       return { detail: result.saved ? `${result.saved} entrega(s) al día` : 'nada que refrescar' };
     },
   },

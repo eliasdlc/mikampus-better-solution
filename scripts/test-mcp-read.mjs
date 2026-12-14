@@ -124,6 +124,56 @@ try {
   const kinds = blockers.payload.data.blockers.map((item) => item.kind);
   assert.ok(kinds.includes('cart_has_closed_sections'), 'una sección cerrada en el carrito es un freno');
   assert.ok(kinds.includes('enrollment_window_closing'), 'la ventana que cierra en dos días es un freno');
+
+  // ── Lo que falta de una materia inscrita es "no se sabe", con su porqué ──
+  assert.ok(
+    schedule.payload.unknown.some((item) => item.kind === 'seccion_y_profesor:ICC-233'),
+    'sin profesor en el catálogo, el null del profesor sale explicado'
+  );
+  assert.match(overview.summary, /\(el actual\)/, 'el resumen dice qué ciclo usó');
+
+  // ── El catálogo de un ciclo que nunca se barrió se dice ─────────────────
+  assert.ok(
+    found.payload.warnings.some((item) => item.kind === 'catalogo_sin_barrer'),
+    'sin barrido de ese ciclo, que una materia no aparezca no es que no se oferte'
+  );
+  assert.ok(
+    !overview.payload.freshness.some((item) => item.kind === 'catalog'),
+    'el catálogo no ensucia la frescura de get_overview'
+  );
+
+  // ── Las fechas de etapa salen del calendario académico publicado ────────
+  const calendario = db.prepare(
+    "INSERT INTO academic_calendar (event_id, title, starts_on, ends_on, source_url, fetched_at) VALUES (?, ?, ?, ?, 'https://pucmm.edu.do/calendarios/calendario-academico/', '2026-08-30T00:00:00Z')"
+  );
+  calendario.run('e1', 'Inicio de Ciclo 1930', '2026-08-17', '2026-08-17');
+  calendario.run('e2', 'Modificación a la inscripción', '2026-09-02', '2026-09-03');
+  calendario.run('e3', 'Fecha límite para retiro parcial', '2026-11-06', '2026-11-06');
+  calendario.run('e4', 'Fecha límite para retiro total', '2026-11-20', '2026-11-20');
+  calendario.run('e5', 'Inicio de Ciclo 1940', '2026-12-15', '2026-12-15');
+  calendario.run('e6', 'Asueto navideño', '2026-12-21', '2027-01-03');
+  const conCalendario = tool('get_cycle').run({ now });
+  const faltan = conCalendario.payload.unknown.map((item) => item.kind);
+  for (const known of ['modificacion-inscripcion', 'retiro-parcial', 'retiro-total']) {
+    assert.ok(!faltan.includes(known), `${known} ya no es una ausencia: el calendario la publica`);
+  }
+  const retiro = conCalendario.payload.data.events.find((event) => event.event === 'retiro-parcial');
+  assert.equal(retiro.endsOn, '2026-11-06');
+  assert.equal(retiro.source, 'calendario', 'con su procedencia');
+  assert.ok(
+    conCalendario.payload.data.events.some((event) => event.event === 'inscripcion-regular' && event.source === 'portal'),
+    'la ventana del portal le gana a la del calendario para la inscripción'
+  );
+  assert.ok(conCalendario.payload.data.academicDates.some((row) => row.title === 'Asueto navideño'));
+
+  // ── Una inscripción cerrada de un ciclo que ya pasó no frena ────────────
+  db.exec("INSERT INTO terms (code, label, start_date, end_date) VALUES ('1920', 'Abril de 2026', '2026-04-29', '2026-08-04')");
+  db.prepare("INSERT INTO enrollment_windows (term_code, session, starts_at, ends_at, precision, user_id) VALUES ('1920', 'Regular Academic Session', '2026-03-01', '2026-04-20', 'date', 1)").run();
+  const sinRuido = tool('get_blockers').run({ now }).payload.data.blockers;
+  assert.ok(
+    !sinRuido.some((item) => item.kind === 'enrollment_window_closed' && /1920/.test(item.title)),
+    'la ventana cerrada de 1920 es historia, no un bloqueo'
+  );
 } finally {
   await rm(dir, { recursive: true, force: true });
 }

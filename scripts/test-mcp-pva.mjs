@@ -81,6 +81,8 @@ const {
   pvaSearchEnvelopeSchema,
   pvaFileEnvelopeSchema,
   pvaForumEnvelopeSchema,
+  pendingEnvelopeSchema,
+  pvaNewsEnvelopeSchema,
 } = await import('../src/shared/mcp.ts');
 
 const tool = (name) => {
@@ -116,6 +118,7 @@ try {
       'get_pva_file',
       'get_pva_forum',
       'get_pva_grades',
+      'get_pva_news',
       'get_pva_section',
       'search_pva_files',
     ]);
@@ -130,8 +133,19 @@ try {
     const result = call('get_pva_courses');
     pvaCoursesEnvelopeSchema.parse(result.payload);
     const courses = result.payload.data.courses;
-    assert.equal(courses.length, 1, 'solo la del ciclo: la oculta no es del ciclo');
+    // La oculta se lista marcada: es la marca del tablero de Moodle, no un dato
+    // del ciclo, y esconderla hacía desaparecer aulas cuyos avisos seguían
+    // llegando.
+    assert.equal(courses.length, 2, 'la oculta del tablero también sale, marcada');
+    assert.equal(courses.find((course) => course.shortname === 'MAT-202-01').hiddenInDashboard, true);
+    assert.ok(
+      result.payload.warnings.some((entry) => entry.kind === 'pva_aula_oculta'),
+      'y se avisa que el sync no la refresca'
+    );
+    assert.ok(unknownKinds(result).includes('pva_correo_del_profesor'), 'el correo del profesor se declara desconocido');
+    courses.sort((a, b) => a.shortname.localeCompare(b.shortname));
     assert.equal(courses[0].shortname, 'MAT-101-01');
+    assert.equal(courses[0].term, null, 'un nombre sin el patrón CSTI-<ciclo>-<clase> no tiene ciclo inventado');
     assert.deepEqual(
       { total: courses[0].assignments.total, graded: courses[0].assignments.graded },
       { total: 2, graded: 1 }
@@ -183,6 +197,30 @@ try {
 
     // Una ventana corta no arrastra lo de dentro de un mes.
     assert.equal(call('get_pva_due', { days: 1 }).payload.data.items.length, 0);
+
+    // Un evento ya vencido que salió del feed es lo normal (se entregó): no
+    // alarma. Uno FUTURO que salió sí pide mirarse.
+    const ahora = Math.floor(NOW.getTime() / 1000);
+    const { event_id: futuro, timesort: original } = db
+      .prepare('SELECT event_id, timesort FROM pva_calendar_event WHERE timesort > ? LIMIT 1')
+      .get(ahora);
+    db.prepare('UPDATE pva_calendar_event SET timesort = ?, missing_since = ? WHERE event_id = ?').run(
+      ahora - 86_400 * 40,
+      ahora - 86_400 * 30,
+      futuro
+    );
+    const soloPasadas = call('get_pva_due', { days: 30 });
+    assert.ok(
+      !soloPasadas.payload.warnings.some((entry) => entry.kind === 'pva_eventos_ausentes'),
+      'una fecha pasada que salió del feed no es alarma'
+    );
+    assert.ok(unknownKinds(soloPasadas).includes('pva_eventos_pasados_fuera_del_feed'), 'se explica como lo normal');
+    db.prepare('UPDATE pva_calendar_event SET timesort = ?, missing_since = ? WHERE event_id = ?').run(original, ahora, futuro);
+    assert.ok(
+      call('get_pva_due', { days: 30 }).payload.warnings.some((entry) => entry.kind === 'pva_eventos_ausentes'),
+      'una fecha futura que desapareció sí se avisa'
+    );
+    db.prepare('UPDATE pva_calendar_event SET missing_since = NULL WHERE event_id = ?').run(futuro);
   }
 
   // ── Una tarea ──
@@ -464,6 +502,66 @@ try {
     assert.deepEqual(fechas, [...fechas].sort(), 'una sola línea de tiempo, ordenada');
   }
 
+  // ── Pendientes: lo que vence y lo vencido, con estado y hora local ──
+  {
+    const result = call('get_pending', { days: 30, overdueDays: 30 });
+    parseEstricto(pendingEnvelopeSchema, result.payload, 'get_pending');
+    const items = result.payload.data.items;
+    const segunda = items.find((item) => item.assignmentId === 900006);
+    assert.equal(segunda.status, 'desconocido', 'sin estado consultado no se asume pendiente ni hecha');
+    assert.ok(unknownKinds(result).includes('pva_estado_desconocido'), 'y se declara');
+    assert.match(segunda.dueLocal, /^\S+ \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/, 'la hora en Santo Domingo, lista para citar');
+    assert.match(segunda.url, /\/mod\/assign\/view\.php\?id=\d+$/, 'con el enlace a la actividad');
+    assert.equal(
+      items.some((item) => item.assignmentId === 900001),
+      false,
+      'la entregada no se lista por defecto: es una lista de pendientes'
+    );
+    assert.ok(items.some((item) => item.kind === 'foro'), 'el foro con fecha entra');
+    const conHechas = call('get_pending', { days: 30, overdueDays: 30, includeDone: true }).payload.data.items;
+    assert.equal(
+      conHechas.find((item) => item.assignmentId === 900001).status,
+      'entregada_calificada',
+      'con includeDone sale, con su estado'
+    );
+  }
+
+  // ── Anuncios con cuerpo: el mensaje del tablón ya leído se adjunta ──
+  {
+    const { saveForumPosts } = await import('../src/moodle/forums.js');
+    const publicado = Math.floor(NOW.getTime() / 1000) - 3600;
+    saveForumPosts(
+      USER,
+      950001,
+      77001,
+      [
+        {
+          id: 88001,
+          subject: 'Cambio de aula para el parcial',
+          message: '<p>El parcial del jueves será en el aula A3-201.</p>',
+          author: { id: 4242, fullname: 'Profesora Ejemplo' },
+          timecreated: publicado,
+          timemodified: publicado,
+        },
+      ],
+      { me: 1, now: NOW.getTime() }
+    );
+    const avisos = call('get_pva_announcements');
+    parseEstricto(pvaAnnouncementsEnvelopeSchema, avisos.payload, 'get_pva_announcements');
+    const tablon = avisos.payload.data.teacherAnnouncements;
+    assert.equal(tablon.length, 1, 'lo publicado en el tablón sale con su texto');
+    assert.match(tablon[0].text, /A3-201/);
+    assert.equal(tablon[0].author, 'Profesora Ejemplo');
+
+    const novedades = call('get_pva_news', { since: new Date(NOW.getTime() - 86_400_000).toISOString() });
+    parseEstricto(pvaNewsEnvelopeSchema, novedades.payload, 'get_pva_news');
+    assert.equal(novedades.payload.data.announcements.length, 1, 'el anuncio de la última hora es novedad');
+    assert.match(novedades.payload.data.announcements[0].url, /discuss\.php\?d=77001#p88001$/);
+    assert.ok(unknownKinds(novedades).includes('pva_cambios_de_fecha'), 'lo que no se registra se declara');
+    const viejas = call('get_pva_news', { since: NOW.toISOString() });
+    assert.equal(viejas.payload.data.announcements.length, 0, 'desde ahora no hay nada nuevo');
+  }
+
   // ── Nada identificatorio sale por ninguna de las nueve ──
   {
     const nombres = READ_TOOLS.map((entry) => entry.name).filter((name) => /pva/.test(name));
@@ -485,7 +583,10 @@ try {
       get_pva_section: pvaSectionsEnvelopeSchema,
       get_pva_file: pvaFileEnvelopeSchema,
       get_pva_forum: pvaForumEnvelopeSchema,
+      get_pva_news: pvaNewsEnvelopeSchema,
+      get_pending: pendingEnvelopeSchema,
     };
+    nombres.push('get_pending');
     for (const name of nombres) {
       const payload = sanitize(call(name, args[name] ?? {}).payload);
       const texto = JSON.stringify(payload);
@@ -513,4 +614,4 @@ function porIdIncluye(result, kind) {
   return result.payload.unknown.some((entry) => entry.kind === kind);
 }
 
-console.log('✓ MCP de la PVA: nueve herramientas con su contrato, el libro oculto se declara en vez de contestar cero, y la identidad no sale');
+console.log('✓ MCP de la PVA: las herramientas del aula con su contrato, pendientes y novedades con estado y hora local, el libro oculto se declara en vez de contestar cero, y la identidad no sale');
