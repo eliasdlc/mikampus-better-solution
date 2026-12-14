@@ -365,7 +365,11 @@ export async function saveSubmission(
   }
 
   try {
-    const response = await callPva('mod_assign_save_submission', { assignmentid: assignmentId, plugindata }, { fetchImpl });
+    const response = await callPva(
+      'mod_assign_save_submission',
+      { assignmentid: assignmentId, plugindata },
+      { fetchImpl, once: true }
+    );
     // Esta función contesta un arreglo de warnings: vacío es éxito. No se
     // interpreta más que eso, porque su forma no está verificada.
     const warnings = Array.isArray(response) ? response.map((entry) => text(entry.message ?? entry.item)) : [];
@@ -444,7 +448,7 @@ export async function submitForGrading(
   const args = { assignmentid: assignmentId };
   if (preview.requiresStatement) args.acceptsubmissionstatement = true;
   try {
-    const response = await callPva('mod_assign_submit_for_grading', args, { fetchImpl });
+    const response = await callPva('mod_assign_submit_for_grading', args, { fetchImpl, once: true });
     const warnings = Array.isArray(response) ? response.map((entry) => text(entry.message ?? entry.item)) : [];
     const writeId = record({
       ...base,
@@ -499,6 +503,115 @@ export async function listDiscussions(userId, forumId, { fetchImpl, limit = 20 }
   };
 }
 
+/** El foro tal como está en la base, con lo que decide si se puede abrir un tema. */
+export function forumForWrite(userId, forumId) {
+  return (
+    db
+      .prepare(
+        `SELECT f.forum_id AS forumId, f.course_id AS courseId, f.cmid, f.name, f.type,
+                f.can_create_discussions AS canCreate, c.shortname AS courseShortname
+         FROM pva_forum f LEFT JOIN pva_course c ON c.course_id = f.course_id AND c.user_id = f.user_id
+         WHERE f.user_id = ? AND f.forum_id = ?`
+      )
+      .get(userId, forumId) ?? null
+  );
+}
+
+/** La discusión de un post, desde lo que el sync de foros guardó. */
+export function postForWrite(userId, postId) {
+  return (
+    db
+      .prepare(
+        `SELECT p.post_id AS postId, p.discussion_id AS discussionId, p.forum_id AS forumId, p.subject,
+                p.author, f.name AS forumName, f.type AS forumType, f.course_id AS courseId,
+                c.shortname AS courseShortname
+         FROM pva_forum_post p
+         JOIN pva_forum f ON f.forum_id = p.forum_id AND f.user_id = p.user_id
+         LEFT JOIN pva_course c ON c.course_id = f.course_id AND c.user_id = f.user_id
+         WHERE p.user_id = ? AND p.post_id = ?`
+      )
+      .get(userId, postId) ?? null
+  );
+}
+
+/**
+ * Abre un tema nuevo en un foro. Como responder, no se borra desde acá. El foro
+ * de anuncios es del profesor: ahí un estudiante no abre temas.
+ */
+export async function startDiscussion(
+  userId,
+  { forumId, subject, message, dryRun = false, origin = 'web', fetchImpl, now = Date.now() } = {}
+) {
+  assertOrigin(origin);
+  const forum = forumForWrite(userId, forumId);
+  const cuerpo = String(message ?? '').trim();
+  const titulo = String(subject ?? '').trim();
+  const base = {
+    userId,
+    kind: 'foro',
+    wsfunction: 'mod_forum_add_discussion',
+    courseId: forum?.courseId ?? null,
+    targetName: forum?.name ?? `foro ${forumId}`,
+    preview: { forumId, subject: titulo, message: cuerpo },
+    dryRun,
+    origin,
+    now,
+  };
+  const reject = (motivo) => {
+    record({ ...base, status: 'rechazada', response: motivo });
+    throw new Error(motivo);
+  };
+  if (!forum) reject('Ese foro no está en el aula sincronizada.');
+  if (forum.type === 'news') reject('Ese es el foro de anuncios del profesor: ahí no se abren temas.');
+  if (forum.canCreate !== 1) reject('La PVA no te deja abrir temas en ese foro.');
+  if (!titulo) reject('Un tema nuevo necesita asunto.');
+  if (!cuerpo) reject('Un tema vacío no se publica.');
+  if (dryRun) {
+    const writeId = record({ ...base, status: 'ensayo', response: 'Ensayo: no se mandó nada.' });
+    return { writeId, sent: false, dryRun: true, sends: base.preview, forum };
+  }
+  try {
+    const response = await callPva(
+      'mod_forum_add_discussion',
+      { forumid: forumId, subject: titulo, message: cuerpo, groupid: -1 },
+      { fetchImpl, once: true }
+    );
+    const discussionId = int(response?.discussionid, 0) || null;
+    const writeId = record({
+      ...base,
+      status: discussionId ? 'ok' : 'error',
+      discussionId,
+      response: JSON.stringify(response ?? null),
+    });
+    return { writeId, sent: Boolean(discussionId), dryRun: false, sends: base.preview, forum, discussionId, raw: response };
+  } catch (err) {
+    record({ ...base, status: 'error', errorcode: err.errorcode ?? null, response: err.message });
+    throw err;
+  }
+}
+
+/**
+ * Lee de nuevo una discusión para ver si un post existe. Es la verificación de
+ * responder y de abrir tema: el éxito se afirma cuando el post aparece aquí,
+ * no cuando la escritura contestó.
+ */
+export async function discussionPosts(discussionId, { fetchImpl } = {}) {
+  const payload = await callPva(
+    'mod_forum_get_discussion_posts',
+    { discussionid: discussionId, sortby: 'created', sortdirection: 'DESC' },
+    { fetchImpl }
+  );
+  const rows = Array.isArray(payload?.posts) ? payload.posts : [];
+  return rows.map((row) => ({
+    postId: int(row.id, 0),
+    subject: text(row.subject),
+    author: text(row.author?.fullname),
+    authorId: int(row.author?.id, 0) || null,
+    createdAt: iso(int(row.timecreated, 0)),
+    message: text(row.message).slice(0, 500),
+  }));
+}
+
 /** Responde en una discusión. Un post publicado no se puede borrar desde acá. */
 export async function replyToDiscussion(
   userId,
@@ -541,7 +654,7 @@ export async function replyToDiscussion(
         message: cuerpo,
         options: [{ name: 'inlineattachmentsid', value: 0 }],
       },
-      { fetchImpl }
+      { fetchImpl, once: true }
     );
     const writeId = record({
       ...base,

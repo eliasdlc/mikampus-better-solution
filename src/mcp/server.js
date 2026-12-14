@@ -5,10 +5,9 @@ import { ABOUT_RESOURCE, READ_TOOLS } from './tools.js';
 
 // El armado del servidor MCP, agnóstico del transporte.
 //
-// Hoy solo se sirve por stdio (src/mcp/stdio.js) porque el valor central es que
-// los datos contesten aunque el agente de mikampus esté apagado, y un transporte
-// HTTP ataría la lectura a que el agente esté vivo. Montarlo mañana sobre el
-// Express que ya existe no cambia nada de este archivo.
+// Se sirve por stdio (src/mcp/stdio.js) y por HTTP (src/mcp/http.js), los dos
+// como procesos propios y no como rutas del agente: la lectura contesta aunque
+// el agente esté apagado. La escritura sí necesita al agente, y se lo pide.
 
 export const SERVER_NAME = 'mikampus';
 export const SERVER_VERSION = '0.1.0';
@@ -30,7 +29,7 @@ function errorResult(error) {
   };
 }
 
-export function createMcpServer({ allowActions = false, now = () => new Date() } = {}) {
+export function createMcpServer({ allowActions = false, allowWrites = false, now = () => new Date() } = {}) {
   assertSchemaReadable();
 
   const server = new McpServer(
@@ -43,9 +42,11 @@ export function createMcpServer({ allowActions = false, now = () => new Date() }
         'Son dos plataformas: MiCampus (expediente, horario, inscripción, notas oficiales) y la PVA,',
         'el Moodle del aula (tareas, entregas, material, avisos y el libro del profesor), con el prefijo get_pva_.',
         'La nota del aula y la del expediente no son la misma: leé el recurso mikampus://about antes de mezclarlas.',
-        allowActions
-          ? 'El carril de acción está encendido: propose_action nunca ejecuta, y confirm_action exige el código de 6 dígitos que mikampus le manda por push al teléfono de Elias, fuera de esta conversación.'
-          : 'Este servidor es de solo lectura: no puede cambiar nada en el portal.',
+        allowWrites
+          ? 'El carril de escritura está encendido. Toda herramienta que escribe va en dos pasos: primero el preview (dryRun, el defecto), que no toca el portal y devuelve un confirmToken; se lo mostrás a Elias completo, y solo con su sí explícito a ESE preview la volvés a llamar con dryRun: false, los mismos argumentos y el token. Nunca ejecutes sin ese sí. Después de ejecutar, reportá lo que dice `verified`, no lo que esperabas. sync_now solo lee y va en un paso.'
+          : allowActions
+            ? 'El carril de acción está encendido: propose_action nunca ejecuta, y confirm_action exige el código de 6 dígitos que mikampus le manda por push al teléfono de Elias, fuera de esta conversación.'
+            : 'Este servidor es de solo lectura: no puede cambiar nada en el portal.',
       ].join(' '),
     }
   );
@@ -79,6 +80,39 @@ export function createMcpServer({ allowActions = false, now = () => new Date() }
   );
 
   return server;
+}
+
+// El carril de escritura, para el cliente que entró con el token de escritura
+// (src/mcp/http.js). write.js no abre la base: le pide al agente. Por eso la
+// conexión de lectura de este proceso sigue siendo readOnly + query_only.
+export async function registerWrites(server) {
+  const { WRITE_TOOLS } = await import('./write.js');
+  for (const tool of WRITE_TOOLS) {
+    server.registerTool(
+      tool.name,
+      {
+        ...tool.config,
+        annotations: tool.readOnly
+          ? { readOnlyHint: true, openWorldHint: true }
+          : { readOnlyHint: false, destructiveHint: tool.destructive, openWorldHint: true },
+      },
+      async (args) => {
+        try {
+          const { summary, payload, confirmToken } = await tool.run(args ?? {});
+          const result = toolResult({ summary, payload });
+          // sanitize() borra toda clave que diga "token", y con razón. El
+          // confirmToken es la única excepción: es de un solo uso, vence en
+          // minutos, está atado a un contenido y no abre nada del portal.
+          if (confirmToken) result.structuredContent = { ...result.structuredContent, confirmToken };
+          return result;
+        } catch (error) {
+          const blockers = Array.isArray(error.blockers) && error.blockers.length ? ` ${error.blockers.join(' ')}` : '';
+          return errorResult(new Error(`${error.message}${blockers}`));
+        }
+      }
+    );
+  }
+  return WRITE_TOOLS.map((tool) => tool.name);
 }
 
 // El carril de acción se registra aparte y solo si está encendido. Es una

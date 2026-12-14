@@ -1,5 +1,5 @@
 [Unit]
-Description=mikampus MCP over HTTP on 127.0.0.1:8793, read only, for Claude Duet through the gateway (deploy/duet/README.md)
+Description=mikampus MCP over HTTP on 127.0.0.1:8793, read lane plus an optional write lane by token, for Claude Duet through the gateway (deploy/duet/README.md)
 Documentation=https://github.com/eliasdlc/mikampus-better-solution/tree/main/deploy/duet
 
 [Service]
@@ -9,7 +9,10 @@ Type=simple
 # checkout's .env: the portal password never enters this process.
 WorkingDirectory=%h/mikampus-better-solution
 # MIKAMPUS_MCP_TOKEN (32 characters or more) lives here, never in the repo. It
-# equals the gateway's ORIGIN_TOKEN secret.
+# equals the read gateway's ORIGIN_TOKEN secret. MIKAMPUS_MCP_WRITE_TOKEN, if
+# present, turns on the write lane and equals the write gateway's ORIGIN_TOKEN.
+# Writes are done by mikampus.service, which this process asks with the agent
+# token from the runtime directory; the portal password still never enters here.
 EnvironmentFile=%h/.config/secrets/mikampus-mcp-http.env
 # A user unit does not see the login shell's PATH: name node 24+ by its path,
 # the same one mikampus.service uses.

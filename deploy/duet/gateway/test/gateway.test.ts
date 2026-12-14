@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { authHandler, checkRegistration, mcpHandler, MAX_BODY, ORIGIN_URL, redirectAllowed, type Env } from "../src/handlers";
+import {
+  authHandler,
+  checkRegistration,
+  maxBody,
+  mcpHandler,
+  MAX_BODY,
+  MAX_WRITE_BODY,
+  ORIGIN_URL,
+  redirectAllowed,
+  type Env,
+} from "../src/handlers";
 
 const ORIGIN_TOKEN = "origin-token-0123456789-0123456789-abcdef";
 const ELIAS = "4242";
@@ -103,6 +113,18 @@ describe("/mcp", () => {
     const refused = makeEnv(async () => new Response("unauthorized", { status: 401 }));
     expect((await mcpHandler.fetch(mcpPost("{}"), refused.env, ctx(ELIAS))).status).toBe(502);
   });
+
+  it("caps the read lane at 1 MiB and lets the write deploy carry files up to its own cap", async () => {
+    expect(maxBody({})).toBe(MAX_BODY);
+    expect(maxBody({ LANE: "read" })).toBe(MAX_BODY);
+    expect(maxBody({ LANE: "write" })).toBe(MAX_WRITE_BODY);
+    const { env, calls } = makeEnv();
+    const writeEnv = { ...env, LANE: "write" } as Env;
+    const res = await mcpHandler.fetch(mcpPost("x".repeat(MAX_BODY + 1)), writeEnv, ctx(ELIAS));
+    expect(res.status).toBe(200);
+    expect(calls).toHaveLength(1);
+    expect((await mcpHandler.fetch(mcpPost("x".repeat(MAX_WRITE_BODY + 1)), writeEnv, ctx(ELIAS))).status).toBe(413);
+  });
 });
 
 function stubGitHub(id: number, login: string) {
@@ -157,7 +179,11 @@ describe("redirects", () => {
     const ok = makeEnv();
     const page = await authHandler.fetch(new Request("https://gw.example/authorize?client_id=c1"), ok.env);
     expect(page.status).toBe(200);
-    expect(await page.text()).toContain("<strong>claude.ai</strong>");
+    const readText = await page.text();
+    expect(readText).toContain("<strong>claude.ai</strong>");
+    expect(readText).toContain("solo lectura");
+    const writePage = await authHandler.fetch(new Request("https://gw.example/authorize?client_id=c1"), { ...ok.env, LANE: "write" } as Env);
+    expect(await writePage.text()).toContain("escribir en tu nombre");
     const evil = makeEnv(undefined, "https://evil.example/cb");
     expect((await authHandler.fetch(new Request("https://gw.example/authorize?client_id=c1"), evil.env)).status).toBe(400);
   });
