@@ -1,0 +1,22 @@
+// The OAuth gateway between Claude Duet (a claude.ai custom connector) and
+// src/mcp/http.js on your server. Copy this file to wrangler.jsonc (gitignored,
+// it carries your account's ids) and fill the <...> values; deploy/duet/README.md
+// walks through every step.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "mikampus-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "vars": {
+    // Your numeric GitHub user id (gh api user -q .id): it survives a login rename.
+    "ALLOWED_GITHUB_ID": "<github user id>",
+    "PUBLIC_URL": "https://mikampus-mcp.<your subdomain>.workers.dev"
+  },
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "<kv namespace id>" }],
+  // A Workers VPC service that reaches 127.0.0.1:8793 through a Cloudflare Tunnel
+  // with no public hostname.
+  "vpc_services": [{ "binding": "MIKAMPUS", "service_id": "<vpc service id>", "remote": true }]
+}

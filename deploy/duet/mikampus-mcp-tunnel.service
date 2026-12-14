@@ -1,0 +1,15 @@
+[Unit]
+Description=Cloudflare Tunnel (no public hostname) that lets the mikampus Duet gateway Worker reach src/mcp/http.js on 127.0.0.1:8793
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# TUNNEL_TOKEN=<token of the mikampus-mcp tunnel>, never in the repo.
+EnvironmentFile=%h/.config/secrets/mikampus-mcp-tunnel.env
+ExecStart=%h/.local/bin/cloudflared tunnel --no-autoupdate run
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
