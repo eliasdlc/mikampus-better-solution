@@ -296,6 +296,13 @@ export async function syncSubmission(userId, assignmentId, { call = callPva, now
  * Qué tareas merecen una llamada de estado, con el TTL del mapa: 30 min si
  * vence en menos de 48 h, 6 h entregada sin calificar, 24 h ya calificada, y
  * nunca una vencida, cerrada y calificada.
+ *
+ * Tampoco una cuyo cmid Moodle ya marcó como inaccesible (el warning de
+ * mod_assign_get_assignments que termina en pva_assignment_inaccessible): pedir
+ * su estado devuelve "No access rights in module context" siempre, y con el
+ * TTL vencido para siempre la tarea ocupaba turno en cada vuelta y dejaba el
+ * sync en "0 estado(s) al día, 3 con error" cada minuto. El warning se guarda
+ * con course_id 0 cuando no se pudo atribuir, así que se mira cualquier curso.
  */
 export function assignmentsNeedingStatus(userId, { now = Date.now(), limit = 25 } = {}) {
   const seconds = nowSeconds(now);
@@ -306,6 +313,12 @@ export function assignmentsNeedingStatus(userId, { now = Date.now(), limit = 25 
        FROM pva_assignment a
        LEFT JOIN pva_submission s ON s.assignment_id = a.assignment_id AND s.is_latest = 1
        WHERE a.user_id = ?
+         -- NOT EXISTS y no NOT IN: un cmid null en la subconsulta haría que
+         -- NOT IN descartara todas las tareas.
+         AND NOT EXISTS (
+           SELECT 1 FROM pva_assignment_inaccessible x
+           WHERE x.user_id = a.user_id AND x.cmid = a.cmid
+         )
        -- Primero las que tienen un aviso esperando subir a Kino: el barrido
        -- hacia Kino no sube una tarea sin su estado, y con 25 por vuelta y las
        -- tareas de semestres viejos ocupando turno por fecha, las nuevas
@@ -336,25 +349,47 @@ export function assignmentsNeedingStatus(userId, { now = Date.now(), limit = 25 
 
 export async function syncSubmissions(userId, { call = callPva, now = Date.now(), limit = 25 } = {}) {
   const pending = assignmentsNeedingStatus(userId, { now, limit });
+  const cmidOf = db.prepare('SELECT cmid FROM pva_assignment WHERE assignment_id = ?');
   let saved = 0;
-  let failed = 0;
+  const errors = [];
   for (const assignmentId of pending) {
     try {
       await syncSubmission(userId, assignmentId, { call, now });
       saved += 1;
-    } catch {
-      // Una tarea que falla no puede tumbar el resto del lote.
-      failed += 1;
+    } catch (err) {
+      // Una tarea que falla no puede tumbar el resto del lote, pero tampoco
+      // puede fallar muda: el `catch {}` de antes dejaba "3 con error" sin
+      // decir cuáles ni por qué, y así no había cómo ver que eran permisos.
+      errors.push({
+        assignmentId,
+        cmid: cmidOf.get(assignmentId)?.cmid ?? null,
+        errorcode: err?.errorcode ?? null,
+        message: err?.message ?? String(err),
+      });
     }
   }
+  const failed = errors.length;
+  const detail = `${saved} estado(s) al día${failed ? `, ${failed} con error: ${submissionErrorsDetail(errors)}` : ''}`;
   logSync({
     userId,
     kind: 'pvaSubmissions',
     status: failed && !saved ? 'error' : 'ok',
-    detail: `${saved} estado(s) al día${failed ? `, ${failed} con error` : ''}`,
+    detail,
     rows: saved,
   });
-  return { saved, failed, pending: pending.length };
+  return { saved, failed, pending: pending.length, errors, detail };
+}
+
+// "tarea 634792 (nopermission), tarea 634801 (timeout)". El errorcode de Moodle
+// cuando lo hay, que es corto y buscable; si no, el mensaje recortado. Tope de
+// tres para que el sync_log siga siendo una línea.
+function submissionErrorsDetail(errors) {
+  const shown = errors.slice(0, 3).map(({ assignmentId, errorcode, message }) => {
+    const why = errorcode ?? (message.length > 60 ? `${message.slice(0, 57)}...` : message);
+    return `tarea ${assignmentId} (${why})`;
+  });
+  if (errors.length > 3) shown.push(`y ${errors.length - 3} más`);
+  return shown.join(', ');
 }
 
 // ── Derivación ─────────────────────────────────────────────────────────────

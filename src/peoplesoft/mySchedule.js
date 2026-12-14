@@ -9,6 +9,7 @@ import {
 } from '../shared/schemas.ts';
 import { parseFluidMeeting, normalizeComponent, parseDateRange } from '../shared/meetings.ts';
 import { upsertTerm } from '../terms.js';
+import { splitCourseCode, courseCodeToString } from '../shared/courseCode.ts';
 
 // Horario inscrito. Fuente: View My Classes (Fluid), volcado en
 // fixtures/recon-my-classes-view.html (ver src/recon-my-classes.js). Es la
@@ -243,18 +244,26 @@ export function extractSchedule() {
   const termLabel = strip(document.getElementById('TERM_VAL_TBL_DESCR')) || null;
 
   const courses = [];
+  // Las cabeceras que no se dejan leer. No se tiran en silencio: una materia
+  // inscrita que desaparece del horario sin aviso es peor que un aviso de más.
+  const skipped = [];
   // Cada materia es un contenedor que agrupa por CONTENCIÓN su título, estado,
   // créditos y reuniones. El índice de reunión es global; por eso se lee todo
   // dentro del contenedor y nunca cruzando índices.
   for (const box of document.querySelectorAll('[id^="win0divSSR_SBJCT_LVL1_row$"]')) {
     if (!/^win0divSSR_SBJCT_LVL1_row\$\d+$/.test(box.id)) continue;
 
-    // "ICC     ICC303   Program. Paralela y Concurr": subject, subject+catálogo y
-    // título (truncado). El subject se repite dentro del código; se descarta para
-    // que el canónico sea "ICC-303", el mismo que produce el catálogo.
+    // "ICC     ICC303   Program. Paralela y Concurr": subject, código tal cual y
+    // título (truncado). Acá NO se canoniza el código: corre en el browser y no
+    // puede importar src/shared/courseCode.ts, y PUCMM mete códigos con dígito de
+    // delante ("ICC     1ICC472   Anteproyecto...") que una regex local se comía.
+    // El token va crudo y toSchedule lo canoniza con la misma regla del catálogo.
     const label = strip(box.querySelector('[id^="DERIVED_SSR_FL_SSR_SCRTAB_DTLS$"]'));
-    const m = label.match(/^([A-Z]{2,4})\s+\1?(\d{2,4}[A-Z]?)\s+(.*)$/);
-    if (!m) continue;
+    const m = label.match(/^([A-Z]{2,4})\s+([A-Z0-9]+)(?:\s+(.*))?$/);
+    if (!m) {
+      skipped.push(label || box.id);
+      continue;
+    }
 
     const sections = [];
     const meetRows = [...box.querySelectorAll('[id^="DERIVED_SSR_FL_SSR_SBJ_CAT_NBR$355$$"]')].filter((el) =>
@@ -274,9 +283,10 @@ export function extractSchedule() {
     }
 
     courses.push({
+      label,
       subject: m[1],
-      catalogNbr: m[2],
-      title: m[3].trim() || null,
+      catalogToken: m[2],
+      title: (m[3] ?? '').trim() || null,
       // Enrolled / Dropped / Waiting — por materia.
       status: strip(box.querySelector('[id^="DERIVED_SSR_FL_SSR_DRV_STAT$392$$"]')) || null,
       units: strip(box.querySelector('[id^="STDNT_ENRL_SSV1_UNT_TAKEN$"]')) || null,
@@ -286,7 +296,20 @@ export function extractSchedule() {
     });
   }
 
-  return { termLabel, courses };
+  return { termLabel, courses, skipped };
+}
+
+// El código canónico de una cabecera de View My Classes, con la regla de
+// src/shared/courseCode.ts para que el horario y el catálogo caigan en la misma
+// llave: "ICC303" → ICC-303, "1ICC472" → ICC-1ICC472 (el lab con dígito es otra
+// materia y guarda el código entero). Si el portal pintara el número pelado
+// ("ICC  303"), se le antepone el subject, como hacía la regex vieja. null si
+// ni así se deja leer.
+function scheduleCourseCode(subject, token) {
+  return (
+    splitCourseCode(token, { subjectHint: subject }) ??
+    splitCourseCode(`${subject}${token}`, { subjectHint: subject })
+  );
 }
 
 // "Lecture - 5822" → { component: "Lecture", classNbr: "5822" }.
@@ -300,12 +323,23 @@ function splitComponentClass(raw) {
 // dadas de baja (siguen apareciendo en la pantalla) y agrupa las reuniones de un
 // mismo class number en una sola sección (una LEC que se reúne dos días). `term`
 // es el identificador ya resuelto (STRM conocido o etiqueta).
+//
+// `skipped` junta las cabeceras que no se pudieron leer (las del browser y las
+// que traen un código que ni la regla compartida entiende). Va aparte del
+// contrato Zod porque no se guarda: viaja al sync_log para que se note.
 export function toSchedule(raw, { term }) {
   const courses = [];
+  const skipped = [...(raw.skipped ?? [])];
   for (const c of raw.courses) {
     const status = normalizeEnrollStatus(c.status);
     // Una materia dada de baja no es tu horario: no entra.
     if (status === 'dropped') continue;
+
+    const code = scheduleCourseCode(c.subject, c.catalogToken);
+    if (!code) {
+      skipped.push(c.label ?? `${c.subject} ${c.catalogToken}`);
+      continue;
+    }
 
     // Agrupar reuniones por class number: cada class number es una sección (LEC,
     // PRA…) con sus reuniones; una sección puede reunirse varios días.
@@ -332,9 +366,9 @@ export function toSchedule(raw, { term }) {
     if (!sections.length) continue;
 
     courses.push({
-      courseCode: `${c.subject}-${c.catalogNbr}`,
-      subject: c.subject,
-      catalogNbr: c.catalogNbr,
+      courseCode: courseCodeToString(code),
+      subject: code.subject,
+      catalogNbr: code.catalogNbr,
       title: c.title,
       status,
       units: c.units ? Number(c.units) : null,
@@ -344,11 +378,21 @@ export function toSchedule(raw, { term }) {
     });
   }
 
-  return scrapedScheduleSchema.parse({
+  const schedule = scrapedScheduleSchema.parse({
     term,
     termLabel: raw.termLabel ?? null,
     courses,
   });
+  return { ...schedule, skipped };
+}
+
+// El detalle del sync_log: cuántas materias entraron y, si alguna cabecera no se
+// dejó leer, cuáles. Un sync que pierde una materia inscrita tiene que decirlo.
+export function scheduleSyncDetail(schedule) {
+  const base = `${schedule.courses.length} materia(s)`;
+  const skipped = schedule.skipped ?? [];
+  if (!skipped.length) return base;
+  return `${base}, ${skipped.length} omitida(s): ${skipped.join('; ')}`;
 }
 
 async function findFrame(page, selector, { timeout = 8000 } = {}) {
@@ -462,7 +506,7 @@ export async function syncSchedule(page, { userId, onStep = () => {}, targetTerm
       kind: 'mySchedule',
       term,
       status: 'ok',
-      detail: `${schedule.courses.length} materia(s)`,
+      detail: scheduleSyncDetail(schedule),
       rows: saved,
     });
     return schedule;

@@ -173,6 +173,10 @@ function classItems(now, until) {
 function pvaDueItems(now, horizonDays) {
   return read
     .pvaDue(read.LOCAL_USER_ID, { now: now.getTime(), days: horizonDays })
+    // Los cuestionarios no entran: el contrato con Kino tiene tareas y foros, y
+    // un tipo nuevo es un cambio de contrato que Kino tiene que aceptar antes.
+    // Para un recordatorio están en get_pending.
+    .filter((item) => item.kind !== 'quiz')
     .filter((item) => item.submitted !== true && item.dueAt)
     .map((item) => ({
       id: `pva:${item.id}`,
@@ -353,9 +357,18 @@ export function getBlockers({ now = new Date() } = {}) {
     });
   }
 
+  // Solo frena la ventana del ciclo sobre el que se está decidiendo: el que
+  // corre y el próximo. La inscripción cerrada de un ciclo que ya terminó, o de
+  // uno que ya tiene un sucesor en curso, es historia y no un bloqueo; listarla
+  // tapaba lo que de verdad pedía atención.
+  const relevantCycle = resolveCycle(now);
+  const relevantTerms = new Set(
+    [relevantCycle.current, relevantCycle.next].filter(Boolean).flatMap((term) => [term.term, term.code, term.label].filter(Boolean))
+  );
   for (const window of read.readEnrollmentWindows()) {
     const endsAt = window.endsAt ? `${window.endsAt.slice(0, 10)}T23:59:59` : null;
     if (!endsAt) continue;
+    if (!relevantTerms.has(window.termCode)) continue;
     const daysLeft = Math.floor((new Date(endsAt).getTime() - now.getTime()) / DAY_MS);
     if (daysLeft < 0) {
       blockers.push({

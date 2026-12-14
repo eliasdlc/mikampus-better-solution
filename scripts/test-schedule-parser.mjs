@@ -11,9 +11,39 @@ import assert from 'node:assert/strict';
 const dir = await mkdtemp(path.join(tmpdir(), 'mikampus-test-'));
 process.env.MIKAMPUS_DB = path.join(dir, 'test.db');
 
-const { extractSchedule, toSchedule, saveSchedule, readSchedule, pickTermRow, codeForLabel } = await import(
-  '../src/peoplesoft/mySchedule.js'
-);
+const { extractSchedule, toSchedule, saveSchedule, readSchedule, pickTermRow, codeForLabel, scheduleSyncDetail } =
+  await import('../src/peoplesoft/mySchedule.js');
+
+// Sintético, con los ids de View My Classes que lee extractSchedule. Vive acá y
+// no en fixtures/ porque es un fragmento de 3 materias inventadas, no un volcado.
+const DIGIT_PREFIX_HTML = `<!DOCTYPE html><html><body>
+<span id="TERM_VAL_TBL_DESCR">Enero de 2027</span>
+<div id="win0divSSR_SBJCT_LVL1_row$0">
+  <a id="DERIVED_SSR_FL_SSR_SCRTAB_DTLS$0">ICC     ICC303   Program. Paralela y Concurr</a>
+  <span id="DERIVED_SSR_FL_SSR_DRV_STAT$392$$0">Enrolled</span>
+  <span id="STDNT_ENRL_SSV1_UNT_TAKEN$0">4.00</span>
+  <a id="DERIVED_SSR_FL_SSR_SBJ_CAT_NBR$355$$0">Lecture - 5822</a>
+  <span id="DERIVED_SSR_FL_SSR_ST_END_DT1$0">09/01/2026 - 12/07/2026</span>
+  <span id="DERIVED_SSR_FL_SSR_DAYS1$0">Days: Monday</span>
+  <span id="DERIVED_SSR_FL_SSR_DAYSTIMES1$0">Times: 10:00AM to 1:00PM</span>
+  <span id="DERIVED_SSR_FL_SSR_DRV_ROOM1$0">Aulas 1 Salón 10</span>
+</div>
+<div id="win0divSSR_SBJCT_LVL1_row$1">
+  <a id="DERIVED_SSR_FL_SSR_SCRTAB_DTLS$1">ICC     1ICC472   Anteproyecto de Grado ICC</a>
+  <span id="DERIVED_SSR_FL_SSR_DRV_STAT$392$$1">Enrolled</span>
+  <span id="STDNT_ENRL_SSV1_UNT_TAKEN$1">2.00</span>
+  <a id="DERIVED_SSR_FL_SSR_SBJ_CAT_NBR$355$$1">Practice - 6485</a>
+  <span id="DERIVED_SSR_FL_SSR_ST_END_DT1$1">09/01/2026 - 12/07/2026</span>
+  <span id="DERIVED_SSR_FL_SSR_DAYS1$1">Days: Saturday</span>
+  <span id="DERIVED_SSR_FL_SSR_DAYSTIMES1$1">Times: 8:00AM to 2:00PM</span>
+  <span id="DERIVED_SSR_FL_SSR_DRV_ROOM1$1"></span>
+</div>
+<div id="win0divSSR_SBJCT_LVL1_row$2">
+  <a id="DERIVED_SSR_FL_SSR_SCRTAB_DTLS$2">Materia sin código</a>
+  <span id="DERIVED_SSR_FL_SSR_DRV_STAT$392$$2">Enrolled</span>
+  <a id="DERIVED_SSR_FL_SSR_SBJ_CAT_NBR$355$$2">Lecture - 7001</a>
+</div>
+</body></html>`;
 
 const browser = await chromium.launch(await browserLaunchOptions());
 const page = await browser.newPage();
@@ -32,9 +62,10 @@ try {
     ['Enrolled', 'Enrolled', 'Enrolled', 'Enrolled', 'Dropped', 'Dropped'],
     'el estado viene por materia (DRV_STAT)'
   );
+  assert.deepEqual(raw.skipped, [], 'el fixture real no tiene cabeceras ilegibles');
   const ile = raw.courses[3];
   assert.equal(ile.subject, 'ILE');
-  assert.equal(ile.catalogNbr, '498', 'el subject se quita del catalog_nbr ("ILE498" → 498)');
+  assert.equal(ile.catalogToken, 'ILE498', 'el browser devuelve el código crudo; canonizar es cosa de toSchedule');
   assert.equal(ile.units, '4.00');
   assert.equal(ile.sections[0].componentClass, 'Lecture - 3307', 'componente + class number juntos');
   assert.equal(ile.sections[0].days, 'Days: Tuesday Thursday');
@@ -74,7 +105,51 @@ try {
   const icc371 = schedule.courses.find((c) => c.courseCode === 'ICC-371');
   assert.equal(icc371.sections[0].meetings[0].room, null, 'aula "To be Announced" se guarda como null');
 
+  const ileCourse = schedule.courses.find((c) => c.subject === 'ILE');
+  assert.equal(ileCourse.courseCode, 'ILE-498', 'el subject se quita del catalog_nbr ("ILE498" → ILE-498)');
+  assert.equal(ileCourse.catalogNbr, '498');
+  assert.deepEqual(schedule.skipped, [], 'nada omitido en el fixture real');
+  assert.equal(scheduleSyncDetail(schedule), '4 materia(s)', 'sin omitidas, el detalle de siempre');
+
   console.log('✓ toSchedule (descarta bajas, agrupa por class number, normaliza)');
+
+  // ── Código con dígito de delante ("1ICC472") ───────────────────────────────
+  // PUCMM pinta "ICC     1ICC472   Anteproyecto de Grado ICC". La regex vieja
+  // exigía que el número siguiera al subject y la materia (inscrita de verdad)
+  // desaparecía del horario sin aviso. DOM sintético mínimo con los mismos ids
+  // que View My Classes: una materia normal, la del dígito (PRA, sábado, sin
+  // aula) y una cabecera ilegible que tiene que quedar registrada, no perdida.
+  await page.setContent(DIGIT_PREFIX_HTML);
+  const rawDigit = await page.evaluate(extractSchedule);
+  assert.deepEqual(rawDigit.skipped, ['Materia sin código'], 'la cabecera ilegible se junta, no se pierde');
+  const digit = toSchedule(rawDigit, { term: '1940' });
+  assert.deepEqual(
+    digit.courses.map((c) => c.courseCode),
+    ['ICC-303', 'ICC-1ICC472'],
+    'ICC303 sigue siendo ICC-303 y 1ICC472 es ICC-1ICC472, como en el catálogo'
+  );
+  const ante = digit.courses.find((c) => c.courseCode === 'ICC-1ICC472');
+  assert.equal(ante.subject, 'ICC');
+  assert.equal(ante.catalogNbr, '1ICC472', 'con dígito de delante el código va entero (courseCode.ts)');
+  assert.equal(ante.title, 'Anteproyecto de Grado ICC');
+  assert.equal(ante.sections.length, 1);
+  assert.equal(ante.sections[0].classNbr, '6485');
+  assert.equal(ante.sections[0].component, 'PRA');
+  assert.deepEqual(
+    ante.sections[0].meetings,
+    [{ days: ['Sa'], start: '08:00', end: '14:00', room: null }],
+    'sábado 08:00-14:00 con aula vacía → room null'
+  );
+  assert.equal(
+    scheduleSyncDetail(digit),
+    '2 materia(s), 1 omitida(s): Materia sin código',
+    'el sync_log nombra lo que no se pudo leer'
+  );
+  // El contrato de escritura acepta el código con dígito.
+  assert.equal(saveSchedule(3, digit), 2);
+  assert.ok(readSchedule(3, '1940').courses.some((c) => c.code === 'ICC-1ICC472'));
+
+  console.log('✓ código con dígito de delante (1ICC472 → ICC-1ICC472) y cabeceras omitidas');
 
   // ── Capa de escritura ──────────────────────────────────────────────────────
   assert.equal(saveSchedule(1, schedule), 7, 'guarda las 7 secciones de las 4 materias inscritas');

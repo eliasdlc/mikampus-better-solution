@@ -18,6 +18,9 @@ export const DATASET_KINDS = [
   'advisement',
   'holds',
   'enrollmentWindows',
+  // El calendario académico público de PUCMM: de ahí salen retiro,
+  // modificación y notas, que PeopleSoft no publica.
+  'academicCalendar',
   // La PVA (el Moodle) es la otra fuente. Sus datasets van con el mismo
   // prefijo que sus fuentes del orquestador, que es lo que escribe sync_log:
   // así una respuesta puede decir "esto lo leí del aula hace 4 minutos" sin
@@ -244,6 +247,19 @@ export const pvaCourseSchema = z.object({
   courseId: z.number().int(),
   shortname: z.string(),
   fullname: z.string(),
+  // El ciclo y el número de clase salen del nombre corto (CSTI-<ciclo>-<clase>).
+  // null cuando el nombre no sigue ese patrón: no se deduce de las fechas.
+  term: z.string().nullable(),
+  classNbr: z.string().nullable(),
+  // La materia de MiCampus que es esta aula, por número de clase en el mismo ciclo.
+  micampus: z.object({ code: z.string(), title: z.string().nullable(), status: z.string() }).nullable(),
+  // Oculta en el tablero de la PVA: sigue siendo del estudiante, pero el sync
+  // no la refresca.
+  hiddenInDashboard: z.boolean(),
+  startDate: z.string().nullable(),
+  endDate: z.string().nullable(),
+  teachers: z.array(z.object({ name: z.string(), source: z.enum(['micampus', 'pva_anuncios']) })),
+  contact: z.object({ email: z.string().nullable(), emailKnown: z.boolean() }),
   progress: z.number().nullable(),
   lastAccessAt: z.string().nullable(),
   // El libro puede existir y no ser legible: showGrades es la precondición del
@@ -263,11 +279,14 @@ export const pvaCourseSchema = z.object({
 export const pvaDueItemSchema = z.object({
   // Estable entre corridas: es la llave de dedupe de quien lo consuma.
   id: z.string(),
-  kind: z.enum(['assign_due', 'forum_due', 'event']),
+  kind: z.enum(['assign_due', 'forum_due', 'quiz', 'event']),
   courseId: z.number().int().nullable(),
   courseShortname: z.string().nullable(),
+  term: z.string().nullable(),
   title: z.string(),
   dueAt: z.string(),
+  // La misma fecha en hora de Santo Domingo, para citarla sin hacer la cuenta.
+  dueLocal: z.string().nullable(),
   localDay: z.string().nullable(),
   cmid: z.number().int().nullable(),
   assignmentId: z.number().int().nullable(),
@@ -332,16 +351,123 @@ export const pvaGradeItemSchema = z.object({
 });
 
 export const pvaAnnouncementSchema = z.object({
-  kind: z.enum(['anuncio', 'tarea_por_vencer', 'otro']),
+  kind: z.enum(['anuncio', 'mensaje_de_foro', 'tarea_por_vencer', 'tarea', 'otro']),
   notificationId: z.number().int().nullable(),
   courseId: z.number().int().nullable(),
   courseShortname: z.string().nullable(),
+  term: z.string().nullable(),
   subject: z.string(),
   contextName: z.string().nullable(),
   url: z.string().nullable(),
   createdAt: z.string(),
+  createdLocal: z.string().nullable(),
+  author: z.string().nullable(),
+  // El texto completo cuando el mensaje del foro ya se leyó; null es "no se
+  // leyó todavía", no "vacío".
+  body: z.string().nullable(),
+  // El resumen de una línea que manda la PVA en el aviso.
+  preview: z.string().nullable(),
   readInPortal: z.boolean(),
 });
+
+export const pvaTeacherAnnouncementSchema = z.object({
+  postId: z.number().int(),
+  discussionId: z.number().int(),
+  courseId: z.number().int(),
+  courseShortname: z.string().nullable(),
+  term: z.string().nullable(),
+  subject: z.string().nullable(),
+  author: z.string().nullable(),
+  createdAt: z.string().nullable(),
+  createdLocal: z.string().nullable(),
+  text: z.string(),
+});
+
+// Lo que une curso y ciclo en los ítems de get_pending y get_pva_news.
+const pvaCourseRefSchema = {
+  courseId: z.number().int().nullable(),
+  courseShortname: z.string().nullable(),
+  courseName: z.string().nullable(),
+  term: z.string().nullable(),
+  micampusCode: z.string().nullable(),
+};
+
+export const PENDING_STATUSES = [
+  'pendiente',
+  'vencida_acepta_tarde',
+  'cerrada_sin_entregar',
+  'entregada',
+  'entregada_calificada',
+  'sin_acceso',
+  'desconocido',
+  'respondido_por_mi',
+  'vencido_sin_responder',
+  'cerrado_sin_responder',
+  'por_abrir',
+  'abierto_sin_hacer',
+  'abierto',
+  'hecho',
+  'cerrado_sin_hacer',
+  'cerrado',
+] as const;
+
+export const pendingItemSchema = z.object({
+  id: z.string(),
+  kind: z.enum(['tarea', 'foro', 'cuestionario']),
+  ...pvaCourseRefSchema,
+  title: z.string(),
+  opensAt: z.string().nullable(),
+  dueAt: z.string().nullable(),
+  dueLocal: z.string().nullable(),
+  cutoffAt: z.string().nullable(),
+  status: z.enum(PENDING_STATUSES),
+  url: z.string().nullable(),
+  assignmentId: z.number().int().nullable(),
+  cmid: z.number().int(),
+});
+
+export const pendingEnvelopeSchema = envelopeSchema(
+  z.object({
+    term: z.string().nullable(),
+    scope: z.string(),
+    window: z.object({ from: z.string().nullable(), to: z.string().nullable(), timezone: z.string() }),
+    statusLegend: z.string(),
+    items: z.array(pendingItemSchema),
+    doneHidden: z.number().int(),
+  })
+);
+
+export const pvaNewsEnvelopeSchema = envelopeSchema(
+  z.object({
+    scope: z.object({ term: z.string().nullable(), label: z.string(), defaulted: z.boolean() }),
+    since: z.string(),
+    announcements: z.array(
+      z.object({
+        kind: z.literal('anuncio'),
+        ...pvaCourseRefSchema,
+        postId: z.number().int(),
+        discussionId: z.number().int(),
+        isReply: z.boolean(),
+        subject: z.string().nullable(),
+        author: z.string().nullable(),
+        at: z.string().nullable(),
+        atLocal: z.string().nullable(),
+        text: z.string(),
+        url: z.string().nullable(),
+      })
+    ),
+    changes: z.array(
+      z.object({
+        kind: z.string(),
+        ...pvaCourseRefSchema,
+        title: z.string(),
+        at: z.string().nullable(),
+        atLocal: z.string().nullable(),
+        url: z.string().nullable(),
+      })
+    ),
+  })
+);
 
 export const pvaModuleFileSchema = z.object({
   fileId: z.number().int(),
@@ -393,9 +519,17 @@ export const pvaSectionSchema = z.object({
   modules: z.array(pvaModuleSchema),
 });
 
-export const pvaCoursesEnvelopeSchema = envelopeSchema(z.object({ courses: z.array(pvaCourseSchema) }));
+export const pvaCoursesEnvelopeSchema = envelopeSchema(
+  z.object({
+    term: z.string().nullable(),
+    scope: z.string(),
+    courses: z.array(pvaCourseSchema),
+    // Lo que quedó afuera del filtro, por ciclo: "no está" no es "no existe".
+    otherCycles: z.array(z.object({ term: z.string(), courses: z.number().int() })),
+  })
+);
 export const pvaDueEnvelopeSchema = envelopeSchema(
-  z.object({ horizonDays: z.number().int(), items: z.array(pvaDueItemSchema) })
+  z.object({ horizonDays: z.number().int(), term: z.string().nullable(), items: z.array(pvaDueItemSchema) })
 );
 export const pvaAssignmentEnvelopeSchema = envelopeSchema(
   z.object({ assignment: pvaAssignmentDetailSchema.nullable(), matches: z.array(z.object({ assignmentId: z.number().int(), name: z.string() })) })
@@ -410,7 +544,12 @@ export const pvaGradesEnvelopeSchema = envelopeSchema(
   })
 );
 export const pvaAnnouncementsEnvelopeSchema = envelopeSchema(
-  z.object({ items: z.array(pvaAnnouncementSchema), unreadInPortal: z.number().int().nullable() })
+  z.object({
+    term: z.string().nullable(),
+    items: z.array(pvaAnnouncementSchema),
+    teacherAnnouncements: z.array(pvaTeacherAnnouncementSchema),
+    unreadInPortal: z.number().int().nullable(),
+  })
 );
 // Un foro de estudiantes con lo publicado en él. `isMine` marca lo que publicó
 // la persona: un foro que ya contestó no se le propone otra vez.

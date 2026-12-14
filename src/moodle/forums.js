@@ -136,19 +136,22 @@ export async function syncForums(userId, { call = callPva, courseIds, now = Date
 const DISCUSSIONS_PER_FORUM = 30;
 
 /**
- * Los mensajes de los foros de estudiantes, para que un borrador no repita lo
- * que ya dijeron los compañeros.
+ * Los mensajes de los foros: los de estudiantes, para que un borrador no repita
+ * lo que ya dijeron los compañeros, y los del foro de anuncios (`news`), que es
+ * donde el profesor publica. Antes los anuncios quedaban fuera y de los 20
+ * foros `news` no había un solo mensaje guardado: el aviso decía "hay anuncio
+ * nuevo" y no había cómo leer qué decía.
  *
- * Solo los foros que no son de anuncios, y solo las discusiones que cambiaron
- * desde la última vuelta: `timemodified` de la discusión sube con cada
- * respuesta, así que una discusión quieta no cuesta una llamada. Un foro que
- * falla no tumba a los demás ni al resto del sync de foros: queda en
- * `failed` y se reintenta en la próxima vuelta.
+ * Incluir `news` no cambia quién avisa: los avisos de anuncio salen de la
+ * campanita y de `num_discussions` (ver alerts.js), no de esta tabla. Y sigue
+ * siendo barato: solo se leen las discusiones que cambiaron desde la última
+ * vuelta, porque `timemodified` de la discusión sube con cada respuesta y una
+ * discusión quieta no cuesta una llamada. Un foro que falla no tumba a los
+ * demás ni al resto del sync de foros: queda en `failed` y se reintenta en la
+ * próxima vuelta.
  */
 export async function syncForumPosts(userId, { call = callPva, now = Date.now() } = {}) {
-  const forums = db
-    .prepare("SELECT forum_id AS forumId FROM pva_forum WHERE user_id = ? AND type != 'news'")
-    .all(userId);
+  const forums = db.prepare('SELECT forum_id AS forumId FROM pva_forum WHERE user_id = ?').all(userId);
   const seen = db.prepare(
     'SELECT MAX(COALESCE(modified_at, created_at)) AS at FROM pva_forum_post WHERE user_id = ? AND discussion_id = ?'
   );

@@ -1,4 +1,5 @@
 import { hasColumn, hasTable, readRow, readRows } from './db.js';
+import { pvaTermCode } from '../shared/pva.ts';
 
 // Las lecturas del MCP. Todo el SQL del carril de lectura vive acá y pasa por
 // readRows/readRow, que validan contra la allowlist: ningún otro módulo del MCP
@@ -26,6 +27,8 @@ export const MAX_AGE_MINUTES = {
   holds: 12 * 60,
   catalog: 24 * 60,
   enrollmentWindows: 12 * 60,
+  // Se publica por semestre y cambia poco; una semana sin leerlo ya es raro.
+  academicCalendar: 7 * 24 * 60,
 };
 
 function parseTimestamp(value) {
@@ -541,11 +544,32 @@ export function lastRuntimeEvent() {
 
 const iso = (seconds) => (seconds == null ? null : new Date(seconds * 1000).toISOString());
 
+// El ciclo de un aula sale de su nombre corto: PUCMM las nombra
+// CSTI-<STRM>-<número de clase>, y ese número de clase es el mismo class_nbr de
+// MiCampus. Es lo único que ata un aula a un ciclo y a una materia inscrita: las
+// fechas de inicio y fin del curso en Moodle las pone cada profesor y se
+// solapan entre ciclos. Un nombre que no sigue el patrón no tiene ciclo, y se
+// dice así en vez de adivinarlo por las fechas.
+export function pvaCourseTerm(shortname) {
+  const term = pvaTermCode(shortname);
+  const classNbr = term ? String(shortname).trim().split('-').pop() : null;
+  return { term, classNbr };
+}
+
+/**
+ * Todas las aulas que la PVA sigue devolviendo, ocultas incluidas, con su ciclo.
+ *
+ * `hidden` es la marca de "oculto" del tablero de Moodle, no un dato del ciclo:
+ * un aula del ciclo que corre puede estar oculta y seguir publicando avisos y
+ * tareas. El sync solo refresca las visibles (src/moodle/courses.js), así que
+ * quien lea esto recibe la marca y decide; filtrar acá hacía desaparecer aulas
+ * cuyos avisos seguían llegando.
+ */
 export function pvaCourses(userId = LOCAL_USER_ID) {
   if (!hasTable('pva_course')) return [];
   const courses = readRows(
     `SELECT c.course_id AS courseId, c.shortname, c.fullname, c.progress, c.last_access AS lastAccess,
-            c.show_grades AS showGrades,
+            c.show_grades AS showGrades, c.hidden, c.startdate AS startDate, c.enddate AS endDate,
             a.reachable, a.last_errorcode AS errorcode,
             t.grade_display AS total,
             s.contents_at AS contentsAt, s.sections, s.modules
@@ -553,7 +577,7 @@ export function pvaCourses(userId = LOCAL_USER_ID) {
      LEFT JOIN pva_gradebook_access a ON a.user_id = c.user_id AND a.course_id = c.course_id
      LEFT JOIN pva_course_total t ON t.user_id = c.user_id AND t.course_id = c.course_id
      LEFT JOIN pva_course_sync s ON s.user_id = c.user_id AND s.course_id = c.course_id
-     WHERE c.user_id = ? AND c.hidden = 0 AND c.missing_since IS NULL
+     WHERE c.user_id = ? AND c.missing_since IS NULL
      ORDER BY c.shortname`,
     [userId],
     { c: 'pva_course', a: 'pva_gradebook_access', t: 'pva_course_total', s: 'pva_course_sync' }
@@ -595,6 +619,10 @@ export function pvaCourses(userId = LOCAL_USER_ID) {
     courseId: course.courseId,
     shortname: course.shortname,
     fullname: course.fullname,
+    ...pvaCourseTerm(course.shortname),
+    hiddenInDashboard: course.hidden === 1,
+    startDate: iso(course.startDate),
+    endDate: iso(course.endDate),
     progress: course.progress ?? null,
     lastAccessAt: iso(course.lastAccess),
     gradebook: {
@@ -631,7 +659,7 @@ export function pvaResolveCourse(userId = LOCAL_USER_ID, ref) {
   return readRow(
     `SELECT c.course_id AS courseId, c.shortname, c.fullname FROM pva_course c
      WHERE c.user_id = ? AND (c.shortname = ? COLLATE NOCASE OR c.fullname LIKE ? COLLATE NOCASE)
-     ORDER BY c.missing_since IS NOT NULL, c.shortname LIMIT 1`,
+     ORDER BY c.missing_since IS NOT NULL, c.startdate DESC, c.shortname LIMIT 1`,
     [userId, String(ref), `%${String(ref)}%`],
     { c: 'pva_course' }
   );
@@ -757,6 +785,31 @@ export function pvaDue(userId = LOCAL_USER_ID, { now = Date.now(), days = 7 } = 
     }
   }
 
+  // Los cuestionarios cierran a una hora publicada y mod_assign no los ve: sin
+  // esto, un examen en línea del jueves no aparecía en "qué vence".
+  for (const quiz of pvaQuizzes(userId)) {
+    if (quiz.closesAt == null || quiz.closesAt < from || quiz.closesAt > to) continue;
+    const key = `cmid:${quiz.cmid}`;
+    if (items.has(key)) continue;
+    items.set(key, {
+      id: key,
+      kind: 'quiz',
+      courseId: quiz.courseId,
+      courseShortname: quiz.courseShortname,
+      title: quiz.name,
+      dueAt: iso(quiz.closesAt),
+      localDay: null,
+      cmid: quiz.cmid,
+      assignmentId: null,
+      url: null,
+      overdue: false,
+      // Solo la finalización con seguimiento dice algo; sin ella no se sabe.
+      submitted: quiz.completionRule === 1 ? quiz.completionState === 1 : null,
+      graded: null,
+      status: null,
+    });
+  }
+
   return [...items.values()].sort((left, right) => left.dueAt.localeCompare(right.dueAt));
 }
 
@@ -779,7 +832,7 @@ export function pvaForum(userId = LOCAL_USER_ID, { forumId = null, cmid = null, 
     ? readRows(
         `SELECT f.forum_id AS forumId, f.name, c.shortname AS courseShortname FROM pva_forum f
          LEFT JOIN pva_course c ON c.user_id = f.user_id AND c.course_id = f.course_id
-         WHERE f.user_id = ? AND f.type != 'news' AND f.name LIKE ? COLLATE NOCASE
+         WHERE f.user_id = ? AND f.name LIKE ? COLLATE NOCASE
          ORDER BY f.duedate DESC LIMIT 10`,
         [userId, `%${query}%`],
         { f: 'pva_forum', c: 'pva_course' }
@@ -898,7 +951,7 @@ export function pvaNotifications(userId = LOCAL_USER_ID, { limit = 20 } = {}) {
   if (!hasTable('pva_notification')) return [];
   return readRows(
     `SELECT n.notification_id AS notificationId, n.component, n.eventtype, n.subject,
-            n.contexturl_name AS contextName, n.contexturl AS url, n.cmid, n.course_id AS courseId,
+            n.small_message AS smallMessage, n.contexturl_name AS contextName, n.contexturl AS url, n.cmid, n.course_id AS courseId,
             n.created_at AS createdAt, n.read_remote AS readRemote,
             c.shortname AS courseShortname,
             f.type AS forumType
@@ -988,20 +1041,246 @@ export function pvaSections(userId = LOCAL_USER_ID, courseId, { sectionNumber = 
 export function pvaInaccessible(userId = LOCAL_USER_ID) {
   if (!hasTable('pva_assignment_inaccessible')) return [];
   return readRows(
-    'SELECT i.course_id AS courseId, i.cmid FROM pva_assignment_inaccessible i WHERE i.user_id = ?',
+    'SELECT i.course_id AS courseId, i.cmid, i.message FROM pva_assignment_inaccessible i WHERE i.user_id = ?',
     [userId],
     { i: 'pva_assignment_inaccessible' }
   );
 }
 
-export function pvaMissingEvents(userId = LOCAL_USER_ID) {
-  if (!hasTable('pva_calendar_event')) return 0;
+/**
+ * Los eventos que dejaron de venir en el feed y cuya fecha todavía no pasó.
+ *
+ * Contar también los vencidos convertía el final de cada ciclo en una alarma:
+ * todo lo entregado sale del feed (solo publica lo que tiene acción pendiente),
+ * y 37 entregas hechas parecían 37 tareas perdidas. Lo que de verdad pide
+ * mirarse es una fecha FUTURA que desapareció: eso es una tarea que el
+ * profesor borró o movió, o una que se entregó antes de tiempo.
+ */
+export function pvaMissingEvents(userId = LOCAL_USER_ID, { from = Math.floor(Date.now() / 1000) } = {}) {
+  if (!hasTable('pva_calendar_event')) return { upcoming: 0, past: 0 };
   const row = readRow(
-    'SELECT COUNT(1) AS n FROM pva_calendar_event e WHERE e.user_id = ? AND e.missing_since IS NOT NULL',
-    [userId],
+    `SELECT SUM(CASE WHEN e.timesort >= ? THEN 1 ELSE 0 END) AS upcoming,
+            SUM(CASE WHEN e.timesort < ? THEN 1 ELSE 0 END) AS past
+     FROM pva_calendar_event e WHERE e.user_id = ? AND e.missing_since IS NOT NULL`,
+    [from, from, userId],
     { e: 'pva_calendar_event' }
   );
-  return row?.n ?? 0;
+  return { upcoming: row?.upcoming ?? 0, past: row?.past ?? 0 };
+}
+
+// La raíz del sitio, para armar el enlace de una actividad. Sale de lo que la
+// PVA dijo de sí misma, no de una constante: el día que cambie de dominio, el
+// enlace no queda apuntando al viejo.
+export function pvaSiteUrl(userId = LOCAL_USER_ID) {
+  if (!hasTable('pva_identity')) return null;
+  const row = readRow('SELECT pi.siteurl FROM pva_identity pi WHERE pi.user_id = ?', [userId], { pi: 'pva_identity' });
+  return row?.siteurl ? String(row.siteurl).replace(/\/+$/, '') : null;
+}
+
+/**
+ * Los cuestionarios (quiz) con sus fechas, de la última corrida de contenido de
+ * cada aula. La PVA publica cuándo abre y cuándo cierra cada uno en el árbol del
+ * curso; si el estudiante ya lo hizo solo se sabe por la marca de finalización,
+ * y solo cuando el profesor la activó.
+ */
+export function pvaQuizzes(userId = LOCAL_USER_ID) {
+  if (!hasTable('pva_module') || !hasTable('pva_module_date')) return [];
+  const rows = readRows(
+    `SELECT m.cmid, m.course_id AS courseId, m.name, m.completion_rule AS completionRule,
+            m.completion_state AS completionState, m.uservisible AS userVisible,
+            d.data_id AS dataId, d.ts,
+            c.shortname AS courseShortname
+     FROM pva_module m
+     JOIN pva_course_sync s ON s.user_id = m.user_id AND s.course_id = m.course_id AND s.contents_at = m.seen_at
+     JOIN pva_module_date d ON d.cmid = m.cmid
+     LEFT JOIN pva_course c ON c.user_id = m.user_id AND c.course_id = m.course_id
+     WHERE m.user_id = ? AND m.modname = 'quiz'
+     ORDER BY m.cmid`,
+    [userId],
+    { m: 'pva_module', s: 'pva_course_sync', d: 'pva_module_date', c: 'pva_course' }
+  );
+  const byCmid = new Map();
+  for (const row of rows) {
+    const quiz = byCmid.get(row.cmid) ?? {
+      cmid: row.cmid,
+      courseId: row.courseId,
+      courseShortname: row.courseShortname ?? null,
+      name: row.name,
+      completionRule: row.completionRule ?? null,
+      completionState: row.completionState ?? null,
+      userVisible: row.userVisible,
+      opensAt: null,
+      closesAt: null,
+    };
+    if (row.dataId === 'timeopen') quiz.opensAt = row.ts;
+    if (row.dataId === 'timeclose') quiz.closesAt = row.ts;
+    byCmid.set(row.cmid, quiz);
+  }
+  return [...byCmid.values()];
+}
+
+// Los foros donde la persona ya publicó, y los foros de los que hay algún
+// mensaje guardado. El segundo conjunto es el que permite decir "no se sabe" en
+// vez de "no respondiste" cuando los mensajes nunca se leyeron.
+export function pvaForumParticipation(userId = LOCAL_USER_ID) {
+  if (!hasTable('pva_forum_post')) return { mine: new Set(), synced: new Set() };
+  const rows = readRows(
+    `SELECT p.forum_id AS forumId, MAX(p.is_mine) AS mine FROM pva_forum_post p
+     WHERE p.user_id = ? GROUP BY p.forum_id`,
+    [userId],
+    { p: 'pva_forum_post' }
+  );
+  return {
+    mine: new Set(rows.filter((row) => row.mine === 1).map((row) => row.forumId)),
+    synced: new Set(rows.map((row) => row.forumId)),
+  };
+}
+
+/** Los foros con fecha de entrega, todos, para que quien llama decida la ventana. */
+export function pvaForumsWithDueDate(userId = LOCAL_USER_ID) {
+  if (!hasTable('pva_forum')) return [];
+  return readRows(
+    `SELECT f.forum_id AS forumId, f.course_id AS courseId, f.cmid, f.name, f.duedate, f.cutoffdate,
+            f.num_discussions AS numDiscussions, c.shortname AS courseShortname
+     FROM pva_forum f
+     LEFT JOIN pva_course c ON c.user_id = f.user_id AND c.course_id = f.course_id
+     WHERE f.user_id = ? AND f.duedate > 0
+     ORDER BY f.duedate`,
+    [userId],
+    { f: 'pva_forum', c: 'pva_course' }
+  );
+}
+
+/**
+ * Las tareas con todo lo que hace falta para decir en qué estado están, sin
+ * filtrar por fecha: la ventana la decide quien llama.
+ */
+export function pvaAssignmentsWithStatus(userId = LOCAL_USER_ID) {
+  if (!hasTable('pva_assignment')) return [];
+  return readRows(
+    `SELECT a.assignment_id AS assignmentId, a.cmid, a.course_id AS courseId, a.name, a.duedate,
+            a.cutoffdate, a.allowsubmissionsfromdate AS opensAt,
+            s.status, s.grading_status AS gradingStatus, s.extensionduedate AS extensionAt,
+            s.timemodified AS submittedAt, s.fetched_at AS statusFetchedAt,
+            c.shortname AS courseShortname
+     FROM pva_assignment a
+     LEFT JOIN pva_submission s ON s.assignment_id = a.assignment_id AND s.is_latest = 1
+     LEFT JOIN pva_course c ON c.user_id = a.user_id AND c.course_id = a.course_id
+     WHERE a.user_id = ?
+     ORDER BY a.duedate`,
+    [userId],
+    { a: 'pva_assignment', s: 'pva_submission', c: 'pva_course' }
+  );
+}
+
+/**
+ * Lo que publicó el profesor en los foros de anuncios (los `news`), con el
+ * texto completo. Es el cuerpo del anuncio: la campanita solo trae el asunto.
+ */
+export function pvaAnnouncementPosts(userId = LOCAL_USER_ID, { since = 0, limit = 50 } = {}) {
+  if (!hasTable('pva_forum_post') || !hasTable('pva_forum')) return [];
+  return readRows(
+    `SELECT p.post_id AS postId, p.discussion_id AS discussionId, p.parent_id AS parentId, p.subject,
+            p.author, p.is_mine AS isMine, p.message_text AS text, p.created_at AS createdAt,
+            p.modified_at AS modifiedAt,
+            f.forum_id AS forumId, f.course_id AS courseId, f.name AS forumName,
+            c.shortname AS courseShortname
+     FROM pva_forum_post p
+     JOIN pva_forum f ON f.forum_id = p.forum_id AND f.user_id = p.user_id
+     LEFT JOIN pva_course c ON c.user_id = f.user_id AND c.course_id = f.course_id
+     WHERE p.user_id = ? AND f.type = 'news' AND COALESCE(p.modified_at, p.created_at) >= ?
+     ORDER BY p.created_at DESC LIMIT ?`,
+    [userId, since, limit],
+    { p: 'pva_forum_post', f: 'pva_forum', c: 'pva_course' }
+  );
+}
+
+// Los mensajes de foro por id, con su foro. Un aviso de la campanita apunta a
+// discuss.php?d=<discusión>#p<mensaje>: con esto se le pone cuerpo.
+export function pvaPostsById(userId = LOCAL_USER_ID, postIds = []) {
+  if (!postIds.length || !hasTable('pva_forum_post')) return new Map();
+  const rows = readRows(
+    `SELECT p.post_id AS postId, p.discussion_id AS discussionId, p.subject, p.author, p.is_mine AS isMine,
+            p.message_text AS text, f.type AS forumType, f.course_id AS courseId
+     FROM pva_forum_post p
+     JOIN pva_forum f ON f.forum_id = p.forum_id AND f.user_id = p.user_id
+     WHERE p.user_id = ? AND p.post_id IN (${postIds.map(() => '?').join(', ')})`,
+    [userId, ...postIds],
+    { p: 'pva_forum_post', f: 'pva_forum' }
+  );
+  return new Map(rows.map((row) => [row.postId, row]));
+}
+
+// Cuántos foros de anuncios dicen tener discusiones y cuántos tienen algún
+// mensaje guardado. La diferencia es "no se leyó", no "no hay anuncios".
+export function pvaAnnouncementCoverage(userId = LOCAL_USER_ID) {
+  if (!hasTable('pva_forum')) return { forums: 0, withDiscussions: 0, withPosts: 0 };
+  const row = readRow(
+    `SELECT COUNT(1) AS forums,
+            SUM(CASE WHEN f.num_discussions > 0 THEN 1 ELSE 0 END) AS withDiscussions
+     FROM pva_forum f WHERE f.user_id = ? AND f.type = 'news'`,
+    [userId],
+    { f: 'pva_forum' }
+  );
+  const posts = hasTable('pva_forum_post')
+    ? readRow(
+        `SELECT COUNT(DISTINCT p.forum_id) AS n FROM pva_forum_post p
+         JOIN pva_forum f ON f.forum_id = p.forum_id AND f.user_id = p.user_id
+         WHERE p.user_id = ? AND f.type = 'news'`,
+        [userId],
+        { p: 'pva_forum_post', f: 'pva_forum' }
+      )
+    : null;
+  return { forums: row?.forums ?? 0, withDiscussions: row?.withDiscussions ?? 0, withPosts: posts?.n ?? 0 };
+}
+
+/** Lo que el sync del aula marcó como nuevo (tarea, nota, material, anuncio, por vencer). */
+export function pvaAlerts(userId = LOCAL_USER_ID, { since = 0, limit = 100 } = {}) {
+  if (!hasTable('pva_alert')) return [];
+  return readRows(
+    `SELECT al.alert_id AS alertId, al.kind, al.source, al.subject_key AS subjectKey, al.course_id AS courseId,
+            al.title, al.url, al.occurred_at AS occurredAt,
+            c.shortname AS courseShortname
+     FROM pva_alert al
+     LEFT JOIN pva_course c ON c.user_id = al.user_id AND c.course_id = al.course_id
+     WHERE al.user_id = ? AND al.occurred_at >= ?
+     ORDER BY al.occurred_at DESC LIMIT ?`,
+    [userId, since, limit],
+    { al: 'pva_alert', c: 'pva_course' }
+  );
+}
+
+export function pvaAssignmentCmid(userId = LOCAL_USER_ID, assignmentId) {
+  if (!hasTable('pva_assignment')) return null;
+  return (
+    readRow('SELECT a.cmid FROM pva_assignment a WHERE a.user_id = ? AND a.assignment_id = ?', [userId, assignmentId], {
+      a: 'pva_assignment',
+    })?.cmid ?? null
+  );
+}
+
+// El calendario académico público de PUCMM, tal como se raspó. No es dato de la
+// persona: es la página abierta de pucmm.edu.do.
+export function readAcademicCalendar() {
+  if (!hasTable('academic_calendar')) return [];
+  return readRows(
+    `SELECT ac.event_id AS id, ac.title, ac.starts_on AS startsOn, ac.ends_on AS endsOn, ac.url
+     FROM academic_calendar ac ORDER BY ac.starts_on, ac.title`,
+    [],
+    { ac: 'academic_calendar' }
+  );
+}
+
+// Resuelve el aula por su nombre corto exacto. Los avisos de foro de un aula
+// que no se sincroniza llegan sin course_id, pero su asunto empieza con el
+// nombre corto ("CSTI-1930-5225: ..."): con eso se recupera de qué materia son.
+export function pvaCourseByShortname(userId = LOCAL_USER_ID, shortname) {
+  if (!hasTable('pva_course') || !shortname) return null;
+  return readRow(
+    'SELECT c.course_id AS courseId, c.shortname FROM pva_course c WHERE c.user_id = ? AND c.shortname = ?',
+    [userId, shortname],
+    { c: 'pva_course' }
+  );
 }
 
 export { iso as pvaIso };

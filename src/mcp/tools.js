@@ -4,6 +4,7 @@ import { computeInsights } from '../shared/insights.ts';
 import { meetingSetsOverlap } from '../shared/meetings.ts';
 import { recommendCourses } from '../shared/recommend.ts';
 import { resolveTermPhase, TERM_EVENT_LABELS } from '../shared/termPhase.ts';
+import { calendarEventsForTerm } from '../shared/calendarPhases.ts';
 import { careerSummary } from '../shared/trajectory.ts';
 import {
   blockersEnvelopeSchema,
@@ -17,6 +18,8 @@ import {
   pvaSearchEnvelopeSchema,
   pvaFileEnvelopeSchema,
   pvaForumEnvelopeSchema,
+  pendingEnvelopeSchema,
+  pvaNewsEnvelopeSchema,
 } from '../shared/mcp.ts';
 import { completionLabel, submissionState } from '../shared/pva.ts';
 import { agentState, expandBlocks, getBlockers, getUpcoming, localDate, resolveCycle } from './kino.js';
@@ -24,6 +27,7 @@ import { MATRICULA } from '../diagnostics.js';
 import { htmlToText } from '../moodle/extract.js';
 import { connectionMode } from './db.js';
 import * as read from './read.js';
+import { courseIndex, inScope, localStamp, newsSince, pendingWork, PVA_TIMEZONE, resolvePvaScope } from './aula.js';
 
 // Las herramientas de LECTURA del servidor MCP.
 //
@@ -36,13 +40,17 @@ import * as read from './read.js';
 // viejo es lo que estás leyendo), warnings (qué tiene de sospechoso) y unknown
 // (qué NO se sabe y por qué). El último es lo que hace imposible el placeholder.
 
-const ALL_DATASETS = ['mySchedule', 'cart', 'grades', 'advisement', 'holds', 'enrollmentWindows', 'catalog'];
+// El catálogo no entra acá: su barrido es manual o nocturno y opcional, así que
+// estaría "viejo" en toda respuesta aunque no tenga nada que ver con la
+// pregunta. Lo declaran las herramientas que lo usan (find_courses,
+// suggest_load, get_degree_progress), junto con si el ciclo se barrió.
+const ALL_DATASETS = ['mySchedule', 'cart', 'grades', 'advisement', 'holds', 'enrollmentWindows'];
 
 // Las fechas del calendario académico que PeopleSoft simplemente no publica.
 // Salen nombradas en cada respuesta de ciclo para que un agente diga "no lo sé"
 // en vez de estimar una fecha de retiro que nadie escribió nunca.
 const PORTAL_SILENT_ON =
-  'PeopleSoft no publica esta fecha: vive en el calendario académico de PUCMM, fuera del portal.';
+  'PeopleSoft no publica esta fecha: vive en el calendario académico de PUCMM, fuera del portal. get_cycle la trae cuando el calendario publicado la tiene.';
 
 function envelope({ data, summary, freshness = [], warnings = [], unknown = [], now }) {
   return {
@@ -68,9 +76,8 @@ function overview({ now }) {
   const account = read.accountState();
   const cycle = resolveCycle(now);
   const target = cycle.current ?? cycle.next;
-  const enrolled = target
-    ? read.readEnrollments(read.LOCAL_USER_ID, target.term).filter((course) => course.status === 'enrolled')
-    : [];
+  const enrolledRows = target ? read.readEnrollments(read.LOCAL_USER_ID, target.term) : [];
+  const enrolled = enrolledRows.filter((course) => course.status === 'enrolled');
   const summary = summarizeGrades(
     read.readGrades().map((row) => ({ grade: row.grade, units: row.credits, status: row.status }))
   );
@@ -104,7 +111,9 @@ function overview({ now }) {
 
   const text = [
     profile?.career ? `Carrera ${profile.career} (pénsum ${profile.pensumNo ?? 'desconocido'}).` : 'Perfil sin sincronizar.',
-    target ? `Ciclo ${target.label ?? target.term}: ${enrolled.length} materia(s), ${data.enrolledCredits} crédito(s).` : 'No hay un ciclo resuelto contra hoy.',
+    target
+      ? `Ciclo ${target.label ?? target.term}${cycle.current ? ' (el actual)' : ' (el próximo: hoy cae entre ciclos)'}: ${enrolled.length} materia(s), ${data.enrolledCredits} crédito(s).`
+      : 'No hay un ciclo resuelto contra hoy.',
     summary.gpa === null ? 'Sin índice: no hay créditos calificados.' : `Índice ${summary.gpa.toFixed(3)} sobre ${summary.unitsTowardGpa} créditos.`,
   ].join(' ');
 
@@ -113,7 +122,10 @@ function overview({ now }) {
     summary: text,
     freshness: read.freshnessFor(ALL_DATASETS, { now: now.getTime() }),
     warnings: read.termIntegrityWarnings(),
-    unknown: tree ? [] : [{ kind: 'avance_del_pensum', reason: 'El informe de avance nunca se sincronizó.' }],
+    unknown: [
+      ...(tree ? [] : [{ kind: 'avance_del_pensum', reason: 'El informe de avance nunca se sincronizó.' }]),
+      ...enrollmentGaps(enrolledRows),
+    ],
     now,
   });
 }
@@ -124,21 +136,45 @@ function overview({ now }) {
 // term_events es la tabla canónica, pero puede no existir todavía en una base
 // instalada; cuando falta la fecha de inscripción se toma de enrollment_windows,
 // que es el mismo hecho del portal escrito por el scraper viejo.
-function eventsForTerm(termId) {
-  const events = read
-    .readTermEvents()
-    .filter((row) => row.termCode === termId)
-    .map((row) => ({
+//
+// La tercera fuente es el calendario académico público de PUCMM, que mikampus ya
+// raspa (src/academicCalendar.js) y que es el único lugar donde viven las
+// fechas de modificación, retiro y notas. Se proyecta con el mismo traductor
+// que usa la app (shared/calendarPhases.ts), así el MCP y la pantalla de Inicio
+// no pueden contestar fechas distintas. Precedencia, de menos a más específica:
+// calendario, ventana del portal, lo que el estudiante cargó a mano.
+function eventsForTerm(termId, termWindow = { startDate: null, endDate: null }) {
+  const byEvent = new Map();
+  const code = /^\d{4}$/.test(String(termId)) ? String(termId) : null;
+  for (const hit of calendarEventsForTerm(read.readAcademicCalendar(), { termCode: code, termWindow })) {
+    byEvent.set(`Regular Academic Session|${hit.event}`, {
+      event: hit.event,
+      session: 'Regular Academic Session',
+      startsOn: hit.startsOn,
+      endsOn: hit.endsOn,
+      source: 'calendario',
+      sourceNote: hit.title,
+    });
+  }
+  for (const row of read.readTermEvents().filter((entry) => entry.termCode === termId)) {
+    byEvent.set(`${row.session}|${row.event}`, {
       event: row.event,
       session: row.session,
       startsOn: row.startsOn,
       endsOn: row.endsOn,
       source: row.source,
       sourceNote: row.sourceNote,
-    }));
+    });
+  }
+  let events = [...byEvent.values()];
 
-  if (!events.some((event) => event.event === 'inscripcion-regular')) {
-    for (const window of read.readEnrollmentWindows().filter((row) => row.termCode === termId)) {
+  // La ventana que el portal publica para tu cuenta le gana a la del
+  // calendario institucional: es la misma etapa, dicha para vos.
+  const windows = read.readEnrollmentWindows().filter((row) => row.termCode === termId);
+  const typedByHand = events.some((event) => event.event === 'inscripcion-regular' && event.source === 'usuario');
+  if (!typedByHand && windows.length) {
+    events = events.filter((event) => event.event !== 'inscripcion-regular');
+    for (const window of windows) {
       events.push({
         event: 'inscripcion-regular',
         session: window.session,
@@ -169,8 +205,18 @@ function cycle({ term, now }) {
     });
   }
 
-  const events = eventsForTerm(target.term);
-  const phase = resolveTermPhase(events, { startDate: target.startDate, endDate: target.endDate }, now);
+  const termWindow = { startDate: target.startDate, endDate: target.endDate };
+  const events = eventsForTerm(target.term, termWindow);
+  const phase = resolveTermPhase(events, termWindow, now);
+  const calendar = read.readAcademicCalendar();
+  const today = localDate(now);
+  const horizon = localDate(new Date(now.getTime() + 120 * DAY_MS));
+  // Las fechas institucionales que vienen, en crudo y con su título: pagos,
+  // asuetos, preinscripción, exámenes I/E. Ninguna es una etapa del ciclo, y
+  // todas son un recordatorio.
+  const academicDates = calendar
+    .filter((row) => row.endsOn >= today && row.startsOn <= horizon)
+    .map((row) => ({ title: row.title, startsOn: row.startsOn, endsOn: row.endsOn, url: row.url ?? null }));
 
   return envelope({
     data: {
@@ -180,17 +226,20 @@ function cycle({ term, now }) {
       term: target,
       phase,
       events,
+      academicDates,
     },
-    summary: `Ciclo ${target.label ?? target.term}: etapa ${phase.phase} (${phase.confidence})${
+    summary: `Ciclo ${target.label ?? target.term}${term ? '' : resolved.current ? ' (el actual)' : ' (el próximo: hoy cae entre ciclos)'}: etapa ${phase.phase} (${phase.confidence})${
       phase.daysLeft === null ? '' : `, quedan ${phase.daysLeft} día(s)`
-    }.`,
-    freshness: read.freshnessFor(['mySchedule', 'enrollmentWindows'], { now: now.getTime() }),
+    }. ${events.length} fecha(s) de etapa conocidas, ${academicDates.length} fecha(s) del calendario académico en los próximos 120 días.`,
+    freshness: read.freshnessFor(['mySchedule', 'enrollmentWindows', 'academicCalendar'], { now: now.getTime() }),
     warnings: read.termIntegrityWarnings(),
     // Cada etapa sin fecha se nombra: el agente sabe qué preguntas no puede
     // contestar en vez de estimar una fecha de retiro que nadie publicó.
     unknown: phase.missing.map((event) => ({
       kind: event,
-      reason: `${TERM_EVENT_LABELS[event]} no tiene fecha cargada. ${PORTAL_SILENT_ON}`,
+      reason: calendar.length
+        ? `${TERM_EVENT_LABELS[event]} no aparece en el calendario académico publicado para este ciclo, ni la cargó nadie a mano. ${PORTAL_SILENT_ON}`
+        : `${TERM_EVENT_LABELS[event]} no tiene fecha cargada y el calendario académico nunca se leyó. ${PORTAL_SILENT_ON}`,
     })),
     now,
   });
@@ -199,6 +248,42 @@ function cycle({ term, now }) {
 // ── 3. get_schedule ────────────────────────────────────────────────────────
 
 const DAY_MS = 86_400_000;
+
+// Lo que falta de cada materia inscrita, nombrado. Mi Horario (la pantalla de
+// la que sale la inscripción) no publica ni el número de sección ni el
+// profesor: los dos se completan cruzando el número de clase con el catálogo,
+// y una materia cuyo catálogo nunca se barrió para ese ciclo se queda sin
+// ellos. Un null ahí es "no se sabe", nunca "no tiene profesor".
+// "Staff" es lo que PeopleSoft escribe cuando la sección todavía no tiene
+// profesor asignado: no es un nombre, y citarlo como profesor es inventar uno.
+export function knownInstructor(name) {
+  const clean = String(name ?? '').trim();
+  return clean && !/^(staff|tba|por asignar)$/i.test(clean) ? clean : null;
+}
+
+function enrollmentGaps(courses) {
+  const unknown = [];
+  for (const course of courses.filter((entry) => entry.status === 'enrolled')) {
+    const sinSeccion = course.sections.filter((section) => section.section == null);
+    const sinProfesor = course.sections.filter((section) => !knownInstructor(section.instructor));
+    const asignacionPendiente = sinProfesor.some((section) => section.instructor);
+    if (sinSeccion.length || sinProfesor.length) {
+      unknown.push({
+        kind: `seccion_y_profesor:${course.code}`,
+        reason: asignacionPendiente && !sinSeccion.length
+          ? `${course.code}: el portal publica "${sinProfesor[0].instructor}" como profesor, que es como PeopleSoft dice "todavía sin asignar". No es un nombre.`
+          : `${course.code}: Mi Horario no publica ${sinSeccion.length ? 'la sección' : ''}${sinSeccion.length && sinProfesor.length ? ' ni ' : ''}${sinProfesor.length ? 'el profesor' : ''}, y el catálogo local de ese ciclo no tiene la clase ${course.sections.map((section) => section.classNbr).join('/')} para completarlo. No es que no tenga: no se sabe.`,
+      });
+    }
+    if (course.sections.every((section) => section.meetings.every((meeting) => !meeting.start))) {
+      unknown.push({
+        kind: `horario_sin_hora:${course.code}`,
+        reason: `${course.code}: el portal no publicó día ni hora para esta materia (puede ser práctica, tesis o virtual sin horario).`,
+      });
+    }
+  }
+  return unknown;
+}
 
 function schedule({ term, from, to, now }) {
   const resolved = resolveCycle(now);
@@ -216,14 +301,40 @@ function schedule({ term, from, to, now }) {
   const nowStamp = `${localDate(now)}${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   const next = blocks.find((block) => `${block.date}${block.start}` >= nowStamp) ?? null;
 
+  const enrolled = courses.filter((entry) => entry.status === 'enrolled');
+  const which = target
+    ? `Ciclo ${target.label ?? target.term}${term ? '' : resolved.current ? ' (el actual)' : ' (el próximo: hoy cae entre ciclos)'}, ${enrolled.length} materia(s) inscrita(s). `
+    : '';
+  const startsLater = !next && target?.startDate && target.startDate > toIso ? ` Las clases de ese ciclo empiezan el ${target.startDate}.` : '';
+
   return envelope({
-    data: { term: target?.term ?? null, termLabel: target?.label ?? null, from: fromIso, to: toIso, blocks, nextClass: next },
+    data: {
+      term: target?.term ?? null,
+      termLabel: target?.label ?? null,
+      termStartDate: target?.startDate ?? null,
+      from: fromIso,
+      to: toIso,
+      enrolled: enrolled.map((course) => ({
+        code: course.code,
+        title: course.title,
+        units: course.units,
+        sections: course.sections.map((section) => ({
+          classNbr: section.classNbr,
+          component: section.component,
+          section: section.section,
+          instructor: section.instructor,
+          meetings: section.meetings,
+        })),
+      })),
+      blocks,
+      nextClass: next,
+    },
     summary: next
-      ? `${blocks.length} bloque(s) entre ${fromIso} y ${toIso}. Próxima clase: ${next.courseCode} el ${next.date} a las ${next.start}.`
-      : `${blocks.length} bloque(s) entre ${fromIso} y ${toIso}. No queda ninguna clase en ese rango.`,
+      ? `${which}${blocks.length} bloque(s) entre ${fromIso} y ${toIso}. Próxima clase: ${next.courseCode} el ${next.date} a las ${next.start}.`
+      : `${which}${blocks.length} bloque(s) entre ${fromIso} y ${toIso}. No queda ninguna clase en ese rango.${startsLater}`,
     freshness: read.freshnessFor(['mySchedule'], { now: now.getTime() }),
     warnings: read.termIntegrityWarnings(),
-    unknown: courses.length === 0 ? [{ kind: 'horario', reason: 'No hay inscripciones guardadas para ese ciclo.' }] : [],
+    unknown: courses.length === 0 ? [{ kind: 'horario', reason: 'No hay inscripciones guardadas para ese ciclo.' }] : enrollmentGaps(courses),
     now,
   });
 }
@@ -382,6 +493,33 @@ function groupSections(sections) {
   return [...byCourse.values()];
 }
 
+// La frescura de "catalog" es global y engaña: dice cuándo se barrió el
+// catálogo de CUALQUIER ciclo. Lo que importa al planificar es si el ciclo que
+// se mira se barrió alguna vez. El barrido completo es la operación más cara
+// contra el portal y por eso no corre solo: el cron nocturno (src/cron.js)
+// está apagado salvo que CATALOG_CRON_AT lo prenda, y entonces rota un subject
+// por noche. Sin barrido, las secciones que hay de ese ciclo son solo las que
+// trajeron tu horario, tu carrito o un vigilante.
+function catalogCoverage(term) {
+  const lastForTerm = read.lastSync('catalog', { term });
+  if (lastForTerm) {
+    return {
+      warnings: [],
+      note: `El catálogo de ${term} se barrió por última vez el ${lastForTerm} (UTC).`,
+    };
+  }
+  const sections = read.readSections(term).length;
+  return {
+    warnings: [
+      {
+        kind: 'catalogo_sin_barrer',
+        detail: `El catálogo del ciclo ${term} nunca se barrió completo: las ${sections} sección(es) que hay salen de tu horario, tu carrito o un vigilante de cupo, no de la oferta entera. Que una materia no aparezca no significa que no se oferte. El barrido programado está apagado salvo que mikampus corra con CATALOG_CRON_AT; también se puede barrir a mano desde la app.`,
+      },
+    ],
+    note: null,
+  };
+}
+
 function findCourses({ term, codes, query, onlyPending, fitsSchedule, maxResults, now }) {
   const resolved = resolveCycle(now);
   const planningTerm = term ?? resolved.next?.term ?? resolved.current?.term ?? null;
@@ -442,6 +580,7 @@ function findCourses({ term, codes, query, onlyPending, fitsSchedule, maxResults
     : shaped;
 
   const limited = filtered.slice(0, maxResults);
+  const coverage = catalogCoverage(planningTerm);
 
   return envelope({
     data: {
@@ -451,10 +590,11 @@ function findCourses({ term, codes, query, onlyPending, fitsSchedule, maxResults
       truncated: filtered.length > limited.length,
       campusNote:
         'El campus de una sección solo se conoce si el portal lo escribió; donde campusKnown es false, mikampus no lo sabe.',
+      catalogNote: coverage.note,
     },
-    summary: `${filtered.length} materia(s) en ${planningTerm}${filtered.length > limited.length ? `, se devuelven ${limited.length}` : ''}.`,
+    summary: `${filtered.length} materia(s) en ${planningTerm}${term ? '' : ' (por defecto el próximo ciclo; pasá term para otro)'}${filtered.length > limited.length ? `, se devuelven ${limited.length}` : ''}.`,
     freshness: read.freshnessFor(['catalog', 'mySchedule'], { now: now.getTime() }),
-    warnings: [],
+    warnings: coverage.warnings,
     unknown: [{ kind: 'prerrequisitos', reason: 'El portal no expone prerrequisitos por materia: mikampus no los conoce.' }],
     now,
   });
@@ -508,9 +648,9 @@ function suggestLoad({ term, maxCredits, now }) {
 
   return envelope({
     data: { term: planningTerm, ...result },
-    summary: `Propuesta de ${result.recommendations.length} materia(s), ${result.totalCredits} crédito(s) de un máximo de ${maxCredits}.`,
+    summary: `Propuesta para ${planningTerm}: ${result.recommendations.length} materia(s), ${result.totalCredits} crédito(s) de un máximo de ${maxCredits}.`,
     freshness: read.freshnessFor(['catalog', 'advisement', 'grades'], { now: now.getTime() }),
-    warnings: [],
+    warnings: catalogCoverage(planningTerm).warnings,
     unknown: [{ kind: 'prerrequisitos', reason: 'La propuesta no verifica prerrequisitos: el portal no los expone.' }],
     now,
   });
@@ -537,14 +677,27 @@ function upcoming({ horizonDays, now }) {
     summary: `${data.items.length} evento(s) en los próximos ${horizonDays} días (revisión ${data.revision}).`,
     freshness: read.freshnessFor(['mySchedule', 'enrollmentWindows'], { now: now.getTime() }),
     warnings: read.termIntegrityWarnings(),
-    unknown: [
-      { kind: 'modificacion-inscripcion', reason: PORTAL_SILENT_ON },
-      { kind: 'retiro-parcial', reason: PORTAL_SILENT_ON },
-      { kind: 'retiro-total', reason: PORTAL_SILENT_ON },
-      { kind: 'notas', reason: PORTAL_SILENT_ON },
-    ],
+    // Esta lista no trae las fechas del calendario académico (retiro,
+    // modificación, notas): su contrato con Kino es de clases, ventanas y
+    // entregas. Se dice cuáles existen y dónde están, en vez de afirmar que
+    // nadie las publicó.
+    unknown: calendarStagesNote(now),
     now,
   });
+}
+
+function calendarStagesNote(now) {
+  const resolved = resolveCycle(now);
+  const target = resolved.current ?? resolved.next;
+  const known = target
+    ? new Set(eventsForTerm(target.term, { startDate: target.startDate, endDate: target.endDate }).map((event) => event.event))
+    : new Set();
+  return ['modificacion-inscripcion', 'retiro-parcial', 'retiro-total', 'notas'].map((kind) => ({
+    kind,
+    reason: known.has(kind)
+      ? `${TERM_EVENT_LABELS[kind]} del ciclo ${target.term} tiene fecha en el calendario académico, pero esta lista no la incluye: pedila con get_cycle.`
+      : `${TERM_EVENT_LABELS[kind]} no tiene fecha conocida para ${target ? `el ciclo ${target.term}` : 'ningún ciclo'}. ${PORTAL_SILENT_ON}`,
+  }));
 }
 
 function activity({ limit, now }) {
@@ -602,7 +755,7 @@ const PVA_FEED_ONLY_PENDING =
   'El calendario de la PVA solo publica lo que tiene acción pendiente: una entrega ya hecha desaparece de ese feed. Lo que se sabe de una tarea entregada sale de la tarea, no del calendario.';
 
 const PVA_NO_ANNOUNCEMENT_BODY =
-  'El contenido de un anuncio no se puede leer: la función de discusiones del foro no está integrada todavía. De un anuncio se sabe que existe y en qué materia, no qué dice.';
+  'El texto de ese anuncio todavía no se leyó: el sync de foros baja los mensajes de los foros de anuncios, y este todavía no pasó por ahí (o el aula está oculta en el tablero y no se sincroniza). De ese anuncio se sabe que existe y en qué materia; preview trae el resumen corto que manda la PVA, que no es el texto completo.';
 
 // Por qué un material bajado no tiene texto buscable. Sale en la respuesta para
 // que cero resultados no se confunda con "no lo tenés".
@@ -798,10 +951,40 @@ function resolvePvaCourse(ref) {
   return course;
 }
 
-function pvaCourses({ now }) {
-  const courses = read.pvaCourses();
+function pvaCourses({ term, now }) {
+  const scope = resolvePvaScope(term, now);
+  const index = courseIndex();
+  const all = [...index.values()];
+  // Un aula cuyo nombre no dice el ciclo entra siempre: suponerle un ciclo la
+  // escondería justo cuando se está cursando (shared/pva.ts, pvaTermCode).
+  const selected = all.filter((course) => inScope(scope, index, course.courseId));
+  // Lo que queda afuera se resume por ciclo, para que "no está" nunca se lea
+  // como "no existe": está en otro ciclo y se pide con term.
+  const otherCycles = new Map();
+  for (const course of all.filter((entry) => !selected.includes(entry))) {
+    const key = course.term ?? 'sin_ciclo';
+    otherCycles.set(key, (otherCycles.get(key) ?? 0) + 1);
+  }
+  const courses = selected.map((course) => ({
+    ...course,
+    teachers: teachersFor(course),
+    contact: { email: null, emailKnown: false },
+  }));
   const warnings = [];
   const unknown = [];
+
+  const ocultas = courses.filter((course) => course.hiddenInDashboard);
+  if (ocultas.length) {
+    warnings.push({
+      kind: 'pva_aula_oculta',
+      detail: `${ocultas.length} aula(s) están ocultas en tu tablero de la PVA (${ocultas.map((course) => course.shortname).join(', ')}). Se listan igual porque siguen siendo tuyas, pero el sync no refresca su contenido, tareas ni foros: lo que se ve de ellas es de antes de ocultarlas.`,
+    });
+  }
+  unknown.push({
+    kind: 'pva_correo_del_profesor',
+    reason:
+      'El correo del profesor no se conoce: la PVA no deja a un estudiante listar participantes (core_enrol_get_enrolled_users está fuera de su alcance) y MiCampus solo publica el nombre. teachers trae el nombre con su procedencia; el correo no se deduce del nombre.',
+  });
 
   const sinLibro = courses.filter((course) => course.gradebook.reachable === false);
   for (const course of sinLibro) {
@@ -825,11 +1008,14 @@ function pvaCourses({ now }) {
     });
   }
 
+  const others = [...otherCycles.entries()].map(([cycleTerm, count]) => ({ term: cycleTerm, courses: count }));
   return envelope({
-    data: { courses },
+    data: { term: scope.term, scope: scope.label, courses, otherCycles: others },
     summary: courses.length
-      ? `${courses.length} materia(s) en el aula. ${courses.reduce((total, course) => total + course.assignments.openNow, 0)} tarea(s) abiertas ahora.`
-      : 'No hay materias del ciclo en la PVA (o todavía no se sincronizó el aula).',
+      ? `${courses.length} aula(s) del ${scope.label}. ${courses.reduce((total, course) => total + course.assignments.openNow, 0)} tarea(s) abiertas ahora.${
+          others.length ? ` Hay más aulas en otros ciclos (${others.map((entry) => `${entry.term}: ${entry.courses}`).join(', ')}); pedilas con term.` : ''
+        }`
+      : `No hay aulas del ${scope.label} en la PVA (o todavía no se sincronizó el aula).`,
     freshness: read.freshnessFor(['pvaCourses', 'pvaAssignments', 'pvaGrades'], { now: now.getTime() }),
     warnings,
     unknown,
@@ -837,16 +1023,59 @@ function pvaCourses({ now }) {
   });
 }
 
-function pvaDue({ days, now }) {
-  const items = read.pvaDue(read.LOCAL_USER_ID, { now: now.getTime(), days });
+// Quién da la materia, con de dónde salió el nombre. Dos fuentes y ninguna
+// completa: MiCampus publica el profesor de la sección (si el catálogo la
+// tiene), y el foro de anuncios dice quién escribió en él, que en la práctica
+// es el profesor del aula.
+function teachersFor(course) {
+  const names = new Map();
+  if (course.micampus && course.term) {
+    const enrolled = read
+      .readEnrollments(read.LOCAL_USER_ID, course.term)
+      .find((entry) => entry.code === course.micampus.code);
+    for (const section of enrolled?.sections ?? []) {
+      const name = knownInstructor(section.instructor);
+      if (name && section.classNbr === course.classNbr) names.set(name, 'micampus');
+    }
+  }
+  for (const post of read.pvaAnnouncementPosts(read.LOCAL_USER_ID, { limit: 200 })) {
+    if (post.courseId === course.courseId && post.author && !post.isMine && !names.has(post.author)) {
+      names.set(post.author, 'pva_anuncios');
+    }
+  }
+  return [...names.entries()].map(([name, source]) => ({ name, source }));
+}
+
+function pvaDue({ days, term, now }) {
+  const scope = resolvePvaScope(term ?? 'all', now);
+  const index = courseIndex();
+  const items = read
+    .pvaDue(read.LOCAL_USER_ID, { now: now.getTime(), days })
+    .filter((item) => inScope(scope, index, item.courseId))
+    .map((item) => ({ ...item, dueLocal: localStamp(item.dueAt), term: index.get(item.courseId)?.term ?? null }));
   const warnings = [];
   const unknown = [{ kind: 'pva_calendario', reason: PVA_FEED_ONLY_PENDING }];
 
-  const ausentes = read.pvaMissingEvents();
-  if (ausentes) {
+  const ausentes = read.pvaMissingEvents(read.LOCAL_USER_ID, { from: Math.floor(now.getTime() / 1000) });
+  if (ausentes.upcoming) {
     warnings.push({
       kind: 'pva_eventos_ausentes',
-      detail: `${ausentes} evento(s) dejaron de venir en el feed. Puede ser que se entregaron, que el profesor los borró o que quedaron fuera de la ventana: no se descartan solos.`,
+      detail: `${ausentes.upcoming} fecha(s) FUTURAS dejaron de venir en el feed. Puede ser que se entregaron antes de tiempo, o que el profesor las borró o las movió: no se descartan solas.`,
+    });
+  }
+  // Las que ya vencieron y salieron del feed son lo normal: el feed solo
+  // publica lo que tiene acción pendiente. Se cuentan sin alarma.
+  if (ausentes.past) {
+    unknown.push({
+      kind: 'pva_eventos_pasados_fuera_del_feed',
+      reason: `${ausentes.past} fecha(s) ya vencidas salieron del feed, que es lo normal al entregar o al cerrar el ciclo. Su estado real se ve tarea por tarea con get_pva_assignment o en get_pending.`,
+    });
+  }
+  const quizzesSinSeguimiento = items.filter((item) => item.kind === 'quiz' && item.submitted == null);
+  if (quizzesSinSeguimiento.length) {
+    unknown.push({
+      kind: 'pva_intento_de_cuestionario',
+      reason: `${quizzesSinSeguimiento.length} cuestionario(s) sin seguimiento de finalización: la PVA no le dice a mikampus si ya hiciste el intento.`,
     });
   }
   const sinEstado = items.filter((item) => item.assignmentId != null && item.status == null);
@@ -859,10 +1088,10 @@ function pvaDue({ days, now }) {
 
   const pendientes = items.filter((item) => item.submitted !== true);
   return envelope({
-    data: { horizonDays: days, items },
+    data: { horizonDays: days, term: scope.term, items },
     summary: items.length
-      ? `${items.length} fecha(s) en ${days} día(s), ${pendientes.length} sin entregar.`
-      : `Nada vence en los próximos ${days} día(s), según lo último que se leyó del aula.`,
+      ? `${items.length} fecha(s) en ${days} día(s) (${scope.label}), ${pendientes.length} sin entregar.`
+      : `Nada vence en los próximos ${days} día(s) (${scope.label}), según lo último que se leyó del aula. Lo vencido sin entregar no sale acá: está en get_pending.`,
     freshness: read.freshnessFor(['pvaCalendar', 'pvaAssignments', 'pvaSubmissions'], { now: now.getTime() }),
     warnings,
     unknown,
@@ -1084,40 +1313,101 @@ function pvaForum({ forumId, cmid, query, now }) {
   });
 }
 
-function pvaAnnouncements({ limit, now }) {
+// El mensaje al que apunta un aviso de foro: discuss.php?d=<discusión>#p<mensaje>.
+function postIdOf(url) {
+  const match = /discuss\.php\?d=\d+(?:[^#]*)#p(\d+)/.exec(String(url ?? ''));
+  return match ? Number(match[1]) : null;
+}
+
+// Los avisos de foro de un aula que no se sincroniza llegan sin course_id, pero
+// su asunto empieza con el nombre corto del aula ("CSTI-1930-5225: ...").
+function shortnameInSubject(subject) {
+  const match = /^([A-Z]{2,}-\d{3,6}-\d{3,6}):/.exec(String(subject ?? ''));
+  return match ? match[1] : null;
+}
+
+function noticeKind(notification, post) {
+  const forumType = notification.forumType ?? post?.forumType ?? null;
+  if (notification.component === 'mod_forum') {
+    // Solo es anuncio del profesor si el foro es de tipo news: el resto de los
+    // foros llega por el mismo component y no debe presentarse como anuncio.
+    if (forumType === 'news') return 'anuncio';
+    return 'mensaje_de_foro';
+  }
+  if (notification.eventtype === 'assign_due_soon') return 'tarea_por_vencer';
+  if (notification.component === 'mod_assign') return 'tarea';
+  return 'otro';
+}
+
+function pvaAnnouncements({ limit, term, now }) {
+  const scope = resolvePvaScope(term ?? 'all', now);
+  const index = courseIndex();
   const notifications = read.pvaNotifications(read.LOCAL_USER_ID, { limit });
+  const posts = read.pvaPostsById(
+    read.LOCAL_USER_ID,
+    notifications.map((notification) => postIdOf(notification.url)).filter((id) => id != null)
+  );
   const foros = read.pvaAnnouncementForums();
-  const unknown = [{ kind: 'pva_anuncios', reason: PVA_NO_ANNOUNCEMENT_BODY }];
+  const coverage = read.pvaAnnouncementCoverage();
+  const unknown = [];
   const warnings = [];
 
-  const items = notifications.map((notification) => ({
-    // Un aviso de foro solo es anuncio del profesor si su cmid resuelve a un
-    // foro de tipo news: el resto de los foros llega por el mismo component y
-    // no debe presentarse como anuncio.
-    kind:
-      notification.component === 'mod_forum' && notification.forumType === 'news'
-        ? 'anuncio'
-        : notification.eventtype === 'assign_due_soon'
-          ? 'tarea_por_vencer'
-          : 'otro',
-    notificationId: notification.notificationId,
-    courseId: notification.courseId ?? null,
-    courseShortname: notification.courseShortname ?? null,
-    subject: notification.subject,
-    contextName: notification.contextName ?? null,
-    url: notification.url ?? null,
-    createdAt: read.pvaIso(notification.createdAt),
-    // Lo mueve el portal web también: sirve para mostrar, no para decidir si
-    // ya se le avisó a alguien.
-    readInPortal: notification.readRemote === 1,
-  }));
+  const items = notifications
+    .map((notification) => {
+      const post = posts.get(postIdOf(notification.url)) ?? null;
+      const byName = notification.courseId == null ? read.pvaCourseByShortname(read.LOCAL_USER_ID, shortnameInSubject(notification.subject)) : null;
+      const courseId = notification.courseId ?? post?.courseId ?? byName?.courseId ?? null;
+      return {
+        kind: noticeKind(notification, post),
+        notificationId: notification.notificationId,
+        courseId,
+        courseShortname: notification.courseShortname ?? index.get(courseId)?.shortname ?? byName?.shortname ?? null,
+        term: index.get(courseId)?.term ?? null,
+        subject: notification.subject,
+        contextName: notification.contextName ?? null,
+        url: notification.url ?? null,
+        createdAt: read.pvaIso(notification.createdAt),
+        createdLocal: localStamp(read.pvaIso(notification.createdAt)),
+        // El cuerpo completo, cuando el mensaje del foro ya se leyó. preview es
+        // el resumen de una línea que manda la PVA en el aviso.
+        author: post?.author ?? null,
+        body: post?.text ?? null,
+        preview: notification.smallMessage ?? null,
+        // Lo mueve el portal web también: sirve para mostrar, no para decidir si
+        // ya se le avisó a alguien.
+        readInPortal: notification.readRemote === 1,
+      };
+    })
+    .filter((item) => inScope(scope, index, item.courseId));
+
+  // Los anuncios del profesor publicados en el tablón, con su texto. No
+  // dependen de la campanita: un anuncio puede no haber generado aviso.
+  const teacherAnnouncements = read
+    .pvaAnnouncementPosts(read.LOCAL_USER_ID, { limit })
+    .filter((post) => !post.isMine && inScope(scope, index, post.courseId))
+    .map((post) => ({
+      postId: post.postId,
+      discussionId: post.discussionId,
+      courseId: post.courseId,
+      courseShortname: post.courseShortname ?? null,
+      term: index.get(post.courseId)?.term ?? null,
+      subject: post.subject ?? null,
+      author: post.author ?? null,
+      createdAt: read.pvaIso(post.createdAt),
+      createdLocal: localStamp(read.pvaIso(post.createdAt)),
+      text: post.text ?? '',
+    }));
 
   const sinCurso = items.filter((item) => item.courseId == null);
   if (sinCurso.length) {
     warnings.push({
       kind: 'pva_aviso_sin_curso',
-      detail: `${sinCurso.length} aviso(s) apuntan a una actividad de una materia que no está sincronizada: se muestran igual, con su título.`,
+      detail: `${sinCurso.length} aviso(s) apuntan a una actividad de un aula que mikampus no tiene guardada: se muestran igual, con su título.`,
     });
+  }
+  const anunciosSinCuerpo = items.filter((item) => item.kind === 'anuncio' && item.body == null);
+  if (anunciosSinCuerpo.length || coverage.withDiscussions > coverage.withPosts) {
+    unknown.push({ kind: 'pva_anuncios', reason: PVA_NO_ANNOUNCEMENT_BODY });
   }
   if (!foros.length) {
     unknown.push({
@@ -1127,12 +1417,94 @@ function pvaAnnouncements({ limit, now }) {
   }
 
   return envelope({
-    data: { items, unreadInPortal: null },
-    summary: items.length
-      ? `${items.length} aviso(s) recientes del aula, ${items.filter((item) => item.kind === 'anuncio').length} del profesor.`
-      : 'No hay avisos recientes en el aula.',
+    data: { term: scope.term, items, teacherAnnouncements, unreadInPortal: null },
+    summary: items.length || teacherAnnouncements.length
+      ? `${items.length} aviso(s) recientes del aula (${scope.label}), ${items.filter((item) => item.kind === 'anuncio').length} del profesor; ${teacherAnnouncements.length} anuncio(s) del tablón con su texto.`
+      : `No hay avisos recientes en el aula (${scope.label}).`,
     freshness: read.freshnessFor(['pvaNotifications', 'pvaForums'], { now: now.getTime() }),
     warnings,
+    unknown,
+    now,
+  });
+}
+
+const PENDING_STATUS_NOTE =
+  'status: pendiente, vencida_acepta_tarde (venció y la PVA todavía recibe), cerrada_sin_entregar, entregada, entregada_calificada, sin_acceso (la PVA no deja ver la actividad), desconocido (nunca se consultó). Foros: pendiente, respondido_por_mi, vencido_sin_responder, cerrado_sin_responder, desconocido (sus mensajes nunca se leyeron). Cuestionarios: por_abrir, abierto_sin_hacer, hecho, cerrado_sin_hacer; abierto y cerrado a secas cuando el profesor no activó la finalización y no se sabe si hiciste el intento.';
+
+function pending({ days, overdueDays, term, includeDone, now }) {
+  const result = pendingWork({ days, overdueDays, term, includeDone, now });
+  const warnings = [];
+  const unknown = [];
+  if (result.counts.unknownStatus) {
+    unknown.push({
+      kind: 'pva_estado_desconocido',
+      reason: `${result.counts.unknownStatus} actividad(es) con status desconocido: su estado de entrega o sus mensajes nunca se leyeron. No se asume que estén pendientes ni hechas.`,
+    });
+  }
+  if (result.counts.noAccess) {
+    warnings.push({
+      kind: 'pva_sin_acceso',
+      detail: `${result.counts.noAccess} actividad(es) existen pero la PVA responde que no tenés acceso (suele ser una restricción del profesor). El sync ya no las consulta.`,
+    });
+  }
+  if (result.counts.quizzesWithoutTracking) {
+    unknown.push({
+      kind: 'pva_intento_de_cuestionario',
+      reason: `${result.counts.quizzesWithoutTracking} cuestionario(s) sin seguimiento de finalización: la PVA no le dice a mikampus si ya hiciste el intento.`,
+    });
+  }
+  if (result.hiddenCourses.length) {
+    warnings.push({
+      kind: 'pva_aula_oculta',
+      detail: `${result.hiddenCourses.length} aula(s) de este alcance están ocultas en tu tablero de la PVA (${result.hiddenCourses.map((course) => course.shortname).join(', ')}): el sync no las refresca, así que una tarea nueva ahí no aparece.`,
+    });
+  }
+  const atrasadas = result.items.filter((item) => /vencid|cerrad/.test(item.status));
+  return envelope({
+    data: {
+      term: result.scope.term,
+      scope: result.scope.label,
+      window: result.window,
+      statusLegend: PENDING_STATUS_NOTE,
+      items: result.items,
+      doneHidden: result.hiddenDone,
+    },
+    summary: result.items.length
+      ? `${result.items.length} actividad(es) del ${result.scope.label} entre ${result.window.from.slice(0, 10)} y ${result.window.to.slice(0, 10)}${
+          atrasadas.length ? `, ${atrasadas.length} ya vencida(s) sin hacer` : ''
+        }${result.hiddenDone ? `; ${result.hiddenDone} ya hecha(s) no se listan (includeDone las muestra)` : ''}. Horas en ${PVA_TIMEZONE} en dueLocal.`
+      : `Nada pendiente en el aula del ${result.scope.label} entre ${result.window.from.slice(0, 10)} y ${result.window.to.slice(0, 10)}${result.hiddenDone ? ` (${result.hiddenDone} ya hecha(s))` : ''}.`,
+    freshness: read.freshnessFor(['pvaAssignments', 'pvaSubmissions', 'pvaForums', 'pvaContents'], { now: now.getTime() }),
+    warnings,
+    unknown,
+    now,
+  });
+}
+
+function pvaNews({ since, term, limit, now }) {
+  const sinceDate = since ? new Date(since) : new Date(now.getTime() - DAY_MS);
+  if (Number.isNaN(sinceDate.getTime())) throw new Error(`Fecha inválida en since: ${since}`);
+  const result = newsSince({ since: sinceDate, term, limit, now });
+  const coverage = read.pvaAnnouncementCoverage();
+  const unknown = [
+    {
+      kind: 'pva_cambios_de_fecha',
+      reason: 'Un cambio de fecha de entrega no se registra como novedad: la base guarda la fecha vigente, no su historia. get_pending siempre trae la fecha actual.',
+    },
+  ];
+  if (coverage.withDiscussions > coverage.withPosts) {
+    unknown.push({
+      kind: 'pva_anuncios',
+      reason: `${coverage.withDiscussions - coverage.withPosts} foro(s) de anuncios tienen discusiones cuyo texto todavía no se leyó: un anuncio de ahí no sale en announcements hasta el próximo sync de foros.`,
+    });
+  }
+  return envelope({
+    data: result,
+    summary: `Desde ${localStamp(result.since)} (${result.scope.label}): ${result.announcements.length} anuncio(s) del profesor con su texto y ${result.changes.length} novedad(es) del aula (tareas nuevas, notas, materiales, vencimientos).`,
+    freshness: read.freshnessFor(['pvaForums', 'pvaAssignments', 'pvaGrades', 'pvaContents', 'pvaNotifications'], {
+      now: now.getTime(),
+    }),
+    warnings: [],
     unknown,
     now,
   });
@@ -1221,7 +1593,7 @@ export const READ_TOOLS = [
     config: {
       title: 'Cómo voy',
       description:
-        'Retrato completo en una sola llamada: carrera y pénsum, ciclo actual y siguiente, materias inscritas con créditos, índice acumulado, créditos que faltan, holds y estado del agente. Empezá por acá en cualquier conversación sobre la carrera de Elias.',
+        'Retrato completo de MiCampus en una sola llamada: carrera y pénsum, ciclo actual y siguiente, materias inscritas con créditos, índice acumulado, créditos que faltan, holds y estado del agente. Las materias inscritas son las del ciclo que corre hoy o, si hoy cae entre ciclos, las del próximo; el resumen dice cuál. Empezá por acá en cualquier conversación sobre la carrera de Elias.',
       inputSchema: {},
     },
     run: overview,
@@ -1229,10 +1601,10 @@ export const READ_TOOLS = [
   {
     name: 'get_cycle',
     config: {
-      title: 'En qué etapa está el ciclo',
+      title: 'En qué etapa está el ciclo y sus fechas',
       description:
-        'Etapa del ciclo académico y qué se puede hacer en ella (inscribir, modificar, dar de baja), con las fechas que el portal publicó y las que no. Las etapas abiertas son varias a la vez, no una: `open` es la lista real y `phase` es solo el título.',
-      inputSchema: { term: z.string().optional().describe('Código STRM o etiqueta del ciclo; por defecto el actual') },
+        'Etapa del ciclo académico y qué se puede hacer en ella (inscribir, modificar, retirar), con las fechas de cada etapa: las de inscripción salen del portal, y las de modificación, retiro parcial y total y notas salen del calendario académico publicado por PUCMM (source "calendario"). academicDates trae además las fechas institucionales de los próximos 120 días (pagos, asuetos, preinscripción, exámenes I/E). Las etapas abiertas son varias a la vez: `open` es la lista real y `phase` es solo el título. Por defecto, el ciclo que corre hoy o el próximo si hoy cae entre ciclos.',
+      inputSchema: { term: z.string().optional().describe('STRM (ej. 1940) o etiqueta del ciclo; por defecto el actual o, entre ciclos, el próximo') },
     },
     run: ({ term, now }) => cycle({ term: term ?? null, now }),
   },
@@ -1241,9 +1613,9 @@ export const READ_TOOLS = [
     config: {
       title: 'Qué tengo hoy o esta semana',
       description:
-        'Clases con día, hora y aula, expandidas a fechas concretas dentro de un rango, recortadas contra las fechas reales de cada inscripción. Devuelve también la próxima clase.',
+        'Clases con día, hora y aula, expandidas a fechas concretas dentro de un rango, recortadas contra las fechas reales de cada inscripción, más la lista de materias inscritas del ciclo con sus componentes. Devuelve también la próxima clase. Por defecto usa el ciclo que corre hoy o, entre ciclos, el próximo; si sus clases empiezan después del rango, el resumen dice cuándo. Una sección o un profesor en null es "no se sabe" (unknown dice por qué), no "no tiene".',
       inputSchema: {
-        term: z.string().optional(),
+        term: z.string().optional().describe('STRM o etiqueta; por defecto el actual o, entre ciclos, el próximo'),
         from: z.string().optional().describe('Fecha ISO YYYY-MM-DD; por defecto hoy'),
         to: z.string().optional().describe('Fecha ISO YYYY-MM-DD; por defecto dentro de 7 días'),
       },
@@ -1278,9 +1650,9 @@ export const READ_TOOLS = [
     config: {
       title: 'Qué puedo inscribir',
       description:
-        'Busca materias y secciones del catálogo local de un ciclo, con cupo, horario y el choque contra lo que ya tenés inscrito. El campus solo aparece si el portal lo escribió: no se deduce del número de sección.',
+        'Busca materias y secciones del catálogo local de un ciclo, con cupo, horario y el choque contra lo que ya tenés inscrito. Por defecto mira el PRÓXIMO ciclo (el de planificación), no el actual. Si ese ciclo nunca se barrió completo, warnings lo dice: entonces que una materia no aparezca no significa que no se oferte. El campus solo aparece si el portal lo escribió: no se deduce del número de sección.',
       inputSchema: {
-        term: z.string().optional(),
+        term: z.string().optional().describe('STRM o etiqueta; por defecto el próximo ciclo'),
         codes: z.array(z.string()).optional().describe('Códigos canónicos exactos, ej. ICC-303'),
         query: z.string().optional().describe('Texto libre sobre código y título'),
         onlyPending: z.boolean().optional().describe('Solo materias pendientes de tu pénsum'),
@@ -1304,8 +1676,11 @@ export const READ_TOOLS = [
     config: {
       title: 'Qué debería inscribir',
       description:
-        'Propone una combinación de materias para un ciclo drenando primero el período pendiente más viejo del pénsum, con secciones que caben juntas en el horario. No guarda nada ni toca el portal.',
-      inputSchema: { term: z.string().optional(), maxCredits: z.number().min(1).max(40).optional() },
+        'Propone una combinación de materias para un ciclo drenando primero el período pendiente más viejo del pénsum, con secciones que caben juntas en el horario. Por defecto el próximo ciclo. Solo propone sobre lo que hay en el catálogo local: si ese ciclo no se barrió, warnings lo dice. No guarda nada ni toca el portal.',
+      inputSchema: {
+        term: z.string().optional().describe('STRM o etiqueta; por defecto el próximo ciclo'),
+        maxCredits: z.number().min(1).max(40).optional().describe('Por defecto 21'),
+      },
     },
     run: ({ term, maxCredits, now }) => suggestLoad({ term: term ?? null, maxCredits: maxCredits ?? 21, now }),
   },
@@ -1314,7 +1689,7 @@ export const READ_TOOLS = [
     config: {
       title: 'Qué me está frenando',
       description:
-        'Lista rankeada de lo que bloquea a Elias ahora: holds, ventana de inscripción por cerrar, secciones cerradas en el carrito, datos viejos o nunca leídos, agente apagado, inconsistencias de datos.',
+        'Lista rankeada de lo que bloquea a Elias ahora en MiCampus: holds, ventana de inscripción por cerrar o cerrada del ciclo actual o el próximo (la de un ciclo ya terminado no se lista), secciones cerradas en el carrito, datos viejos o nunca leídos, agente apagado, inconsistencias de datos. No incluye tareas del aula: para eso, get_pending.',
       inputSchema: {},
       outputSchema: blockersEnvelopeSchema,
     },
@@ -1325,7 +1700,7 @@ export const READ_TOOLS = [
     config: {
       title: 'Qué viene',
       description:
-        'Lista plana de fechas próximas (clases, límites de ciclo, apertura y cierre de inscripción, disparos programados) con id estable, precisión y procedencia. Pensada para un gestor de tareas: cuando allDay es true NO hay hora publicada y no se puede poner un recordatorio a hora fija encima.',
+        'Lista plana de fechas próximas (clases, límites de ciclo, apertura y cierre de inscripción, disparos programados, tareas y foros del aula sin entregar) con id estable, precisión y procedencia. Es el contrato de Kino: no trae cuestionarios, anuncios ni lo ya vencido (eso está en get_pending), ni las fechas de retiro o modificación (eso está en get_cycle). Cuando allDay es true NO hay hora publicada y no se puede poner un recordatorio a hora fija encima.',
       inputSchema: { horizonDays: z.number().int().min(1).max(120).optional().describe('Por defecto 14') },
       outputSchema: upcomingEnvelopeSchema,
     },
@@ -1336,22 +1711,59 @@ export const READ_TOOLS = [
     config: {
       title: 'Mis materias en el aula (PVA)',
       description:
-        'Las materias del ciclo en la PVA, el Moodle de PUCMM, con cuántas tareas hay, cuántas están entregadas y si el libro de calificaciones del profesor es legible. Es el aula: para el expediente oficial, la inscripción o el horario, usá las herramientas de MiCampus.',
-      inputSchema: {},
+        'Las aulas de la PVA, el Moodle de PUCMM, de UN ciclo: por defecto el que corre hoy o, entre ciclos, el próximo (term="all" las trae todas, term="1930" las de ese ciclo). Cada aula trae su ciclo y número de clase (salen del nombre CSTI-<ciclo>-<clase>), la materia de MiCampus a la que corresponde (micampusCode), si está oculta en el tablero (hiddenInDashboard: el sync no la refresca), los profesores conocidos con su procedencia, cuántas tareas hay y entregadas, y si el libro de calificaciones es legible. otherCycles dice cuántas aulas quedaron fuera por ciclo. El correo del profesor no se conoce. Es el aula: para el expediente, la inscripción o el horario, usá las herramientas de MiCampus.',
+      inputSchema: {
+        term: z.string().optional().describe('STRM del ciclo (ej. 1940) o "all"; por defecto el actual o, entre ciclos, el próximo'),
+      },
       outputSchema: pvaCoursesEnvelopeSchema,
     },
-    run: pvaCourses,
+    run: ({ term, now }) => pvaCourses({ term: term ?? null, now }),
+  },
+  {
+    name: 'get_pending',
+    config: {
+      title: 'Qué tengo pendiente en el aula',
+      description:
+        'La lista para un recordatorio: tareas, foros con fecha y cuestionarios de la PVA entre hace overdueDays días y dentro de days días, cada uno con su fecha exacta en ISO (UTC) y en hora de Santo Domingo (dueLocal), su estado (entregada, respondido por mí, vencida, sin acceso, desconocido...) y el enlace a la actividad. Lo ya hecho se oculta salvo includeDone. Por defecto el ciclo que corre o, entre ciclos, el próximo; term="all" mira todas las aulas. Solo lectura: no entrega ni publica nada.',
+      inputSchema: {
+        days: z.number().int().min(1).max(120).optional().describe('Hacia adelante; por defecto 14'),
+        overdueDays: z.number().int().min(0).max(120).optional().describe('Hacia atrás, para lo vencido sin hacer; por defecto 14'),
+        term: z.string().optional().describe('STRM o "all"; por defecto el actual o, entre ciclos, el próximo'),
+        includeDone: z.boolean().optional().describe('Incluir lo ya entregado o hecho; por defecto false'),
+      },
+      outputSchema: pendingEnvelopeSchema,
+    },
+    run: ({ days, overdueDays, term, includeDone, now }) =>
+      pending({ days: days ?? 14, overdueDays: overdueDays ?? 14, term: term ?? null, includeDone: Boolean(includeDone), now }),
+  },
+  {
+    name: 'get_pva_news',
+    config: {
+      title: 'Qué hay de nuevo en el aula',
+      description:
+        'Lo nuevo en la PVA desde una fecha, para el resumen diario: los anuncios que el profesor publicó en el tablón con su texto completo y autor, y lo que el sync detectó como nuevo (tarea nueva, nota publicada o cambiada, material nuevo, tarea por vencer), cada uno con enlace. Por defecto desde hace 24 horas y en el ciclo que corre o el próximo. Los cambios de fecha de entrega no se registran como novedad.',
+      inputSchema: {
+        since: z.string().optional().describe('Fecha o fecha y hora ISO; por defecto hace 24 horas'),
+        term: z.string().optional().describe('STRM o "all"; por defecto el actual o, entre ciclos, el próximo'),
+        limit: z.number().int().min(1).max(200).optional().describe('Por defecto 50 por lista'),
+      },
+      outputSchema: pvaNewsEnvelopeSchema,
+    },
+    run: ({ since, term, limit, now }) => pvaNews({ since: since ?? null, term: term ?? null, limit: limit ?? 50, now }),
   },
   {
     name: 'get_pva_due',
     config: {
       title: 'Qué vence en el aula',
       description:
-        'Lo que vence en la PVA en los próximos días: tareas, foros con fecha y eventos del calendario, unidos por cmid y con el estado de entrega de cada uno. El feed de la PVA solo publica lo que tiene acción pendiente, así que lo ya entregado sale de la tarea y no del calendario.',
-      inputSchema: { days: z.number().int().min(1).max(60).optional().describe('Por defecto 7') },
+        'Lo que vence en la PVA en los próximos días: tareas, foros con fecha, cuestionarios (kind quiz, por su cierre) y eventos del calendario, unidos por cmid y con el estado de entrega de cada uno y la hora local (dueLocal). Mira solo hacia adelante: lo vencido sin entregar está en get_pending. Por defecto todas las aulas (las fechas ya filtran); term lo acota a un ciclo. El feed de la PVA solo publica lo que tiene acción pendiente, así que lo ya entregado sale de la tarea y no del calendario.',
+      inputSchema: {
+        days: z.number().int().min(1).max(60).optional().describe('Por defecto 7'),
+        term: z.string().optional().describe('STRM del ciclo; por defecto todos'),
+      },
       outputSchema: pvaDueEnvelopeSchema,
     },
-    run: ({ days, now }) => pvaDue({ days: days ?? 7, now }),
+    run: ({ days, term, now }) => pvaDue({ days: days ?? 7, term: term ?? null, now }),
   },
   {
     name: 'get_pva_assignment',
@@ -1374,7 +1786,9 @@ export const READ_TOOLS = [
       title: 'Notas del aula de una materia',
       description:
         'El libro de calificaciones que el profesor lleva en la PVA para una materia, item por item, con su total. NO es el expediente: la nota oficial sale de MiCampus con get_academics y no tiene por qué coincidir. Si el profesor ocultó su libro, la respuesta lo dice en unknown en vez de contestar que no hay notas.',
-      inputSchema: { course: z.string().min(2).describe('Nombre corto de la materia (por ejemplo MAT-101-01) o su id') },
+      inputSchema: {
+        course: z.string().min(2).describe('Nombre corto del aula (ej. CSTI-1940-6487, lo trae get_pva_courses), parte del nombre de la materia o su courseId'),
+      },
       outputSchema: pvaGradesEnvelopeSchema,
     },
     run: pvaGrades,
@@ -1384,18 +1798,21 @@ export const READ_TOOLS = [
     config: {
       title: 'Avisos y anuncios del aula',
       description:
-        'Los avisos recientes de la campanita de la PVA, clasificados: anuncio del profesor (solo si el aviso resuelve a un foro de anuncios), tarea por vencer, u otro. Del anuncio se sabe que existe y en qué materia; su contenido todavía no se puede leer.',
-      inputSchema: { limit: z.number().int().min(1).max(50).optional().describe('Por defecto 20') },
+        'Dos listas. items: los avisos recientes de la campanita de la PVA, clasificados (anuncio del profesor solo si el aviso resuelve a un foro de anuncios; mensaje_de_foro; tarea_por_vencer; tarea; otro), con body = el texto completo del mensaje cuando ya se leyó del foro, y preview = el resumen corto que manda la PVA. teacherAnnouncements: lo que el profesor publicó en el tablón de anuncios, con autor y texto completo, haya generado aviso o no. Por defecto todas las aulas; term acota a un ciclo. Si un anuncio no trae body, unknown dice por qué.',
+      inputSchema: {
+        limit: z.number().int().min(1).max(50).optional().describe('Por defecto 20'),
+        term: z.string().optional().describe('STRM del ciclo; por defecto todos'),
+      },
       outputSchema: pvaAnnouncementsEnvelopeSchema,
     },
-    run: ({ limit, now }) => pvaAnnouncements({ limit: limit ?? 20, now }),
+    run: ({ limit, term, now }) => pvaAnnouncements({ limit: limit ?? 20, term: term ?? null, now }),
   },
   {
     name: 'get_pva_forum',
     config: {
       title: 'Un foro de la materia con lo que dijeron los compañeros',
       description:
-        'Un foro de estudiantes de la PVA: su consigna, su fecha y cada mensaje publicado, con autor y texto, agrupado por discusión. Sirve para redactar un aporte que no repita lo que ya dijeron los demás. Se pide por forumId, cmid (los trae get_pva_section) o parte del nombre; varias coincidencias se devuelven para elegir. answeredByMe dice si la persona ya publicó. Es lectura de lo que se guardó en el último sync de foros: publicar en el foro no es algo que esta herramienta haga.',
+        'Un foro de la PVA (de estudiantes o el tablón de anuncios del profesor): su consigna, su fecha y cada mensaje publicado, con autor y texto, agrupado por discusión. Sirve para redactar un aporte que no repita lo que ya dijeron los demás, o para leer un hilo de anuncios entero. Se pide por forumId, cmid (los trae get_pva_section) o parte del nombre; varias coincidencias se devuelven para elegir. answeredByMe dice si la persona ya publicó. Es lectura de lo que se guardó en el último sync de foros: publicar en el foro no es algo que esta herramienta haga.',
       inputSchema: {
         forumId: z.number().int().optional(),
         cmid: z.number().int().optional(),
@@ -1410,9 +1827,9 @@ export const READ_TOOLS = [
     config: {
       title: 'Contenido de una materia',
       description:
-        'Las secciones de una materia en la PVA con lo que hay dentro: tareas, archivos, enlaces, páginas y foros, en el orden en que el profesor los puso. Se sabe que un material existe y cómo se llama; lo que dice adentro todavía no se descarga.',
+        'Las secciones de una materia en la PVA con lo que hay dentro: tareas, archivos, enlaces, páginas, foros y cuestionarios con sus fechas, en el orden en que el profesor los puso. De cada archivo dice si ya se descargó y se puede leer con get_pva_file; uno sin descargar existe y tiene nombre, pero no se sabe qué dice.',
       inputSchema: {
-        course: z.string().min(2).describe('Nombre corto de la materia o su id'),
+        course: z.string().min(2).describe('Nombre corto del aula (ej. CSTI-1940-6487), parte del nombre de la materia o su courseId'),
         section: z.number().int().min(0).optional().describe('Número de sección; sin él, todas'),
       },
       outputSchema: pvaSectionsEnvelopeSchema,
@@ -1481,6 +1898,25 @@ que un scraper llenó; nada se consulta en vivo al portal desde este servidor.
 - Hold: un bloqueo administrativo del portal. severity 'unknown' NO significa
   que no bloquee: significa que el portal no dijo si bloquea.
 - precision 'date': el portal publicó una fecha sin hora. No hay hora que citar.
+- Aula: un curso de la PVA. Su nombre corto es CSTI-<STRM>-<número de clase>,
+  así que de ahí sale su ciclo y la materia de MiCampus que le corresponde.
+
+## Qué ciclo usa cada herramienta si no le pasás term
+
+- get_overview, get_schedule, get_cycle, get_pva_courses, get_pending y
+  get_pva_news: el ciclo que corre hoy; si hoy cae entre ciclos, el próximo. El
+  resumen de cada respuesta dice cuál usó.
+- find_courses y suggest_load: el PRÓXIMO ciclo, que es el de planificación.
+- get_pva_due y get_pva_announcements: todas las aulas, porque ya filtran por
+  fecha; term las acota.
+- term="all" en las herramientas del aula quita el filtro de ciclo.
+
+## Para un recordatorio diario
+
+1. get_pending: lo que vence y lo vencido sin hacer, con hora local y enlace.
+2. get_pva_news con since = el último recordatorio: anuncios con su texto y lo
+   nuevo del aula.
+3. get_cycle: las fechas del calendario académico (retiro, pagos, asuetos).
 
 ## Dos fuentes, dos cosas distintas
 
@@ -1508,10 +1944,16 @@ asistencia: nada de eso existe en esa plataforma, así que no se busca ahí.
   El número de sección no es una fuente: esa convención no está publicada.
 - Los prerrequisitos de una materia: el portal no los expone.
 - Las fechas de modificación de inscripción, inscripción tardía, retiro parcial,
-  retiro total y publicación de notas, salvo que el estudiante las haya cargado.
-  ${PORTAL_SILENT_ON}
-- El contenido de un anuncio de la PVA: se sabe que existe y en qué materia, no
-  qué dice.
+  retiro total y publicación de notas cuando el calendario académico publicado
+  no las trae para ese ciclo. get_cycle las proyecta del calendario cuando están.
+- El texto de un anuncio de la PVA cuyo foro todavía no se leyó, o de un aula
+  oculta en el tablero (el sync no la refresca). get_pva_announcements dice en
+  unknown cuándo pasa.
+- El correo del profesor: la PVA no deja listar participantes y MiCampus solo da
+  el nombre. Nunca se arma un correo a partir del nombre.
+- Si ya hiciste el intento de un cuestionario cuyo profesor no activó la
+  finalización.
+- Los cambios de fecha de entrega: se guarda la fecha vigente, no su historia.
 - Lo que hay adentro de un archivo del aula que todavía no se descargó, o que
   no dejó texto: una imagen o un PDF escaneado se guardan igual, pero no se
   pueden buscar por dentro sin OCR. La herramienta search_pva_files dice
