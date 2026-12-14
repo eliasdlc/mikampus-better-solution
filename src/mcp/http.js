@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import 'dotenv/config';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +14,10 @@ import { configureRuntimePaths } from '../paths.js';
 // teléfono, pero un cliente remoto no es el lugar donde se decide una baja: si
 // el proceso arranca con --allow-actions, se niega a escuchar. actions.js no se
 // importa en ningún camino de este archivo.
+//
+// A diferencia de stdio.js, no carga el .env: ahí viven la contraseña del portal
+// y la llave del vault, y el carril de lectura no necesita ninguna. Un proceso
+// que atiende peticiones de afuera no debería tenerlas en su entorno.
 //
 // Tres cierres antes de que una petición toque una herramienta:
 //   1. escucha solo en loopback (127.0.0.1 por defecto);

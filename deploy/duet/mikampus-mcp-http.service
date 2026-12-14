@@ -4,8 +4,9 @@ Documentation=https://github.com/eliasdlc/mikampus-better-solution/tree/main/dep
 
 [Service]
 Type=simple
-# The same checkout and .env as mikampus.service: the read lane opens the same
-# database read only, so the agent does not need to be running.
+# The same checkout as mikampus.service. The read lane opens the same database
+# read only, so the agent does not need to be running, and it does not load the
+# checkout's .env: the portal password never enters this process.
 WorkingDirectory=%h/mikampus-better-solution
 # MIKAMPUS_MCP_TOKEN (32 characters or more) lives here, never in the repo. It
 # equals the gateway's ORIGIN_TOKEN secret.

@@ -48,6 +48,7 @@ try {
   const source = await readFile(path.join(root, 'src', 'mcp', 'http.js'), 'utf8');
   assert.ok(!/actions\.js/.test(source.replace(/^\s*\/\/.*$/gm, '')), 'http.js no importa actions.js');
   assert.ok(!/registerActions/.test(source), 'http.js no registra el carril de acción');
+  assert.ok(!/dotenv/.test(source), 'http.js no carga el .env: la contraseña del portal no entra a este proceso');
 
   // ── Peticiones ──────────────────────────────────────────────────────────
   const handle = await createHandler({ token: TOKEN, now: () => new Date('2026-09-01T10:00:00') });
