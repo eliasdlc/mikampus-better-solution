@@ -300,6 +300,24 @@ try {
   const reused = await call(WRITE, 'pva_alerts', { enabled: false, dryRun: false, confirmToken: token });
   assert.equal(reused.result.isError, true, 'el mismo token no ejecuta dos veces');
 
+  // ── sync_now: fuerza las fuentes pedidas con la sesión del agente y dice qué pasó ──
+  {
+    const { SOURCES, setSourceRunner } = await import('../src/syncOrchestrator.js');
+    const ran = [];
+    for (const source of SOURCES) setSourceRunner(source.key, async () => (ran.push(source.key), { detail: `stub ${source.key}` }));
+    const synced = await call(WRITE, 'sync_now', { datasets: ['pvaForums'] });
+    assert.equal(synced.result.isError, undefined, synced.result.content?.[0]?.text);
+    const forums = synced.result.structuredContent.sources.find((entry) => entry.key === 'pvaForums');
+    assert.equal(forums.status, 'updated', JSON.stringify(synced.result.structuredContent));
+    assert.ok(ran.includes('pvaForums'), 'corrió el runner de la fuente pedida');
+    assert.match(synced.result.content[0].text, /actualizadas.*pvaForums: updated/);
+    const bad = await call(WRITE, 'sync_now', { datasets: ['inventada'] });
+    assert.equal(bad.result.isError, true);
+    assert.match(bad.result.content[0].text, /Fuentes desconocidas/);
+    const readSync = await call(READ, 'sync_now', { datasets: ['pvaForums'] });
+    assert.ok(readSync.error || readSync.result?.isError, 'sync_now no existe con el token de lectura');
+  }
+
   const everything = JSON.stringify(lastActions(50));
   for (const secret of ['clave-portal', 'clave-pva', 'token-de-prueba', process.env.MIKAMPUS_AGENT_TOKEN]) {
     assert.ok(!everything.includes(secret), 'el recibo no guarda contraseñas ni tokens');
