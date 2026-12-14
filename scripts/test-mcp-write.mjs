@@ -308,6 +308,7 @@ try {
     const synced = await call(WRITE, 'sync_now', { datasets: ['pvaForums'] });
     assert.equal(synced.result.isError, undefined, synced.result.content?.[0]?.text);
     const forums = synced.result.structuredContent.sources.find((entry) => entry.key === 'pvaForums');
+    assert.ok(forums, 'sync_now devuelve la fuente pedida');
     assert.equal(forums.status, 'updated', JSON.stringify(synced.result.structuredContent));
     assert.ok(ran.includes('pvaForums'), 'corrió el runner de la fuente pedida');
     assert.match(synced.result.content[0].text, /actualizadas.*pvaForums: updated/);
