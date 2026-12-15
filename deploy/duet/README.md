@@ -29,6 +29,11 @@ The write lane is optional: without `MIKAMPUS_MCP_WRITE_TOKEN` the origin is
 read only, as before. A client that should only read stays on the read
 connector and never holds a token that writes.
 
+Elias runs one connector (his choice, 14 Dec 2026): the `mikampus-mcp` Worker
+itself is on the write lane (`LANE: "write"`, `ORIGIN_TOKEN` equal to
+`MIKAMPUS_MCP_WRITE_TOKEN`), so there is no `mikampus-mcp-write` Worker. The
+second Worker exists only if a read only client is wanted again.
+
 Every write tool runs in two calls. The first (dry run, the default) does not
 touch the portal: it returns exactly what will be sent (text, files with name
 and sha256, destination, course, draft or final, and for enrollment the section
@@ -57,7 +62,7 @@ Files for a submission come as `text`, `base64`, or a `path` inside
 |---|---|---|
 | `mikampus-mcp-http.service` | your server, user unit | `~/.config/secrets/mikampus-mcp-http.env`: `MIKAMPUS_MCP_TOKEN` |
 | `mikampus-mcp-tunnel.service` | your server, user unit | `~/.config/secrets/mikampus-mcp-tunnel.env`: `TUNNEL_TOKEN` |
-| `gateway/` Worker | Cloudflare | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `ORIGIN_TOKEN` (equals `MIKAMPUS_MCP_TOKEN`) |
+| `gateway/` Worker | Cloudflare | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `ORIGIN_TOKEN` (equals `MIKAMPUS_MCP_TOKEN`, or `MIKAMPUS_MCP_WRITE_TOKEN` on the write lane) |
 | GitHub OAuth app | github.com/settings/developers | its client id and secret |
 
 ## Deploy
@@ -89,12 +94,21 @@ In claude.ai: Settings, Connectors, Add custom connector, URL
 `https://mikampus-mcp.<your subdomain>.workers.dev/mcp`. Connect, approve with
 GitHub, and turn it on in Duet.
 
-### The write connector (optional)
+### Writing (optional)
 
 10. On the server, add `MIKAMPUS_MCP_WRITE_TOKEN=<openssl rand -base64 36>` to
     `mikampus-mcp-http.env` (different from `MIKAMPUS_MCP_TOKEN`) and
     `systemctl --user restart mikampus-mcp-http`. The journal says
     `lectura, y escritura con su token`.
+
+One connector that reads and writes (Elias's setup): add `"LANE": "write"` to
+the `vars` of `wrangler.jsonc`, `npx wrangler deploy`, then
+`npx wrangler secret put ORIGIN_TOKEN` with the value of
+`MIKAMPUS_MCP_WRITE_TOKEN`. The existing connector keeps its OAuth grant; in
+claude.ai, disconnect and connect it again so Claude lists the new tools.
+
+A second connector, keeping the first read only:
+
 11. From `gateway/`: `npx wrangler kv namespace create OAUTH_KV_WRITE`,
     `cp wrangler.write.example.jsonc wrangler.write.jsonc` and fill it (same VPC
     service id, the new KV id).
