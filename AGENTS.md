@@ -15,6 +15,8 @@ Non-negotiables:
 
 Elias, 21 Dec 2026: "quiero un repo que use buenas practicas de codigo y que este bien organizado, bien documentado, no solo como comentarios si no una documentacion de proyecto que sea la mejor. Es importante que la salud del repo este el 100 para que un agente que entre a modificar algo de esto no se ensucie de todas las malas practicas." No landing page in the repo. The app should feel like a dashboard the student rearranges, and the MCP should be able to control everything, UI layout included, with permissions granted and revoked safely.
 
+Elias, 21 Dec 2026: "esas plataformas no sirven, tienen una mala experiencia de usuario y mal UI, asi que la idea es nosotros tomar todas esas cosas importantes y mejorarlas, crear un flujo de usuario tan bueno que los estudiantes no quieran usar las otras plataformas". A feature copied from MiCampus or the PVA is redesigned around the student's task, never reproduced screen for screen.
+
 ## Glossary
 
 - MiCampus: the university's PeopleSoft Campus Solutions portal (schedule, grades, advisement, enrollment, account). Read through Playwright.
