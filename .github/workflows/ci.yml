@@ -1,0 +1,52 @@
+name: CI
+
+# Verifies every PR into dev or main and every push to dev. Releases keep
+# their own gate in release.yml, which runs only on tags.
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev]
+
+permissions:
+  contents: read
+
+# A new push to the same PR (or to dev) cancels the run it replaces.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # The suite resolves Chromium through src/paths.js (PLAYWRIGHT_BROWSERS_PATH
+      # first) and fails in scripts/test-catalog-parser.mjs without one. npm test
+      # points MIKAMPUS_DATA_DIR at a scratch folder it wipes, so the browsers
+      # live outside it, in a folder the cache below restores.
+      PLAYWRIGHT_BROWSERS_PATH: /home/runner/.cache/ms-playwright
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Read the Playwright version
+        id: playwright
+        run: echo "version=$(node -p "require('playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Cache the Playwright browsers
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium
+      # The system libraries are not in the cache, so --with-deps runs every
+      # time; the browser download is skipped when the cache restored it.
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - run: npm test
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run audit:public
