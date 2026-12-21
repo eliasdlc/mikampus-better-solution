@@ -12,17 +12,17 @@ import { configured as pushConfigured, sendPush, subscriptionsFor } from '../web
 //
 //   1. propose_action crea un ticket y NO ejecuta nada. Para las acciones que
 //      cambian matrícula real, mikampus genera un código de 6 dígitos, lo guarda
-//      HASHEADO y lo manda por push al teléfono de Elias. El código nunca vuelve
+//      HASHEADO y lo manda por push al teléfono del estudiante. El código nunca vuelve
 //      por la respuesta MCP ni queda escrito en la base ni en el feed.
-//   2. confirm_action solo ejecuta si el código coincide. Elias lo lee en la
-//      notificación del teléfono y se lo dicta al agente.
+//   2. confirm_action solo ejecuta si el código coincide. El estudiante lo lee en
+//      la notificación del teléfono y se lo dicta al agente.
 //
 // El teléfono es el canal justamente porque está fuera de esta máquina: un
 // agente que corre acá puede leer archivos y la base, pero no la pantalla de
 // bloqueo de un celular. Un canal local sería una barrera de mentira.
 //
 // El resumen del ticket lo redacta mikampus, no el modelo, y es el mismo texto
-// que viaja en la push: lo que Elias lee no pasa por el modelo.
+// que viaja en la push: lo que el estudiante lee no pasa por el modelo.
 //
 // Este módulo solo se carga cuando el servidor arranca con el carril de acción
 // encendido, y es ahí donde entra la conexión de escritura de la app. El carril
@@ -87,7 +87,7 @@ function log(action, detail, response, ok, { userId = 1, now = new Date() } = {}
 }
 
 // Qué hace cada acción, en una frase que lee una persona. La redacta mikampus
-// para que el texto que Elias ve no dependa de cómo el modelo resuma el ticket.
+// para que el texto que el estudiante ve no dependa de cómo el modelo resuma el ticket.
 export function describe(payload) {
   switch (payload.kind) {
     case 'sync':
