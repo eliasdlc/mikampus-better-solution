@@ -47,7 +47,7 @@ const FIXTURES = {
     assert.equal(first.classNbr, '5227');
     assert.equal(first.classNameCell, '101-LEC Ordinaria');
     assert.equal(first.status, 'CLOSED', 'el estado sale del src del icono');
-    assert.equal(first.instructor, 'Lisibonny Eustina Beato');
+    assert.equal(first.instructor, 'Docente Prueba Uno');
     assert.deepEqual(parseMeetings(first.dayTime, first.room), [
       { days: ['Mo'], start: '10:00', end: '13:00', room: null },
     ]);

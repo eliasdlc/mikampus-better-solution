@@ -54,7 +54,7 @@ try {
 
   // ── Parser (extracción cruda) ──────────────────────────────────────────────
   // View My Classes no expone el STRM: la identidad del ciclo es su etiqueta.
-  assert.equal(raw.termLabel, 'Abril de 2026', 'la etiqueta sale de TERM_VAL_TBL_DESCR');
+  assert.equal(raw.termLabel, 'Abril de 2054', 'la etiqueta sale de TERM_VAL_TBL_DESCR');
   // Seis contenedores de materia en el fixture: 4 inscritas + 2 dadas de baja.
   assert.equal(raw.courses.length, 6, 'la pantalla trae inscritas y dadas de baja mezcladas');
   assert.deepEqual(
@@ -74,8 +74,8 @@ try {
   console.log('✓ fixtures/recon-my-classes-view.html (extracción)');
 
   // ── toSchedule: descarta bajas, agrupa, normaliza ──────────────────────────
-  const schedule = toSchedule(raw, { term: 'Abril de 2026' });
-  assert.equal(schedule.term, 'Abril de 2026', 'sin STRM conocido, el término se keyea por etiqueta');
+  const schedule = toSchedule(raw, { term: 'Abril de 2054' });
+  assert.equal(schedule.term, 'Abril de 2054', 'sin STRM conocido, el término se keyea por etiqueta');
   assert.equal(schedule.courses.length, 4, 'las 2 materias dadas de baja no entran al horario');
   assert.ok(
     !schedule.courses.some((c) => c.status === 'dropped'),
@@ -98,8 +98,8 @@ try {
   assert.deepEqual(icc303.sections[0].meetings, [
     { days: ['Mo'], start: '10:00', end: '13:00', room: 'TE Lab. Informática II' },
   ]);
-  assert.equal(icc303.sections[0].startDate, '2026-04-29');
-  assert.equal(icc303.sections[0].endDate, '2026-08-04', 'las fechas sobreviven para el ICS');
+  assert.equal(icc303.sections[0].startDate, '2054-04-29');
+  assert.equal(icc303.sections[0].endDate, '2054-08-04', 'las fechas sobreviven para el ICS');
 
   // "To be Announced" → aula null (una materia sin aula asignada).
   const icc371 = schedule.courses.find((c) => c.courseCode === 'ICC-371');
@@ -157,14 +157,14 @@ try {
   // Keyeado por etiqueta: la tabla `terms` conoce el ciclo por su etiqueta y su
   // ventana, con STRM null (View My Classes no lo da).
   const { readTerms } = await import('../src/terms.js');
-  const abril = readTerms(new Date(2026, 6, 17)).terms.find((t) => t.label === 'Abril de 2026');
+  const abril = readTerms(new Date(2054, 6, 17)).terms.find((t) => t.label === 'Abril de 2054');
   assert.ok(abril, 'el ciclo quedó en la tabla terms por su etiqueta');
   assert.equal(abril.code, null, 'sin STRM conocido, code queda null (no se inventa)');
-  assert.equal(abril.startDate, '2026-04-29', 'la ventana sale de las fechas de las secciones');
+  assert.equal(abril.startDate, '2054-04-29', 'la ventana sale de las fechas de las secciones');
   assert.equal(abril.hasSchedule, true, 'hasSchedule reconoce inscripciones keyeadas por etiqueta');
-  assert.equal(abril.isCurrent, true, 'el 17 de julio de 2026, Abril es el ciclo en curso');
+  assert.equal(abril.isCurrent, true, 'el 17 de julio de 2054, Abril es el ciclo en curso');
 
-  const read = readSchedule(1, 'Abril de 2026');
+  const read = readSchedule(1, 'Abril de 2054');
   assert.equal(read.courses.length, 4);
   const rIcc303 = read.courses.find((c) => c.code === 'ICC-303');
   assert.equal(rIcc303.units, 4);
@@ -193,15 +193,15 @@ try {
     ],
   });
   assert.equal(codeForLabel('Septiembre de 2026'), '1930', 'codeForLabel resuelve el STRM que otra fuente aportó');
-  assert.equal(codeForLabel('Abril de 2026'), null, 'sin STRM conocido, codeForLabel devuelve null');
+  assert.equal(codeForLabel('Abril de 2054'), null, 'sin STRM conocido, codeForLabel devuelve null');
 
   // Re-sync no duplica.
   saveSchedule(1, schedule);
-  assert.equal(readSchedule(1, 'Abril de 2026').courses.length, 4, 're-sync no duplica');
+  assert.equal(readSchedule(1, 'Abril de 2054').courses.length, 4, 're-sync no duplica');
 
   // Una baja (materia que desaparece del portal) desaparece del horario.
-  saveSchedule(1, { term: 'Abril de 2026', termLabel: 'Abril de 2026', courses: [] });
-  assert.equal(readSchedule(1, 'Abril de 2026').courses.length, 0, 'una baja desaparece del horario');
+  saveSchedule(1, { term: 'Abril de 2054', termLabel: 'Abril de 2054', courses: [] });
+  assert.equal(readSchedule(1, 'Abril de 2054').courses.length, 0, 'una baja desaparece del horario');
 
   console.log('✓ capa de escritura del horario (etiqueta, STRM opcional, baja, re-sync)');
 

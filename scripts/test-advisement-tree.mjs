@@ -24,12 +24,12 @@ assert.equal(headerGroups.length, 27, '27 grupos con header Satisfied/Not Satisf
 assert.equal(headerGroups.filter((g) => g.satisfied).length, 3, 'exactamente 3 grupos satisfechos');
 assert.equal(headerGroups.filter((g) => !g.satisfied).length, 24, 'exactamente 24 no satisfechos');
 
-// ── La raíz trae los totales del pénsum: 81 créditos faltantes. ──
+// ── La raíz trae los totales del pénsum: 85 créditos faltantes. ──
 const root = groups.find((g) => g.kind === 'root');
 assert.ok(root, 'hay una raíz');
-assert.equal(root.unitsNeeded, 81, '81 créditos faltantes en total');
+assert.equal(root.unitsNeeded, 85, '85 créditos faltantes en total');
 assert.equal(root.unitsRequired, 212, '212 créditos que exige la carrera');
-assert.equal(root.unitsTaken, 131, '131 créditos ya cursados');
+assert.equal(root.unitsTaken, 127, '127 créditos ya cursados');
 assert.equal(root.coursesRequired, 64, '64 materias requeridas');
 assert.equal(root.coursesNeeded, 24, '24 materias faltantes');
 

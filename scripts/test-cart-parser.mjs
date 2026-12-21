@@ -37,7 +37,7 @@ try {
 
   assert.equal(raw[0].classLabel, 'FIS FIS139-101 (3656)');
   assert.equal(raw[0].dayTime, 'MoWe 8:00AM - 10:00AM');
-  assert.equal(raw[0].instructor, 'A. Rivero');
+  assert.equal(raw[0].instructor, 'D. Ocho');
   assert.equal(raw[0].units, '4.00');
   assert.equal(raw[0].campus, 'Campus Santiago');
   assert.equal(raw[0].status, 'CLOSED', 'el estado sale del src del icono, no del alt');
