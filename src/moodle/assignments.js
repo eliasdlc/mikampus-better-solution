@@ -4,6 +4,7 @@ import { bool01, epoch, int, nowSeconds, real, text, textOrNull } from './shape.
 import { submissionState } from '../shared/pva.ts';
 import { harvestAssignmentFiles } from './files.js';
 import { recordNewAssignments } from './alerts.js';
+import { classifyErrorCode } from './client.js';
 
 // Tareas y estado de entrega.
 //
@@ -303,6 +304,8 @@ export async function syncSubmission(userId, assignmentId, { call = callPva, now
  * TTL vencido para siempre la tarea ocupaba turno en cada vuelta y dejaba el
  * sync en "0 estado(s) al día, 3 con error" cada minuto. El warning se guarda
  * con course_id 0 cuando no se pudo atribuir, así que se mira cualquier curso.
+ * La misma tabla recibe las tareas cuyo estado falló sin acceso
+ * (`requireloginerror`, `nopermission*`), que registra syncSubmissions.
  */
 export function assignmentsNeedingStatus(userId, { now = Date.now(), limit = 25 } = {}) {
   const seconds = nowSeconds(now);
@@ -312,6 +315,7 @@ export function assignmentsNeedingStatus(userId, { now = Date.now(), limit = 25 
               s.fetched_at AS fetchedAt, s.grading_status AS gradingStatus, s.status
        FROM pva_assignment a
        LEFT JOIN pva_submission s ON s.assignment_id = a.assignment_id AND s.is_latest = 1
+       LEFT JOIN pva_course c ON c.user_id = a.user_id AND c.course_id = a.course_id
        WHERE a.user_id = ?
          -- NOT EXISTS y no NOT IN: un cmid null en la subconsulta haría que
          -- NOT IN descartara todas las tareas.
@@ -323,14 +327,22 @@ export function assignmentsNeedingStatus(userId, { now = Date.now(), limit = 25 
        -- hacia Kino no sube una tarea sin su estado, y con 25 por vuelta y las
        -- tareas de semestres viejos ocupando turno por fecha, las nuevas
        -- llegarían a esperar sin fin.
+       --
+       -- Después las de cursos del ciclo actual (el mismo filtro que
+       -- activeCourses), y dentro de cada grupo lo que todavía no vence, por
+       -- fecha; luego lo vencido, lo más reciente primero; al final sin fecha.
+       -- Antes el orden era solo por fecha ascendente, y 25 tareas vencidas de
+       -- ciclos pasados llenaban el cupo en cada vuelta.
        ORDER BY CASE WHEN EXISTS (
                   SELECT 1 FROM pva_alert al
                   WHERE al.user_id = a.user_id AND al.kino_at IS NULL
                     AND al.subject_key IN ('assign:' || a.assignment_id, 'cmid:' || a.cmid)
                 ) THEN 0 ELSE 1 END,
-                CASE WHEN a.duedate IS NULL THEN 1 ELSE 0 END, a.duedate`
+                CASE WHEN c.hidden = 0 AND c.missing_since IS NULL THEN 0 ELSE 1 END,
+                CASE WHEN a.duedate IS NULL THEN 2 WHEN a.duedate >= ? THEN 0 ELSE 1 END,
+                CASE WHEN a.duedate >= ? THEN a.duedate ELSE -a.duedate END`
     )
-    .all(userId);
+    .all(userId, seconds, seconds);
 
   const due = [];
   for (const row of rows) {
@@ -349,7 +361,13 @@ export function assignmentsNeedingStatus(userId, { now = Date.now(), limit = 25 
 
 export async function syncSubmissions(userId, { call = callPva, now = Date.now(), limit = 25 } = {}) {
   const pending = assignmentsNeedingStatus(userId, { now, limit });
-  const cmidOf = db.prepare('SELECT cmid FROM pva_assignment WHERE assignment_id = ?');
+  const placeOf = db.prepare('SELECT cmid, course_id AS courseId FROM pva_assignment WHERE assignment_id = ?');
+  const markInaccessible = db.prepare(
+    `INSERT INTO pva_assignment_inaccessible (user_id, course_id, cmid, warningcode, message, fetched_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, course_id, cmid) DO UPDATE SET
+       warningcode = excluded.warningcode, message = excluded.message, fetched_at = excluded.fetched_at`
+  );
   let saved = 0;
   const errors = [];
   for (const assignmentId of pending) {
@@ -360,12 +378,17 @@ export async function syncSubmissions(userId, { call = callPva, now = Date.now()
       // Una tarea que falla no puede tumbar el resto del lote, pero tampoco
       // puede fallar muda: el `catch {}` de antes dejaba "3 con error" sin
       // decir cuáles ni por qué, y así no había cómo ver que eran permisos.
-      errors.push({
-        assignmentId,
-        cmid: cmidOf.get(assignmentId)?.cmid ?? null,
-        errorcode: err?.errorcode ?? null,
-        message: err?.message ?? String(err),
-      });
+      const place = placeOf.get(assignmentId);
+      const errorcode = err?.errorcode ?? null;
+      const message = err?.message ?? String(err);
+      errors.push({ assignmentId, cmid: place?.cmid ?? null, errorcode, message });
+      // Sin acceso a ese curso o actividad: la respuesta va a ser la misma en
+      // cada vuelta, así que la tarea se registra como inaccesible y deja de
+      // ocupar turno. Red, token o servidor no dicen nada del acceso y no
+      // marcan nada.
+      if (place && isNoAccess(err)) {
+        markInaccessible.run(userId, place.courseId, place.cmid, errorcode, message, nowSeconds(now));
+      }
     }
   }
   const failed = errors.length;
@@ -378,6 +401,18 @@ export async function syncSubmissions(userId, { call = callPva, now = Date.now()
     rows: saved,
   });
   return { saved, failed, pending: pending.length, errors, detail };
+}
+
+// `requireloginerror` ("Course or activity not accessible") es lo que responde
+// mod_assign_get_submission_status para una tarea de un curso de un ciclo
+// pasado. classifyErrorCode lo deja en wsexception, así que se reconoce acá
+// junto con la familia `nopermission*` que el cliente clasifica como permiso.
+// Se mira el errorcode y no solo `kind`, porque el kind lo asigna el cliente y
+// un error sin errorcode (red, timeout) nunca es falta de acceso.
+function isNoAccess(err) {
+  const errorcode = err?.errorcode;
+  if (!errorcode) return false;
+  return errorcode === 'requireloginerror' || classifyErrorCode(errorcode) === 'permission';
 }
 
 // "tarea 634792 (nopermission), tarea 634801 (timeout)". El errorcode de Moodle
