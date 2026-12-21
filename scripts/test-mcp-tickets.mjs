@@ -182,6 +182,62 @@ try {
   const withActions = createMcpServer({ allowActions: true });
   const registered = await registerActions(withActions);
   assert.deepEqual(registered.sort(), ['cancel_action', 'confirm_action', 'list_pending_actions', 'propose_action']);
+
+  // ── Cada herramienta se describe sola, para cualquier IA y cualquier estudiante ──
+  // Se lee lo que sale por el cable (tools/list), con los tres carriles
+  // registrados a la vez: es lo que ve Claude Desktop, Claude Code o cualquier
+  // otro cliente. La descripción habla de "el estudiante" y no del dueño, cabe
+  // en 600 caracteres, y las anotaciones del spec MCP están todas.
+  {
+    const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+    const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+    const { registerWrites, serverInstructions } = await import('../src/mcp/server.js');
+    const full = createMcpServer({ allowActions: true, allowWrites: true });
+    await registerWrites(full);
+    await registerActions(full);
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await full.connect(serverSide);
+    const client = new Client({ name: 'test-descripciones', version: '0' });
+    await client.connect(clientSide);
+
+    const OWNER = /elias/i;
+    const MAX_DESCRIPTION = 600;
+    const { tools } = await client.listTools();
+    assert.ok(tools.length >= 39, `se listan las ${tools.length} herramientas de los tres carriles`);
+    for (const listed of tools) {
+      const { name, title, description, annotations, inputSchema } = listed;
+      assert.ok(title?.trim(), `${name} declara title`);
+      assert.equal(annotations?.title, title, `${name} repite su title en annotations`);
+      for (const hint of ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint']) {
+        assert.equal(typeof annotations?.[hint], 'boolean', `${name} declara ${hint}`);
+      }
+      if (annotations.readOnlyHint) assert.equal(annotations.destructiveHint, false, `${name} es de lectura y no puede ser destructiva`);
+      assert.ok(description?.trim(), `${name} tiene descripción`);
+      assert.ok(
+        description.length <= MAX_DESCRIPTION,
+        `${name}: la descripción tiene ${description.length} caracteres y el tope es ${MAX_DESCRIPTION}`
+      );
+      assert.doesNotMatch(
+        JSON.stringify({ title, description, inputSchema }),
+        OWNER,
+        `${name} nombra al dueño: escribe "el estudiante"`
+      );
+    }
+
+    for (const mode of [{}, { allowActions: true }, { allowWrites: true }]) {
+      assert.doesNotMatch(serverInstructions(mode), OWNER, `las instrucciones ${JSON.stringify(mode)} hablan de "el estudiante"`);
+    }
+    assert.doesNotMatch(client.getInstructions() ?? '', OWNER, 'las instrucciones que llegan al cliente tampoco');
+    const { resources } = await client.listResources();
+    const about = resources.find((resource) => resource.uri === 'mikampus://about');
+    assert.ok(about?.title && about.description, 'el glosario se lista con title y descripción');
+    const aboutText = (await client.readResource({ uri: 'mikampus://about' })).contents[0].text;
+    assert.doesNotMatch(`${about.description}${aboutText}`, OWNER, 'el glosario habla de "el estudiante"');
+    for (const term of ['STRM', 'PVA', 'Pénsum', 'classNbr', 'cmid']) {
+      assert.ok(aboutText.includes(term), `el glosario explica ${term}`);
+    }
+    await client.close();
+  }
 } finally {
   await rm(dir, { recursive: true, force: true });
 }

@@ -29,35 +29,43 @@ function errorResult(error) {
   };
 }
 
+// Lo primero que lee cualquier IA que se conecta. Habla de "el estudiante" y no
+// de una persona: el mismo servidor sirve a quien lo instale.
+export function serverInstructions({ allowActions = false, allowWrites = false } = {}) {
+  return [
+    'mikampus expone los datos académicos del estudiante en PUCMM, leídos con su propia cuenta y guardados en una base local.',
+    'Son dos plataformas: MiCampus, el portal oficial en PeopleSoft (expediente, horario, inscripción, pénsum y notas oficiales), y la PVA, el aula virtual Moodle (tareas, entregas, material, foros, avisos y el libro de notas del profesor), cuyas herramientas llevan pva en el nombre.',
+    'Un ciclo se nombra por su STRM, el código numérico de PeopleSoft (ej. 1940), o por su etiqueta.',
+    'Empieza por get_overview. Antes de afirmar algo, mira freshness y unknown de la respuesta: lo que aparece en unknown no se sabe y no se estima.',
+    'La nota del aula y la del expediente no son la misma: lee el recurso mikampus://about, que también es el glosario, antes de mezclarlas.',
+    allowWrites
+      ? 'El carril de escritura está encendido. Toda herramienta que escribe va en dos pasos: primero el preview (dryRun, el defecto), que no toca el portal y devuelve un confirmToken; muéstraselo completo al estudiante, y solo con su sí explícito a ESE preview vuelve a llamarla con dryRun: false, los mismos argumentos y el token. Nunca ejecutes sin ese sí. Después de ejecutar, reporta lo que dice `verified`, no lo que esperabas. sync_now y get_pva_discussions solo leen y van en un paso.'
+      : allowActions
+        ? 'El carril de acción está encendido: propose_action nunca ejecuta, y confirm_action exige el código de 6 dígitos que mikampus manda por push al teléfono del estudiante, fuera de esta conversación.'
+        : 'Este servidor es de solo lectura: no puede cambiar nada en el portal.',
+  ].join(' ');
+}
+
+// Las anotaciones del spec MCP para el carril de lectura. readOnlyHint no es
+// decorativo: la conexión a la base se abre sin permiso de escritura, así que
+// ninguna de estas herramientas puede escribir aunque su código quisiera.
+// openWorldHint es false porque contestan desde la base local, no del portal.
+export function readAnnotations(tool) {
+  return { title: tool.config.title, readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+}
+
 export function createMcpServer({ allowActions = false, allowWrites = false, now = () => new Date() } = {}) {
   assertSchemaReadable();
 
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
-    {
-      instructions: [
-        'mikampus expone los datos académicos locales de Elias en PUCMM.',
-        'Empezá por get_overview. Antes de afirmar algo, mirá freshness y unknown de la respuesta:',
-        'lo que aparece en unknown no se sabe y no se estima.',
-        'Son dos plataformas: MiCampus (expediente, horario, inscripción, notas oficiales) y la PVA,',
-        'el Moodle del aula (tareas, entregas, material, avisos y el libro del profesor), con el prefijo get_pva_.',
-        'La nota del aula y la del expediente no son la misma: leé el recurso mikampus://about antes de mezclarlas.',
-        allowWrites
-          ? 'El carril de escritura está encendido. Toda herramienta que escribe va en dos pasos: primero el preview (dryRun, el defecto), que no toca el portal y devuelve un confirmToken; se lo mostrás a Elias completo, y solo con su sí explícito a ESE preview la volvés a llamar con dryRun: false, los mismos argumentos y el token. Nunca ejecutes sin ese sí. Después de ejecutar, reportá lo que dice `verified`, no lo que esperabas. sync_now solo lee y va en un paso.'
-          : allowActions
-            ? 'El carril de acción está encendido: propose_action nunca ejecuta, y confirm_action exige el código de 6 dígitos que mikampus le manda por push al teléfono de Elias, fuera de esta conversación.'
-            : 'Este servidor es de solo lectura: no puede cambiar nada en el portal.',
-      ].join(' '),
-    }
+    { instructions: serverInstructions({ allowActions, allowWrites }) }
   );
 
   for (const tool of READ_TOOLS) {
     server.registerTool(
       tool.name,
-      // readOnlyHint no es decorativo: la conexión a la base se abre sin permiso
-      // de escritura, así que ninguna de estas herramientas puede escribir
-      // aunque su código quisiera.
-      { ...tool.config, annotations: { readOnlyHint: true, openWorldHint: false } },
+      { ...tool.config, annotations: readAnnotations(tool) },
       (args) => {
         try {
           return toolResult(tool.run({ ...(args ?? {}), now: now() }));
@@ -73,7 +81,8 @@ export function createMcpServer({ allowActions = false, allowWrites = false, now
     'mikampus://about',
     {
       title: 'Glosario y límites de mikampus',
-      description: 'Qué significan STRM, LEC/PRA, un hold unknown, y la lista de lo que mikampus NO sabe.',
+      description:
+        'El glosario de PeopleSoft y de PUCMM (STRM, pénsum, índice, LEC/PRA/LAB, classNbr, hold, cmid), qué ciclo usa cada herramienta por defecto, la diferencia entre la nota del aula y la del expediente, y la lista de lo que mikampus NO sabe.',
       mimeType: 'text/markdown',
     },
     async (uri) => ({ contents: [{ uri: uri.href, mimeType: 'text/markdown', text: ABOUT_RESOURCE }] })
@@ -90,12 +99,9 @@ export async function registerWrites(server) {
   for (const tool of WRITE_TOOLS) {
     server.registerTool(
       tool.name,
-      {
-        ...tool.config,
-        annotations: tool.readOnly
-          ? { readOnlyHint: true, openWorldHint: true }
-          : { readOnlyHint: false, destructiveHint: tool.destructive, openWorldHint: true },
-      },
+      // Las anotaciones las declara cada herramienta en write.js, junto a su
+      // descripción: si se deshace, si repetirla cambia algo y si toca el portal.
+      tool.config,
       async (args) => {
         try {
           const { summary, payload, confirmToken } = await tool.run(args ?? {});
@@ -124,7 +130,9 @@ export async function registerActions(server) {
   for (const tool of ACTION_TOOLS) {
     server.registerTool(
       tool.name,
-      { ...tool.config, annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true } },
+      // Como en el carril de escritura, cada herramienta trae sus anotaciones
+      // (src/mcp/actions.js).
+      tool.config,
       async (args) => {
         try {
           return toolResult(await tool.run(args ?? {}));
