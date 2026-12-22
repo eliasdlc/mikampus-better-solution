@@ -62,6 +62,7 @@ import { createWriteLaneRouter } from './writeLane.js';
 import { createPanelRouter } from './panelApi.js';
 import { createPanelFocusRouter } from './panelFocus.js';
 import { createPermissionsRouter } from './permissionsApi.js';
+import { createReadingRouter } from './readingPrefs.js';
 import { startCatalogCron, stopCatalogCron } from './cron.js';
 import { readEnrollmentWindows, syncEnrollmentWindows } from './peoplesoft/enrollmentWindows.js';
 import { dropClass } from './peoplesoft/dropClass.js';
@@ -121,6 +122,7 @@ app.use('/api/panel', createPanelFocusRouter());
 // from the line above, and the router refuses the agent token.
 app.use('/api/agentes/permisos', createPermissionsRouter());
 app.use('/api/avisos', createDigestRouter());
+app.use('/api/reading', createReadingRouter());
 
 // ── Onboarding (Fase 4 §1 y §2): primer uso sin terminal ────────────────────
 // Público: corre antes de que exista una cuenta. No expone datos personales, y

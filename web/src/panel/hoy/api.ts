@@ -63,7 +63,7 @@ export type WeekItem = {
 
 export type WeekDay = { date: string; weekday: string; daysFromToday: number; items: WeekItem[] };
 
-export type CardState = 'ok' | 'first_time' | 'stale' | 'failed' | 'no_data';
+export type CardState = 'ok' | 'first_time' | 'stale' | 'failed' | 'no_data' | 'paused';
 export type CardKey = 'dinero' | 'inscripcion' | 'tramites' | 'notas';
 
 export type Card = {
@@ -76,6 +76,8 @@ export type Card = {
   urgent: boolean;
   payment: boolean;
   summary: Record<string, unknown>;
+  /** Only a `paused` card: the switch of Ajustes that turned its reading off. */
+  paused?: { group: string; label: string };
 };
 
 export type SourceStatus = {

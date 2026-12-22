@@ -647,9 +647,31 @@ export async function logout() {
   return z.object({ ok: z.literal(true) }).parse(await send('/api/auth/logout', 'POST'));
 }
 
+// Where the secrets live (src/credentialStore.js). The schemas used to strip
+// these, so Ajustes could not say whether the password is in the keychain or
+// in a file (docs/local-security.md promises it does).
+const keychainStateSchema = z.object({ backend: z.string().nullable(), state: z.string() });
+const credentialSchema = z.object({
+  username: z.string(),
+  path: z.string(),
+  store: z.enum(['keychain', 'file', 'mixed', 'empty']).optional(),
+  keychain: keychainStateSchema.optional(),
+});
+const credentialStoreSchema = z.object({
+  store: z.enum(['keychain', 'file', 'mixed', 'empty']),
+  path: z.string(),
+  keychain: keychainStateSchema.extend({
+    mode: z.string().optional(),
+    reason: z.string().nullable().default(null),
+    checkedAt: z.string().nullable().default(null),
+  }),
+  pendingDelete: z.array(z.string()).default([]),
+});
+export type CredentialStore = z.infer<typeof credentialStoreSchema>;
+
 const accountOverviewSchema = z.object({
   user: z.object({ id: z.number(), portalUsername: z.string().nullable(), createdAt: z.string(), lastLoginAt: z.string().nullable() }).nullable(),
-  credential: z.object({ username: z.string(), path: z.string() }).nullable(),
+  credential: credentialSchema.nullable(),
   syncs: z.array(z.object({ kind: z.string(), label: z.string(), syncedAt: z.string().nullable() })),
 });
 export type AccountOverview = z.infer<typeof accountOverviewSchema>;
@@ -758,7 +780,9 @@ const statusSchema = z.object({
       detail: z.string().nullable(),
     })
     .nullable(),
-  credential: z.object({ username: z.string(), path: z.string() }).nullable(),
+  credential: credentialSchema.nullable(),
+  // Present even without a saved credential: Ajustes always says where they live.
+  credentialStore: credentialStoreSchema.nullable().default(null),
   backup: z.object({
     lastSuccessfulAt: z.string().nullable(),
     nextRunAt: z.string().nullable(),

@@ -12,7 +12,8 @@ export const SOON_DAYS = 7;
 // ok: fresh. first_time: never read yet. stale: read, but too long ago.
 // failed: the last reads failed; what is shown is the old reading.
 // no_data: mikampus has no way to know this today.
-export type CardState = 'ok' | 'first_time' | 'stale' | 'failed' | 'no_data';
+// paused: the student turned its reading off in Ajustes; `paused` names the switch.
+export type CardState = 'ok' | 'first_time' | 'stale' | 'failed' | 'no_data' | 'paused';
 
 // The verdict of src/shared/sourceHealth.ts, or null when no source feeds the card.
 export type SourceVerdict = 'ok' | 'stale' | 'failing' | 'never_synced' | 'not_applicable';
@@ -59,6 +60,7 @@ export type Card = {
   urgent: boolean;
   payment: boolean;
   summary: Record<string, unknown>;
+  paused?: { group: string; label: string };
 };
 
 export function cardState(source: CardInput['source']): CardState {

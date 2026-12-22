@@ -22,6 +22,7 @@ import { syncFiles, filesUsage } from './moodle/files.js';
 import { deliverAlerts, alertPrefs } from './moodle/alerts.js';
 import { recordHeartbeat } from './runtime.js';
 import { checkSourceHealth } from './sourceHealth.js';
+import { pausedSources } from './readingPrefs.js';
 import * as scheduler from './scheduler.js';
 
 // El orquestador de sincronización (P1). Antes cada pantalla decidía por su
@@ -804,10 +805,21 @@ async function executeSync(userId, { force, keys, emit }) {
   const hold = portalHold(userId);
   const pvaPaused = pvaHold(userId);
   const failed = new Set();
+  const turnedOff = pausedSources(SOURCES);
 
   for (const source of orderedSources(keys)) {
     const { syncedAt, expired } = freshness(userId, source, now);
     const base = { key: source.key, label: source.label, syncedAt };
+
+    // The student turned this group off in Ajustes: never read, `force` and a
+    // request by name included. Skipped keeps the last success and the last
+    // error as they were, so what was read stays and nothing reads as failing.
+    const off = turnedOff.get(source.key);
+    if (off) {
+      writeRow(userId, source.key, { status: 'skipped', touchRun: false });
+      results.push({ ...base, status: 'skipped', off: off.group, reason: `apagaste ${off.label} en Ajustes` });
+      continue;
+    }
 
     // Una dependencia que falló invalida a quien depende de ella: refrescar el
     // avance contra unas notas que no se pudieron traer produce un número que
@@ -916,8 +928,11 @@ export async function syncTick(userId, { now = Date.now(), emit = scheduler.emit
   const state = syncState(userId, { now });
   // Sources that do not apply are not due, so runSync never sees them. Without
   // this, a cart that broke in enrollment season would count as failing in March.
+  // A source turned off in Ajustes is the same case: it is never due, and with
+  // its last status left as it was the student would hear it stopped updating.
+  const turnedOff = pausedSources(SOURCES);
   for (const source of state.sources) {
-    if (!source.relevant && source.lastStatus !== 'skipped') {
+    if ((!source.relevant || turnedOff.has(source.key)) && source.lastStatus !== 'skipped') {
       writeRow(userId, source.key, { status: 'skipped', touchRun: false });
     }
   }
@@ -927,7 +942,9 @@ export async function syncTick(userId, { now = Date.now(), emit = scheduler.emit
   // the dependency back to the platform on every tick, a login a minute included.
   const cooling = new Set(state.sources.filter((source) => source.cooling).map((source) => source.key));
   const waits = (key) => cooling.has(key) || BY_KEY.get(key).dependsOn.some(waits);
-  const due = state.sources.filter((source) => source.expired && source.relevant && !waits(source.key));
+  const due = state.sources.filter(
+    (source) => source.expired && source.relevant && !waits(source.key) && !turnedOff.has(source.key)
+  );
   if (!due.length) {
     notifyHealth(userId, { now, emit });
     return { ran: false, resumed, gapMs };

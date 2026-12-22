@@ -13,6 +13,8 @@ import { latestScheduledTerm } from './peoplesoft/mySchedule.js';
 import { readHolds } from './peoplesoft/holds.js';
 import { readEnrollmentWindows } from './peoplesoft/enrollmentWindows.js';
 import { readSourceFacts } from './sourceFacts.js';
+import { SOURCES, gatedSource } from './syncOrchestrator.js';
+import { pausedSources } from './readingPrefs.js';
 import { assessSources } from './shared/sourceHealth.ts';
 import { DAY, dayKeyToMs, localDayKey, toLocalIso } from './shared/panel/time.ts';
 import { agendaOf, nextItem, weekOf } from './shared/panel/today.ts';
@@ -36,10 +38,35 @@ function sourceHealth(userId, now) {
   return new Map(assessSources(facts, now).map((health) => [health.key, health]));
 }
 
+// What the student turned off in Ajustes, the sources still waiting for their
+// first live reading included: a switch the student moved holds for them too.
+function turnedOff() {
+  const gated = Object.keys(UNVERIFIED_SOURCES).map(gatedSource).filter(Boolean);
+  return pausedSources([...SOURCES, ...gated.filter((source) => !SOURCES.includes(source))]);
+}
+
+function withPause(source) {
+  const paused = turnedOff().get(source.key);
+  return paused ? { ...source, paused } : source;
+}
+
 function cardSource(health, key) {
   const found = health.get(key);
   if (!found) return null;
-  return { key, platform: found.platform, status: found.status, lastSuccessAt: found.lastSuccessAt };
+  // Turned off in Ajustes: `paused` names the switch, so the card says "sin leer
+  // desde" with the way to turn it on, never that the reading failed.
+  return withPause({ key, platform: found.platform, status: found.status, lastSuccessAt: found.lastSuccessAt });
+}
+
+// The board card of a paused source: state `paused` and the switch, the last
+// reading kept in `source.readAt`.
+function withPausedCards(board) {
+  const paused = turnedOff();
+  const mark = (card) => {
+    const pause = card.source ? paused.get(card.source.key) : null;
+    return pause ? { ...card, state: 'paused', paused: pause } : card;
+  };
+  return { ...board, soon: board.soon.map(mark), later: board.later.map(mark) };
 }
 
 function courseLabels(userId) {
@@ -342,7 +369,7 @@ function readerSource(userId, health, key) {
     .prepare("SELECT finished_at AS at FROM sync_log WHERE user_id = ? AND kind = ? AND status = 'ok' ORDER BY id DESC LIMIT 1")
     .get(userId, key);
   const status = !last ? 'never_synced' : last.status === 'ok' ? 'ok' : 'failing';
-  return { key, platform: 'micampus', status, lastSuccessAt: ok?.at ?? null };
+  return withPause({ key, platform: 'micampus', status, lastSuccessAt: ok?.at ?? null });
 }
 
 const gated = (key) => ({ reason: 'sin_verificar', message: UNVERIFIED_SOURCES[key] });
@@ -672,7 +699,7 @@ export function createPanelRouter({ clock = () => Date.now() } = {}) {
         next: nextItem(classes, deadlines, now),
         agenda: agendaOf(classes, deadlines, now),
         week: weekOf(deadlines, now, weekExtras),
-        board: buildBoard(boardInputs(req.userId, now, health), hiddenCards(req.userId), now),
+        board: withPausedCards(buildBoard(boardInputs(req.userId, now, health), hiddenCards(req.userId), now)),
         sources: {
           schedule: cardSource(health, 'mySchedule'),
           deadlines: cardSource(health, 'pvaCalendar'),

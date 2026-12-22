@@ -152,9 +152,15 @@ function Body({ card, today }: { card: Card; today: Date }): ReactNode {
 
 /** What a card says when its data is not whole. */
 function Condition({ card }: { card: Card }): ReactNode {
+  if (card.state === 'paused' && !card.source?.readAt) return <Lines>Apagaste esta lectura y no hay nada guardado. Se enciende en Ajustes, Conexiones.</Lines>;
   if (card.state === 'first_time') return <Lines>Todavía no leí esto. En la próxima lectura aparece aquí.</Lines>;
   if (card.state === 'no_data' && card.key !== 'dinero') return <Lines>Sin dato: mikampus todavía no puede leer esto.</Lines>;
   return null;
+}
+
+/** A paused card opens the switch that paused it; the rest open their page. */
+function destination(card: Card): string {
+  return card.state === 'paused' ? '/ajustes/conexiones' : META[card.key].to;
 }
 
 function Figure({ card }: { card: Card }) {
@@ -168,8 +174,10 @@ function Figure({ card }: { card: Card }) {
 }
 
 function SoonCard({ card, today }: { card: Card; today: Date }) {
-  const { title, to } = META[card.key];
-  const stale = card.state === 'stale' && card.source ? readingTag(card.source.platform, card.source.readAt) : null;
+  const { title } = META[card.key];
+  const to = destination(card);
+  const old = card.state === 'stale' && card.source ? readingTag(card.source.platform, card.source.readAt) : null;
+  const stale = card.state === 'paused' ? 'En pausa' : old;
   const failed = card.state === 'failed' && card.source;
   const condition = Condition({ card });
   return (
@@ -185,6 +193,9 @@ function SoonCard({ card, today }: { card: Card; today: Date }) {
             </span>
           )}
           {condition ?? <Body card={card} today={today} />}
+          {card.state === 'paused' && card.source?.readAt && (
+            <Lines>{sentence(`Apagaste esta lectura; lo que ves es de ${atWords(readAtLabel(card.source.readAt) ?? 'antes')}`)} Se enciende en Ajustes, Conexiones.</Lines>
+          )}
         </span>
         <Figure card={card} />
       </span>
@@ -193,8 +204,9 @@ function SoonCard({ card, today }: { card: Card; today: Date }) {
 }
 
 function LaterRow({ card, today }: { card: Card; today: Date }) {
-  const { title, to, glyph } = META[card.key];
-  const text = card.state === 'first_time' || card.state === 'no_data' ? 'sin dato todavía' : laterLine(card, today);
+  const { title, glyph } = META[card.key];
+  const to = destination(card);
+  const text = card.state === 'paused' ? 'en pausa, la apagaste en Ajustes' : card.state === 'first_time' || card.state === 'no_data' ? 'sin dato todavía' : laterLine(card, today);
   return (
     <Link
       to={to}
