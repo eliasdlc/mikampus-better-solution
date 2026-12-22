@@ -64,6 +64,15 @@ const serverSource = await readFile(path.join(root, 'src', 'mcp', 'server.js'), 
 assert.ok(!/^\s*import\s.*['"]\.\/actions\.js['"]/m.test(serverSource), 'actions.js no se importa estáticamente');
 assert.ok(/await import\('\.\/actions\.js'\)/.test(serverSource), 'actions.js entra por import dinámico');
 
+// Dos módulos del carril de lectura abren la base y ninguno más: db.js, sin
+// permiso de escritura, y recorder.js, que solo inserta en agent_log.
+const opens = [];
+for (const file of relative) {
+  const source = await readFile(path.join(root, file), 'utf8').catch(() => '');
+  if (/node:sqlite/.test(source)) opens.push(file);
+}
+assert.deepEqual(opens, ['src/mcp/db.js', 'src/mcp/recorder.js'], 'quién abre la base en el carril de lectura');
+
 // ── 2. La conexión no puede escribir ───────────────────────────────────────
 const dir = await mkdtemp(path.join(tmpdir(), 'mikampus-mcp-isolation-'));
 process.env.MIKAMPUS_DB = path.join(dir, 'test.db');
@@ -76,6 +85,29 @@ try {
   const mcpDb = await import('../src/mcp/db.js');
   assert.equal(mcpDb.readRows('SELECT u.id FROM users u', [], { u: 'users' }).length, 1, 'la lectura funciona');
   assert.throws(() => mcpDb.attemptWrite(), /readonly|read-only|authorization/i, 'la conexión del MCP rechaza escribir');
+
+  // La del registro inserta su fila y nada más, en ninguna tabla de la base.
+  const recorder = await import('../src/mcp/recorder.js');
+  assert.equal(recorder.recordCall({ at: Date.now(), connection: 'laptop', tool: 'get_schedule', area: 'schedule', outcome: 'allowed' }), true);
+  assert.deepEqual(
+    Object.keys(recorder).filter((name) => typeof recorder[name] !== 'function'),
+    [],
+    'recorder.js no entrega su conexión'
+  );
+  if (recorder.recorderIsClosed()) {
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all().map((row) => row.name);
+    assert.ok(tables.length > 40 && tables.includes('agent_grant') && tables.includes('sessions'));
+    // 23 is SQLITE_AUTH: the authorizer said no, not a constraint of the table.
+    // The inner tables of the text index are closed by SQLite itself.
+    const byAuthorizer = (error) => error.errcode === 23 || /^table pva_file_text_fts_\w+ may not be (modified|dropped)$/.test(error.message);
+    for (const table of tables) {
+      const denied = [`SELECT * FROM "${table}"`, `DELETE FROM "${table}"`, `DROP TABLE "${table}"`];
+      if (table !== 'agent_log') denied.push(`INSERT INTO "${table}" DEFAULT VALUES`);
+      for (const sql of denied) assert.throws(() => recorder.attemptRecorderSql(sql), byAuthorizer, sql);
+    }
+    assert.throws(() => recorder.attemptRecorderSql('CREATE TABLE mcp_should_never_exist (x INTEGER)'), byAuthorizer);
+  }
+  recorder.closeRecorder();
 
   // ── 3. La allowlist ─────────────────────────────────────────────────────
   const { READ_ALLOWLIST, assertReadable } = await import('../src/mcp/allowlist.js');

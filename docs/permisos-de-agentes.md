@@ -58,7 +58,7 @@ Two limits, known and accepted:
 | Listing, granting and revoking (the student's side) | `src/permissions.js` |
 | Web API behind the session and CSRF guard | `src/permissionsApi.js`, mounted at `/api/agentes/permisos` |
 | CLI | `mikampus permisos` in `src/cli.js` |
-| Tests | `scripts/test-permissions.mjs`, `scripts/test-permissions-pieces.mjs`, `scripts/test-permissions-lanes.mjs`, `scripts/test-mcp-write.mjs` |
+| Tests | `scripts/test-permissions.mjs`, `scripts/test-permissions-pieces.mjs`, `scripts/test-permissions-lanes.mjs`, `scripts/test-agent-log.mjs`, `scripts/test-mcp-isolation.mjs`, `scripts/test-mcp-write.mjs` |
 
 ### Web API
 
@@ -83,6 +83,7 @@ per connection with `granted`, `grantedAt`, `expiresAt` and `state`
 mikampus permisos                      # list
 mikampus permisos dar <conexión> <área>
 mikampus permisos quitar <conexión> <área>
+mikampus permisos registro [conexión] [--rechazos]
 ```
 
 `list`, `grant` and `revoke` work as English aliases.
@@ -126,6 +127,49 @@ with no tool today: `mail_teams`, `payments`, `mail_drafts`, `panel_cards`.
 
 ## The record of what each agent did
 
-`onDecision` in `src/mcp/permissions.js` receives every verdict of the gate,
-allowed or refused, with the connection, the tool, the areas and the time. The
-record of the Ajustes screen ("Lo que hizo") hangs from there.
+The table `agent_log` (migration 25, `createAgentLogTable`) keeps one row per
+MCP tool call, and it is what "Lo que hizo" in Ajustes reads. It keeps names
+this app wrote: connection, tool, ticket kind, area, outcome, reason and time.
+Never an argument, a result, a course, an amount or a text of the platforms.
+The CHECKs of the table refuse free text, and a tool nobody registered is
+recorded as unknown, without its name.
+
+| Row (`what`) | Who writes it | When |
+| --- | --- | --- |
+| `call` | `checkToolCall` in `src/mcp/permissions.js` | Every call the gate judges, allowed or refused with its reason |
+| `call` | `recordUnreachedCalls` in `src/mcp/server.js` | A call the SDK answers before the gate: a tool this connection does not have (`missing_token`), arguments it does not take, an unknown tool |
+| `call` | `assertGranted` in `src/writeLane.js` | A refusal of the write lane |
+| `write` | `src/writeLane.js` and `confirm_action` | A write that went out, with how it ended: `done`, `failed` or `unknown` |
+| `granted`, `revoked` | `src/permissions.js` | The student changed a permission, in the app or in the CLI (`actor`) |
+| `expired` | `settleExpiredGrants` in `src/agentLog.js` | A writing grant passed its 7 days. Nothing runs at that instant: the row is written the next time someone reads the record or changes a permission, dated when it expired |
+
+A call with `phase` `prepare` was only a preview; one with `execute` and no
+`write` after it did not complete. `pva_alerts` and `micampus_watch` change
+settings of mikampus, so their `write` is that change.
+
+What must stay true:
+
+- **Without a row, no write.** If the row cannot be written, a tool of a
+  writing area does not run and says why; a reading tool runs. A grant that
+  cannot be recorded is not given; a revoke never waits for the record.
+- **The MCP can only add.** `src/mcp/recorder.js` has its own connection, and
+  its SQLite authorizer allows one thing: inserting into `agent_log`. It cannot
+  read, change or delete a row. On Node before 24.10 there is no authorizer and
+  the only guard is that the module runs nothing but its prepared insert.
+- **Only the student reads it.** `GET /api/agentes/registro` sits behind the
+  session guard and refuses the agent token; `agent_log` is not in the read
+  allowlist. Nobody can edit or clear it, except by erasing the personal data.
+- **90 days.** The trigger `agent_log_retention` deletes older rows on every
+  insert.
+
+```
+GET /api/agentes/registro?connection=laptop&refused=1&limit=50&before=<next>
+```
+
+It answers `connections`, `entries` (newest first) and `next`, the cursor of
+the following page or null. Each entry has `at`, `connection`, `what`, `area`,
+`refused`, `count`, `times`, `sentence` and `note`. The sentences come from
+`foldAgentLog` in `src/shared/permissions.ts`: reads of one area by one
+connection on the same day, less than 6 hours apart, are one entry with its
+count, and so is a refusal that repeats. The CLI prints the same with
+`mikampus permisos registro [laptop|connector] [--rechazos]`.

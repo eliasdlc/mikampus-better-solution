@@ -29,7 +29,7 @@ const shared = await import('../src/shared/permissions.ts');
 const { AREAS, AREA_KEYS, CONNECTIONS, DEFAULT_GRANTED_AREAS, TOOL_AREAS, SYNC_SOURCE_AREAS, ACTION_KIND_AREAS, WRITE_GRANT_TTL_MS, judgeGrant } = shared;
 const { grantPermission, listPermissions, revokePermission, runPermissionsCommand } = await import('../src/permissions.js');
 const { createPermissionsRouter } = await import('../src/permissionsApi.js');
-const { areasForCall, checkToolCall, onDecision } = await import('../src/mcp/permissions.js');
+const { areasForCall, checkToolCall } = await import('../src/mcp/permissions.js');
 const { createMcpServer, registerActions, registerWrites } = await import('../src/mcp/server.js');
 const { READ_ALLOWLIST } = await import('../src/mcp/allowlist.js');
 const { readRows } = await import('../src/mcp/db.js');
@@ -117,8 +117,7 @@ try {
   assert.throws(() => grantPermission(USER, 'laptop', 'todo'), /Área desconocida/);
 
   // ── The gate, through the real MCP server ──
-  const decisions = [];
-  onDecision((decision) => decisions.push(decision));
+  // What each verdict leaves in the record: scripts/test-agent-log.mjs.
   const call = (name, args = {}) => client.callTool({ name, arguments: args });
 
   const allowed = await call('get_overview');
@@ -132,9 +131,6 @@ try {
   assert.equal((await call('get_schedule')).isError, undefined, 'another area keeps working');
   grantPermission(USER, 'laptop', 'curriculum_enrollment');
   assert.equal((await call('get_overview')).isError, undefined, 'granting again works at once');
-  assert.ok(decisions.some((decision) => decision.tool === 'get_overview' && decision.allowed === false && decision.area === 'curriculum_enrollment'));
-  assert.ok(decisions.some((decision) => decision.tool === 'get_schedule' && decision.allowed === true));
-  onDecision(null);
 
   // Writing: the write tools exist with the write lane, and still refuse.
   const watch = await call('micampus_watch', { enabled: true });

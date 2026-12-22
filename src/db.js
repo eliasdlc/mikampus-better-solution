@@ -801,6 +801,8 @@ const PERSONAL_TABLES = [
   // What each AI agent may do. A new account starts with no grant at all: an
   // agent the previous person allowed is refused until the new one decides.
   'agent_grant',
+  // And what each one did, or wanted and could not do.
+  'agent_log',
 ];
 // Los `kind` de sync_log de esos mismos datos: hay que borrarlos también, o el
 // StalenessTag seguiría diciendo "actualizado hace 2h" sobre tablas ya vacías.

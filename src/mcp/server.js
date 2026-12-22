@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { z } from 'zod';
 import { assertSchemaReadable } from './db.js';
-import { checkToolCall, scopeFor } from './permissions.js';
+import { checkToolCall, recordUnreachedCall, scopeFor } from './permissions.js';
 import { sanitize } from './redact.js';
 import { ABOUT_RESOURCE, READ_TOOLS } from './tools.js';
 
@@ -34,11 +35,15 @@ function errorResult(error) {
 // HTTP). Kept beside the server, so registerWrites and registerActions use the
 // same one createMcpServer was given and nobody passes it twice.
 const CONNECTION_OF = new WeakMap();
+// The tools each server registered, with the arguments each one takes.
+const SCHEMAS_OF = new WeakMap();
 
 // Every handler of every lane goes through here (src/mcp/permissions.js): the
 // student's grant is checked on each call, before the tool runs. A refused
 // tool stays listed; its call returns the refusal as a tool error.
-function gated(server, name, handler, lookups) {
+function gated(server, tool, handler, lookups) {
+  const { name } = tool;
+  SCHEMAS_OF.get(server).set(name, z.object(tool.config.inputSchema ?? {}));
   return async (args) => {
     const connection = CONNECTION_OF.get(server);
     const verdict = checkToolCall({ connection, name, args: args ?? {}, lookups });
@@ -46,6 +51,25 @@ function gated(server, name, handler, lookups) {
     // One tool answers from several areas: the scope leaves out the pieces of
     // the ones this connection may not read (src/mcp/scope.js).
     return handler(args, { connection, scope: scopeFor(connection) });
+  };
+}
+
+// The SDK answers two kinds of call by itself, before any handler: a tool that
+// is not registered and arguments that do not fit. They are part of what an
+// agent wanted and could not do, so they are recorded as the message arrives.
+function recordUnreachedCalls(server) {
+  const connect = server.connect.bind(server);
+  server.connect = (transport) => {
+    const before = transport.onmessage;
+    transport.onmessage = (message, extra) => {
+      before?.(message, extra);
+      if (message?.method !== 'tools/call' || message.id === undefined) return;
+      const name = message.params?.name;
+      const schema = SCHEMAS_OF.get(server).get(name);
+      if (schema?.safeParse(message.params?.arguments).success) return;
+      recordUnreachedCall({ connection: CONNECTION_OF.get(server), name, reason: schema ? 'invalid_args' : 'missing_token' });
+    };
+    return connect(transport);
   };
 }
 
@@ -85,12 +109,14 @@ export function createMcpServer({ connection, allowActions = false, allowWrites 
     { instructions: serverInstructions({ allowActions, allowWrites }) }
   );
   CONNECTION_OF.set(server, connection);
+  SCHEMAS_OF.set(server, new Map());
+  recordUnreachedCalls(server);
 
   for (const tool of READ_TOOLS) {
     server.registerTool(
       tool.name,
       { ...tool.config, annotations: readAnnotations(tool) },
-      gated(server, tool.name, (args, { scope }) => {
+      gated(server, tool, (args, { scope }) => {
         try {
           return toolResult(tool.run({ ...(args ?? {}), now: now(), scope }));
         } catch (error) {
@@ -126,7 +152,7 @@ export async function registerWrites(server) {
       // Las anotaciones las declara cada herramienta en write.js, junto a su
       // descripción: si se deshace, si repetirla cambia algo y si toca el portal.
       tool.config,
-      gated(server, tool.name, async (args, call) => {
+      gated(server, tool, async (args, call) => {
         try {
           const { summary, payload, confirmToken } = await tool.run(args ?? {}, call);
           const result = toolResult({ summary, payload });
@@ -162,7 +188,7 @@ export async function registerActions(server) {
       tool.config,
       gated(
         server,
-        tool.name,
+        tool,
         async (args, call) => {
           try {
             return toolResult(await tool.run(args ?? {}, call));

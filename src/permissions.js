@@ -1,4 +1,6 @@
+import { listAgentLog, noteAgentEvent, recordAgentEvent, settleExpiredGrants } from './agentLog.js';
 import { db } from './db.js';
+import { TIME_ZONE } from './shared/panel/time.ts';
 import {
   AREAS,
   CONNECTIONS,
@@ -82,12 +84,22 @@ export function listPermissions(userId, { now = Date.now() } = {}) {
 }
 
 /** Grants one area to one connection. Granting a writing area again renews its 7 days. */
-export function grantPermission(userId, connection, area, { now = Date.now() } = {}) {
+export function grantPermission(userId, connection, area, { now = Date.now(), actor = 'app' } = {}) {
   validate(connection, area);
-  db.prepare(
-    `INSERT INTO agent_grant (user_id, connection, area, granted_at, expires_at) VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT (user_id, connection, area) DO UPDATE SET granted_at = excluded.granted_at, expires_at = excluded.expires_at`
-  ).run(userId, connection, area, now, expiryFor(area, now));
+  // Both or neither: a permission nobody can see being given is not given.
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    settleExpiredGrants(userId, now);
+    db.prepare(
+      `INSERT INTO agent_grant (user_id, connection, area, granted_at, expires_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (user_id, connection, area) DO UPDATE SET granted_at = excluded.granted_at, expires_at = excluded.expires_at`
+    ).run(userId, connection, area, now, expiryFor(area, now));
+    recordAgentEvent(userId, { what: 'granted', connection, area, outcome: 'done', actor }, { now });
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
   return listPermissions(userId, { now });
 }
 
@@ -96,7 +108,7 @@ export function grantPermission(userId, connection, area, { now = Date.now() } =
 // print, so it is tested without spawning the CLI.
 
 export const PERMISSIONS_USAGE =
-  'Uso: mikampus permisos [ver] | mikampus permisos dar <conexión> <área> | mikampus permisos quitar <conexión> <área>. Conexiones: laptop, connector.';
+  'Uso: mikampus permisos [ver] | mikampus permisos dar <conexión> <área> | mikampus permisos quitar <conexión> <área> | mikampus permisos registro [conexión] [--rechazos]. Conexiones: laptop, connector.';
 
 function stateText(grant) {
   if (grant.granted) return grant.expiresAt ? `sí, vence ${grant.expiresAt}` : 'sí';
@@ -118,14 +130,39 @@ export function formatPermissions(list) {
   return lines;
 }
 
+const whenText = new Intl.DateTimeFormat('es-DO', { timeZone: TIME_ZONE, dateStyle: 'medium', timeStyle: 'short' });
+
+// `mikampus permisos registro [laptop|connector] [--rechazos]`: the last page
+// of what each agent did, newest first.
+function runLogCommand(args, { userId, now }) {
+  const refused = args.includes('--rechazos');
+  const [connection = null, ...rest] = args.filter((arg) => arg !== '--rechazos');
+  if (rest.length) return { ok: false, lines: [PERMISSIONS_USAGE] };
+  try {
+    const { entries } = listAgentLog(userId, { connection, refused, now });
+    if (!entries.length) return { ok: true, lines: ['Todavía no hay nada en el registro.'] };
+    return {
+      ok: true,
+      lines: entries.map((entry) => {
+        const from = entry.connection ? CONNECTION_LABELS[entry.connection] : 'sin conexión conocida';
+        return `${whenText.format(new Date(entry.at))}, ${from}: ${entry.sentence}${entry.note ? ` ${entry.note}` : ''}`;
+      }),
+    };
+  } catch (error) {
+    return { ok: false, lines: [error.message] };
+  }
+}
+
 export function runPermissionsCommand(args, { userId, now = Date.now() } = {}) {
   const [verb = 'ver', connection, area] = args;
-  if (verb === 'ver' || verb === 'list') return { ok: true, lines: formatPermissions(listPermissions(userId, { now })) };
+  if (verb === 'registro' || verb === 'log') return runLogCommand(args.slice(1), { userId, now });
+  if (verb === 'ver'|| verb === 'list') return { ok: true, lines: formatPermissions(listPermissions(userId, { now })) };
   const grant = verb === 'dar' || verb === 'grant';
   const revoke = verb === 'quitar' || verb === 'revoke';
   if ((!grant && !revoke) || !connection || !area) return { ok: false, lines: [PERMISSIONS_USAGE] };
   try {
-    const list = grant ? grantPermission(userId, connection, area, { now }) : revokePermission(userId, connection, area, { now });
+    const change = grant ? grantPermission : revokePermission;
+    const list = change(userId, connection, area, { now, actor: 'cli' });
     const entry = list.areas.find((item) => item.key === area);
     const state = entry.grants[connection];
     const line = grant
@@ -138,8 +175,14 @@ export function runPermissionsCommand(args, { userId, now = Date.now() } = {}) {
 }
 
 /** Revokes one area from one connection. Immediate: the MCP checks on every call. */
-export function revokePermission(userId, connection, area, { now = Date.now() } = {}) {
+export function revokePermission(userId, connection, area, { now = Date.now(), actor = 'app' } = {}) {
   validate(connection, area);
-  db.prepare('DELETE FROM agent_grant WHERE user_id = ? AND connection = ? AND area = ?').run(userId, connection, area);
+  try {
+    settleExpiredGrants(userId, now);
+  } catch {
+    // Taking a permission back never waits for the record.
+  }
+  const { changes } = db.prepare('DELETE FROM agent_grant WHERE user_id = ? AND connection = ? AND area = ?').run(userId, connection, area);
+  if (changes) noteAgentEvent(userId, { what: 'revoked', connection, area, outcome: 'done', actor }, { now });
   return listPermissions(userId, { now });
 }

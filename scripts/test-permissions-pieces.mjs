@@ -49,13 +49,13 @@ const section = (courseId, classNbr, extra) => insert('sections', { course_id: c
 // schedule: one enrolled course. Its section is only in the catalog because
 // the student is in it (the term was never swept).
 const enrolledCourse = course('QHO-101', 'QHO Redes');
-const enrolledSection = section(enrolledCourse, '5001', { instructor: 'QHO Profesora', meetings: meetings('QHO-A1') });
+const enrolledSection = section(enrolledCourse, '5001', { instructor: 'Docente Prueba 7', meetings: meetings('QHO-A1') });
 insert('enrollments', { user_id: 1, term: '1940', course_id: enrolledCourse, section_id: enrolledSection, status: 'enrolled', units: 4, start_date: '2026-09-01', end_date: '2026-12-07' });
 insert('sync_log', { user_id: 1, kind: 'mySchedule', status: 'ok', detail: 'QHO filas', finished_at: iso(-3 * DAY) });
 
 // curriculum_enrollment: plan, cart, enrollment window, seat watcher.
 const pendingCourse = course('QPEN-201', 'QPEN Compiladores');
-section(pendingCourse, '6001', { instructor: 'Otra Persona', meetings: meetings('B2') });
+section(pendingCourse, '6001', { instructor: 'Docente Prueba 8', meetings: meetings('B2') });
 insert('pensum', { user_id: 1, code: 'QPEN-201', subject: 'QPEN', catalog_nbr: '201', units: 4, status: 'pending' });
 const plan = insert('pensum_plans', { plan_key: 'ICC|2020', career: 'ICC', pensum_no: '2020' });
 const rootGroup = insert('requirement_groups', { plan_id: plan, kind: 'raiz', label: 'QPEN plan', position: 0 });
@@ -109,7 +109,7 @@ ticket('t-mic', 'drop_class', 'QMIC ticket');
 // ── The markers ─────────────────────────────────────────────────────────────
 const named = (keys) => `"(?:kind|key|what)":"(?:${keys})"|(?:${keys}) (?:está viejo|nunca se leyó)`;
 const MARKERS = {
-  schedule: new RegExp(`QHO|hasSchedule|nothing_enrolled|${named('mySchedule|terms|academicCalendar')}`),
+  schedule: new RegExp(`QHO|Docente Prueba 7|hasSchedule|nothing_enrolled|${named('mySchedule|terms|academicCalendar')}`),
   tasks_grades: new RegExp(`QTAR|3\\.42\\d|${named('grades|pva[A-Z]\\w*')}`),
   curriculum_enrollment: new RegExp(`QPEN|\\b137\\b|enrollment_window|watcher|${named('advisement|holds|cart|enrollmentWindows|catalog')}`),
   payments: new RegExp(`QPAG|12,345|${named('account')}`),

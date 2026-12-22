@@ -41,8 +41,9 @@ import {
   refetchNotificationReads,
 } from './moodle/messages.js';
 import { ALERT_KINDS, alertPrefs, setAlertPrefs } from './moodle/alerts.js';
+import { noteAgentEvent } from './agentLog.js';
 import { checkLaneCall } from './permissions.js';
-import { CONNECTION_HEADER, own } from './shared/permissions.ts';
+import { CONNECTION_HEADER, own, TOOL_AREAS } from './shared/permissions.ts';
 
 // El carril de ESCRITURA que usa el MCP, dentro del agente.
 //
@@ -134,10 +135,20 @@ export function consumeToken(token, kind, digest, { now = Date.now() } = {}) {
 // it does not say what the student allowed. `name` is the MCP tool of the call.
 function assertGranted(req, name, args) {
   const verdict = checkLaneCall(req.lane.userId, { connection: req.headers[CONNECTION_HEADER], name, args });
-  if (verdict.allowed) return;
+  if (verdict.allowed) {
+    req.lane.connection = req.headers[CONNECTION_HEADER];
+    return;
+  }
+  noteAgentEvent(req.lane.userId, { tool: name, connection: req.headers[CONNECTION_HEADER], area: verdict.area, outcome: 'refused', reason: verdict.reason });
   // A refused execute burns its token: granting again needs a new preview.
   tokens.delete(sha256(String(req.body?.confirmToken ?? '')));
   throw laneError(verdict.message, 403);
+}
+
+// A write that went out, for the student's record: only its name and its end.
+function noteWrite(ctx, kind, ok) {
+  const outcome = ok === true ? 'done' : ok === false ? 'failed' : 'unknown';
+  noteAgentEvent(ctx.userId, { what: 'write', connection: ctx.connection, tool: kind, area: own(TOOL_AREAS, kind), phase: 'execute', outcome });
 }
 
 function laneError(message, status = 400, extra = {}) {
@@ -858,9 +869,11 @@ export async function executeAction(ctx, kind, args, confirmToken) {
   } catch (err) {
     // ok null: puede que la escritura haya salido y la respuesta no llegara.
     logAction({ userId: ctx.userId, action: `mcp:${kind}`, detail, response: clip(err.message), ok: err.code === 'MIKAMPUS_CONSENT_GATE' ? false : null });
+    noteWrite(ctx, kind, err.code === 'MIKAMPUS_CONSENT_GATE' ? false : null);
     throw laneError(err.message, err.status ?? 502, { code: err.code ?? null });
   }
   logAction({ userId: ctx.userId, action: `mcp:${kind}`, detail, response: clip(executed.portalResponse), ok: executed.ok });
+  noteWrite(ctx, kind, executed.ok);
 
   let verification;
   try {

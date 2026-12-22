@@ -14,6 +14,8 @@
 // number. A grant is a condition on top of the tokens, the preview and the
 // confirmToken, never a replacement for them.
 
+import { DAY, HOUR, MINUTE, localDayKey } from './panel/time.ts';
+
 export const CONNECTIONS = ['laptop', 'connector'] as const;
 export type Connection = (typeof CONNECTIONS)[number];
 
@@ -260,11 +262,15 @@ export const CONNECTION_HEADER = 'x-mikampus-connection';
 //   unavailable  the grants cannot be read: this database is not updated yet.
 //   no_area      the tool, source or ticket kind has no area.
 //   no_connection  the caller does not say which connection it is.
-export type RefusalReason = 'missing' | 'expired' | 'unreadable' | 'unavailable' | 'no_area' | 'no_connection';
+//   not_recorded   a writing tool whose call could not be recorded.
+export type RefusalReason = 'missing' | 'expired' | 'unreadable' | 'unavailable' | 'no_area' | 'no_connection' | 'not_recorded';
+
+export const NOT_RECORDED =
+  'No se pudo anotar esta llamada en el registro de lo que hacen los agentes, y mikampus no deja que un agente escriba sin dejar constancia. No se ejecutó nada. Vuelve a intentarlo; si sigue igual, abre mikampus una vez en esta computadora.';
 
 // The tool error an agent gets when a call is refused. Spanish, names the area
 // and says who grants it and where.
-export function refusalMessage(key: string, connection: Connection, reason: Exclude<RefusalReason, 'no_connection'>): string {
+export function refusalMessage(key: string, connection: Connection, reason: Exclude<RefusalReason, 'no_connection' | 'not_recorded'>): string {
   if (reason === 'no_area') {
     return `Esta herramienta no tiene un área de permisos (${key}), así que no se ejecutó. Ningún agente puede usarla hasta que mikampus le asigne una.`;
   }
@@ -370,4 +376,246 @@ export function decideCall({
     if (!judged.granted) return { allowed: false, area, reason: judged.reason, message: refusalMessage(area, connection, judged.reason) };
   }
   return { allowed: true, areas };
+}
+
+// ── The record of what each agent did ───────────────────────────────────────
+// One row of agent_log per call, per grant change and per write that reached
+// its place. It keeps names this app wrote and nothing else: never an
+// argument, a result, a course, an amount or a text of the platforms.
+
+export const AGENT_LOG_RETENTION_MS = 90 * DAY;
+
+export type LogReason = Exclude<RefusalReason, 'not_recorded'> |'revoked' | 'missing_token' | 'invalid_args' | 'unknown_tool';
+
+export type LogRow = {
+  id: number;
+  at: number;
+  // call: what the gate decided. write: a change that went out, with its
+  // result. granted, revoked, expired: the student's side.
+  what: 'call' | 'write' | 'granted' | 'revoked' | 'expired';
+  connection: Connection | null;
+  tool: string | null;
+  // The kind of ticket behind propose_action, confirm_action and cancel_action.
+  action?: string | null;
+  area: string | null;
+  outcome: 'allowed' | 'refused' | 'done' | 'failed' | 'unknown';
+  reason?: LogReason | null;
+  // A preview, or the second step that carries it out.
+  phase?: 'prepare' | 'execute' | null;
+  actor?: 'app' | 'cli' | null;
+};
+
+export const AGENT_LOG_INSERT =
+  'INSERT INTO agent_log (user_id, at, what, connection, tool, action, area, outcome, reason, phase, actor) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)';
+
+/** The values of AGENT_LOG_INSERT. A name this app does not know becomes null. */
+export function agentLogValues(row: Partial<Record<keyof LogRow, unknown>> & { userId: number; at: number }): (string | number | null)[] {
+  const text = (value: unknown) => (typeof value === 'string' ? value : null);
+  return [
+    row.userId,
+    row.at,
+    text(row.what) ?? 'call',
+    isConnection(row.connection) ? row.connection : null,
+    own(TOOL_AREAS, row.tool) ? text(row.tool) : null,
+    own(ACTION_KIND_AREAS, row.action) ? text(row.action) : null,
+    isAreaKey(row.area) ? row.area : null,
+    text(row.outcome),
+    text(row.reason),
+    text(row.phase),
+    text(row.actor),
+  ];
+}
+
+const ACTION_LANE_TOOLS: readonly string[] = ['propose_action', 'confirm_action', 'cancel_action', 'list_pending_actions'];
+
+/** The names of one call that the record keeps, taken from its arguments. */
+export function loggedCall(name: string, args: CallArgs & { dryRun?: unknown }, { ticketKind = () => null }: CallLookups = {}): Pick<LogRow, 'tool' | 'action' | 'phase'> {
+  const area = own(TOOL_AREAS, name);
+  if (!area) return { tool: null, action: null, phase: null };
+  if (name === 'propose_action') return { tool: name, action: actionKind(args.payload?.kind), phase: 'prepare' };
+  if (name === 'confirm_action') return { tool: name, action: actionKind(ticketKind(args.ticketId)), phase: 'execute' };
+  if (name === 'cancel_action') return { tool: name, action: actionKind(ticketKind(args.ticketId)), phase: null };
+  const twoSteps = areaOf(area).kind === 'write' && !ACTION_LANE_TOOLS.includes(name);
+  return { tool: name, action: null, phase: twoSteps ? (args.dryRun === false ? 'execute' : 'prepare') : null };
+}
+
+function actionKind(value: unknown): string | null {
+  return typeof value === 'string' && Object.hasOwn(ACTION_KIND_AREAS, value) ? value : null;
+}
+
+// What a reading tool reads: "Leyó tu horario".
+const READS: Record<string, string> = {
+  get_overview: 'tu resumen académico',
+  get_cycle: 'tus materias del ciclo',
+  get_schedule: 'tu horario',
+  get_academics: 'tus notas',
+  get_degree_progress: 'tu pénsum',
+  find_courses: 'el catálogo de materias',
+  suggest_load: 'lo que puedes inscribir',
+  get_blockers: 'lo que te impide inscribirte',
+  get_upcoming: 'tus próximas fechas',
+  get_pva_courses: 'tus cursos de la PVA',
+  get_pending: 'tus pendientes',
+  get_pva_news: 'tus novedades de la PVA',
+  get_pva_due: 'tus tareas',
+  get_pva_assignment: 'tus tareas',
+  get_pva_grades: 'tus notas',
+  get_pva_announcements: 'tus anuncios de la PVA',
+  get_pva_forum: 'tus foros',
+  get_pva_section: 'el material de tus clases',
+  search_pva_files: 'el material de tus clases',
+  get_pva_file: 'el material de tus clases',
+  get_pva_discussions: 'tus foros',
+  get_activity: 'la actividad de tu cuenta',
+  list_pending_actions: 'las acciones por confirmar',
+};
+
+// What the other tools do: when it happened, and as an infinitive.
+type Deed = { did: string; to: string };
+const SYNC: Deed = { did: 'Actualizó tus datos', to: 'actualizar tus datos' };
+const DEEDS: Record<string, Deed> = {
+  sync_now: SYNC,
+  pva_save_submission: { did: 'Guardó un borrador de entrega en la PVA', to: 'guardar un borrador de entrega en la PVA' },
+  pva_submit_for_grading: { did: 'Entregó una tarea en la PVA', to: 'entregar una tarea en la PVA' },
+  pva_forum_reply: { did: 'Respondió en un foro de la PVA', to: 'responder en un foro de la PVA' },
+  pva_forum_new_discussion: { did: 'Abrió un tema en un foro de la PVA', to: 'abrir un tema en un foro de la PVA' },
+  pva_message_teacher: { did: 'Le escribió a un profesor por la PVA', to: 'escribirle a un profesor por la PVA' },
+  pva_mark_notifications_read: { did: 'Marcó como leídas notificaciones de la PVA', to: 'marcar como leídas notificaciones de la PVA' },
+  pva_alerts: { did: 'Cambió qué avisos de la PVA te llegan', to: 'cambiar qué avisos de la PVA te llegan' },
+  micampus_add_to_cart: { did: 'Puso una materia en tu carrito', to: 'poner una materia en tu carrito' },
+  micampus_remove_from_cart: { did: 'Sacó una materia de tu carrito', to: 'sacar una materia de tu carrito' },
+  micampus_enroll: { did: 'Inscribió una materia', to: 'inscribir una materia' },
+  micampus_drop: { did: 'Dio de baja una materia', to: 'dar de baja una materia' },
+  micampus_watch: { did: 'Cambió la vigilancia de cupos', to: 'cambiar la vigilancia de cupos' },
+  cancel_action: { did: 'Canceló una acción por confirmar', to: 'cancelar una acción por confirmar' },
+};
+const DEED_OF_ACTION: Record<string, Deed> = {
+  sync: SYNC,
+  add_to_cart: DEEDS.micampus_add_to_cart,
+  enroll_from_cart: DEEDS.micampus_enroll,
+  drop_class: DEEDS.micampus_drop,
+  pva_save_submission: DEEDS.pva_save_submission,
+  pva_submit_for_grading: DEEDS.pva_submit_for_grading,
+  pva_forum_reply: DEEDS.pva_forum_reply,
+};
+
+const REFUSAL_NOTES: Record<LogReason, string | null> = {
+  missing: 'No tiene ese permiso.',
+  revoked: 'Le habías quitado ese permiso.',
+  expired: 'Su permiso había vencido.',
+  unreadable: 'El permiso guardado no se pudo leer.',
+  unavailable: 'mikampus no había terminado de actualizarse.',
+  no_area: 'mikampus no le reconoce un permiso a lo que pidió.',
+  no_connection: 'No dijo desde qué conexión llamaba.',
+  missing_token: 'Esta conexión no tiene encendida esa función.',
+  invalid_args: 'Lo pidió de una forma que mikampus no acepta.',
+  unknown_tool: null,
+};
+
+function deedOf(row: LogRow): Deed {
+  const byAction = row.tool === 'cancel_action' ? undefined : own(DEED_OF_ACTION, row.action);
+  const reads = own(READS, row.tool);
+  return byAction ?? own(DEEDS, row.tool) ?? (reads ? { did: `Leyó ${reads}`, to: `leer ${reads}` } : { did: 'Hizo un cambio', to: 'hacer un cambio' });
+}
+
+const joined = (parts: string[]) => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} y ${parts[parts.length - 1]}`);
+
+function sentenceOf(row: LogRow, reads: string[], count: number): { sentence: string; note: string | null } {
+  const times = count > 1 ? `, ${count} veces` : '';
+  const area = isAreaKey(row.area) ? areaOf(row.area).label : 'un área';
+  if (row.what === 'granted') return { sentence: `Le diste permiso para “${area}”.`, note: row.actor === 'cli' ? 'Desde la terminal.' : 'En Ajustes.' };
+  if (row.what === 'revoked') return { sentence: `Le quitaste el permiso para “${area}”.`, note: row.actor === 'cli' ? 'Desde la terminal.' : 'En Ajustes.' };
+  if (row.what === 'expired') return { sentence: `Venció su permiso para “${area}”.`, note: null };
+  const deed = deedOf(row);
+  if (row.outcome === 'refused') {
+    const to = row.reason === 'unknown_tool' ? 'usar una herramienta que no existe' : deed.to;
+    return { sentence: `Quiso ${to} y no pudo${times}.`, note: row.reason ? REFUSAL_NOTES[row.reason] ?? null : null };
+  }
+  if (row.what === 'write') {
+    if (row.outcome === 'done') return { sentence: `${deed.did}.`, note: null };
+    if (row.outcome === 'failed') return { sentence: `Intentó ${deed.to} y no se aceptó.`, note: null };
+    return { sentence: `Intentó ${deed.to} y no se sabe si se hizo.`, note: 'Revísalo en la plataforma.' };
+  }
+  if (reads.length) return { sentence: `Leyó ${joined(reads)}${times}.`, note: null };
+  if (row.phase === 'prepare') return { sentence: `Propuso ${deed.to}.`, note: 'Solo lo propuso: no cambió nada.' };
+  // An allowed second step whose write never arrived: a spent token, a wrong
+  // code, a preview that changed. A sync writes nothing on the platforms.
+  if (row.phase === 'execute' && row.action !== 'sync') return { sentence: `Intentó ${deed.to} y no se completó.`, note: null };
+  return { sentence: `${deed.did}${times}.`, note: null };
+}
+
+export type LogEntry = {
+  // The newest row of the entry.
+  id: number;
+  at: number;
+  connection: Connection | null;
+  what: LogRow['what'];
+  area: string | null;
+  refused: boolean;
+  count: number;
+  // When each one happened, oldest first. At most the last MAX_TIMES.
+  times: number[];
+  sentence: string;
+  note: string | null;
+};
+
+const FOLD_GAP_MS = 6 * HOUR;
+const PAIR_GAP_MS = 10 * MINUTE;
+const MAX_TIMES = 10;
+
+// What repeats and says the same: reads of one area, and the same refusal.
+function foldKey(row: LogRow): string | null {
+  if (row.what !== 'call') return null;
+  if (row.outcome === 'refused') return ['no', row.connection, row.tool, row.action, row.area, row.reason].join('|');
+  return own(READS, row.tool) || row.tool === 'sync_now' ? [row.tool === 'sync_now' ? 'sync' : 'read', row.connection, row.area].join('|') : null;
+}
+
+/**
+ * The rows as the student reads them, newest first. Repeated reads of one area
+ * by one connection on the same day, with less than 6 hours between them, are
+ * one entry with its count. A write takes the place of the call that made it.
+ */
+export function foldAgentLog(rows: readonly LogRow[]): LogEntry[] {
+  type Group = { rows: LogRow[] };
+  const groups: Group[] = [];
+  const open = new Map<string, Group>();
+  const calling = new Map<string, Group>();
+  for (const row of [...rows].sort((a, b) => a.at - b.at || a.id - b.id)) {
+    const group: Group = { rows: [row] };
+    const pair = [row.connection, row.tool, row.action].join('|');
+    if (row.what === 'call' && row.outcome === 'allowed' && row.phase === 'execute') calling.set(pair, group);
+    if (row.what === 'write') {
+      const call = calling.get(pair);
+      if (call && row.at - call.rows[0].at <= PAIR_GAP_MS) call.rows = [];
+      calling.delete(pair);
+    }
+    const key = foldKey(row);
+    const previous = key ? open.get(key) : undefined;
+    const before = previous?.rows.at(-1);
+    if (previous && before && row.at - before.at <= FOLD_GAP_MS && localDayKey(row.at) === localDayKey(before.at)) {
+      previous.rows.push(row);
+      continue;
+    }
+    if (key) open.set(key, group);
+    groups.push(group);
+  }
+  return groups
+    .filter((group) => group.rows.length > 0)
+    .map(({ rows: folded }) => {
+      const newest = folded[folded.length - 1];
+      const allowed = newest.what === 'call' && newest.outcome === 'allowed';
+      const reads = allowed ? [...new Set(folded.map((row) => own(READS, row.tool)).filter((name) => name !== undefined))] : [];
+      return {
+        id: newest.id,
+        at: newest.at,
+        connection: newest.connection,
+        what: newest.what,
+        area: newest.area,
+        refused: newest.outcome === 'refused',
+        count: folded.length,
+        times: folded.slice(-MAX_TIMES).map((row) => row.at),
+        ...sentenceOf(newest, reads, folded.length),
+      };
+    })
+    .sort((a, b) => b.at - a.at || b.id - a.id);
 }
