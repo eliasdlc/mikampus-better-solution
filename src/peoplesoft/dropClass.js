@@ -3,7 +3,7 @@ import { DROP_URL } from './constants.js';
 import { splitCourseCode, courseCodeToString } from '../shared/courseCode.ts';
 import { knownSubjects } from './browseCatalog.js';
 import { dropResultSchema } from '../shared/schemas.ts';
-import { appears, differenceFromReview, extractWizardRows, waitForAnswers } from './finalStep.js';
+import { appears, differenceFromReview, extractWizardRows, readAnswers, waitForAnswers } from './finalStep.js';
 
 const NO_REVIEW =
   'Dar de baja solo lo confirmas tú, con una revisión tuya: te la dejé preparada en mikampus, en Inscripción. No se dio de baja nada.';
@@ -139,7 +139,7 @@ export async function dropClass(page, { term, courseCode, classNbr, expected = n
   let answer = { outcome: 'unknown', message: '' };
   try {
     await button.click({ noWaitAfter: true });
-    answer = dropAnswer(await waitForAnswers(page, contentFrame));
+    answer = dropAnswer(expected.map((item) => ({ classNbr: item.classNbr, name: courseCode })), await waitForAnswers(page, contentFrame));
   } catch (error) {
     answer = { outcome: 'unknown', message: error.message };
   }
@@ -156,13 +156,14 @@ export async function dropClass(page, { term, courseCode, classNbr, expected = n
   };
 }
 
-// The page of one course: every message has to agree. The page also carries a
-// legend with the word "Dropped" when nothing was dropped, so only the messages
-// of the rows count.
-function dropAnswer(rows) {
-  const messages = rows.map((row) => row.message).filter(Boolean);
-  const message = messages.join(' ');
-  if (messages.length && messages.every((text) => /^success/i.test(text))) return { outcome: 'in', message };
-  if (messages.length && messages.every((text) => /^error/i.test(text))) return { outcome: 'out', message };
-  return { outcome: 'unknown', message };
+// The page of one course: every reviewed class needs its answer and all have to
+// agree. A blank row, or a yes for another class, leaves the drop unknown. The
+// page also carries a legend with the word "Dropped" when nothing was dropped,
+// so only the messages of the rows count.
+function dropAnswer(expected, rows) {
+  const message = [...new Set(rows.map((row) => row.message).filter(Boolean))].join(' ');
+  const outcomes = new Set(readAnswers(expected, rows).results.map((result) => result.outcome));
+  const [outcome] = outcomes;
+  const clear = outcomes.size === 1 && (outcome === 'in' || outcome === 'out') && rows.every((row) => row.message);
+  return { outcome: clear ? outcome : 'unknown', message };
 }

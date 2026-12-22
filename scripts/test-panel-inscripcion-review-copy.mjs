@@ -25,6 +25,28 @@ assert.deepEqual(copy.itemSeats({ seats: { open: 0 } }), { few: true, text: 'lle
 assert.deepEqual(copy.itemSeats({ seats: null, status: 'open' }), { few: false, text: 'con cupo' });
 assert.deepEqual(copy.itemSeats({ seats: null, status: null }), { few: false, text: 'cupos sin leer' });
 
+// A closed section can still show open seats: full goes first.
+assert.deepEqual(copy.itemSeats({ seats: { open: 4, full: true } }), { few: true, text: 'llena' });
+assert.deepEqual(copy.itemSeats({ seats: { open: 4, full: true }, status: 'waitlist' }), { few: true, text: 'lista de espera' });
+assert.deepEqual(copy.itemSeats({ seats: null, status: 'waitlist' }), { few: true, text: 'lista de espera' });
+
+// ── A confirmation that failed ──────────────────────────────────────────────
+for (const code of ['no_review', 'expired', 'changed', 'already_in', 'code', 'stopped']) assert.equal(copy.sendFate(code, undefined), 'nothing', code);
+for (const code of [null, 'error', 'used']) {
+  assert.equal(copy.sendFate(code, undefined), 'reading', 'a lost connection or an error of the server proves nothing');
+  for (const state of ['open', 'expired', 'stopped', 'discarded']) assert.equal(copy.sendFate(code, state), 'nothing', state);
+  for (const state of ['sending', 'uncertain', 'done', 'reconciled', 'closed']) assert.equal(copy.sendFate(code, state), 'sent', state);
+}
+
+// ── The waiting list ────────────────────────────────────────────────────────
+const waits = item({ classNbr: '7', code: 'TST-7', title: 'Física', outcome: 'waitlisted' });
+assert.equal(copy.answerWord(waits), 'en lista de espera');
+assert.equal(copy.partialTitle(review([item({ classNbr: '5', code: 'TST-5', outcome: 'in' }), waits, item({ outcome: 'out' })])), 'Entró 1 de 3. Redes no entró', 'waiting is not entering');
+assert.equal(copy.partialTitle(review([waits, item({ outcome: 'out' })])), 'Redes no entró');
+assert.deepEqual(copy.pendingOut(reviews(review([waits]))), [], 'and it is not out either');
+assert.equal(copy.waitlistTitle([{ title: 'Física' }]), 'Física está en lista de espera');
+assert.equal(copy.waitlistTitle([{ title: 'Física' }, { title: 'Redes' }]), '2 materias están en lista de espera');
+
 // ── What MiCampus answered ──────────────────────────────────────────────────
 const entered = item({ classNbr: '5', code: 'TST-5', title: 'Métodos', outcome: 'in' });
 const full = item({ outcome: 'out', full: true });

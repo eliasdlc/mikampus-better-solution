@@ -8,7 +8,7 @@ import { Skeleton } from '../ui/Skeleton.tsx';
 import { Line, Lines } from './Parts.tsx';
 import { addsLine, cartLines, courses, itemSeats, mainItems } from './reviewCopy.ts';
 import { ClassRows, KeyRow, SeatsMark, Sunken } from './ReviewParts.tsx';
-import { confirmEnroll, markSeen, useMadeReview, useRefreshReviews, type Ask, type Made, type Review as MadeReview } from './reviews.ts';
+import { confirmEnroll, markSeen, useMadeReview, useRefreshReviews, useSendFate, type Ask, type Made, type Review as MadeReview } from './reviews.ts';
 
 // "Esto cambia en MiCampus" (`/inscripcion/revisar`): the only place that
 // enrolls. The server reads the cart and its seats now and gives back the exact
@@ -38,6 +38,22 @@ export function ExpiredBox({ minutes, nothing }: { minutes: number; nothing: str
     </>
   );
 }
+
+/** The confirmation failed on the way and nothing proves yet whether it went out. */
+export function UnknownFate() {
+  return (
+    <>
+      <Sunken icon="espera" lead="No me llegó la respuesta.">
+        Estoy preguntando si salió hacia MiCampus.
+      </Sunken>
+      <p className="text-pv-body m-0 text-[15px] leading-[22px]">No lo envíes otra vez todavía: aquí te digo en cuanto lo sepa.</p>
+    </>
+  );
+}
+
+/** Why nothing was sent: the words of the refusal, or that the confirmation never arrived. */
+export const refusalWords = (error: Error, note: string | null) =>
+  note ?? (error instanceof ApiError && error.code && error.code !== 'error' ? error.message : 'Tu confirmación no llegó a enviarse a MiCampus.');
 
 function CartDifference({ cart, onAsk }: { cart: Made['cart']; onAsk: (ask: Ask) => void }) {
   const lines = cartLines(cart);
@@ -138,10 +154,19 @@ export function Review() {
   };
 
   const refusal = send.error instanceof ApiError ? send.error : null;
-  const expired = !send.isPending && (refusal ? refusal.code === 'expired' : timedOut);
+  const expired = !send.isPending && (send.error ? refusal?.code === 'expired' : timedOut);
   const failure = made.error ?? (send.error && !expired ? send.error : null);
   const code = failure instanceof ApiError ? failure.code : null;
+  const waits = code === 'busy' || code === 'uncertain';
+  const { fate, note } = useSendFate(review?.id ?? null, waits ? null : send.error);
   const reading = made.isFetching;
+  // It did go out: the page behind says what is known of it.
+  useEffect(() => {
+    if (fate !== 'sent') return;
+    refresh();
+    navigate(HOME, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fate]);
 
   let title = 'Esto cambia en MiCampus';
   let body;
@@ -166,7 +191,7 @@ export function Review() {
       </>
     );
   } else if (expired && review) {
-    title = `Pasaron ${review.lifeMinutes} minutos`;
+    title = 'Esta revisión venció';
     body = (
       <>
         <ExpiredBox minutes={review.lifeMinutes} nothing="No se inscribió nada." />
@@ -176,13 +201,22 @@ export function Review() {
         </KeyRow>
       </>
     );
-  } else if (failure) {
-    const waits = code === 'busy' || code === 'uncertain';
-    const nothingLeft = code === 'empty' || code === 'already_in';
-    title = waits ? 'Hay un envío sin terminar' : nothingLeft ? 'No hay nada que enviar' : 'No se inscribió nada';
+  } else if (fate === 'reading' || fate === 'sent') {
+    title = 'Todavía no sé si se envió';
     body = (
       <>
-        <Sunken icon={waits ? 'espera' : 'falla'}>{failure.message}</Sunken>
+        <UnknownFate />
+        <KeyRow>
+          <MainKey onClick={back}>Volver a Inscripción</MainKey>
+        </KeyRow>
+      </>
+    );
+  } else if (failure) {
+    const nothingLeft = code === 'empty' || code === 'already_in';
+    title = waits ? 'Hay un envío sin terminar' : nothingLeft ? 'No hay nada que enviar' : made.error ? 'No pude preparar la revisión' : 'No se inscribió nada';
+    body = (
+      <>
+        <Sunken icon={waits ? 'espera' : 'falla'}>{waits || made.error ? failure.message : refusalWords(failure, note)}</Sunken>
         <KeyRow>
           {waits || nothingLeft ? <MainKey onClick={back}>Volver a Inscripción</MainKey> : <MainKey onClick={again}>Revisar otra vez</MainKey>}
           {!waits && <SecondaryKey to="/inscripcion/materias">Cambiar materias</SecondaryKey>}

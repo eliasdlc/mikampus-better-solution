@@ -1,3 +1,4 @@
+import { useEffect, type ReactNode } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { useParams } from 'react-router-dom';
 import { ApiError, syncDropDeadlines } from '../../lib/api.ts';
@@ -10,10 +11,10 @@ import { EmptyState } from '../ui/States.tsx';
 import { Waiting } from './Answer.tsx';
 import { keepHour, meetingsLine, readWhen, seatsLine, sentence } from './copy.ts';
 import { Line, Lines } from './Parts.tsx';
-import { ExpiredBox, useExpired } from './Review.tsx';
+import { ExpiredBox, refusalWords, UnknownFate, useExpired } from './Review.tsx';
 import { credits, creditsLine, dropHint, recordStages, seatLostLine } from './reviewCopy.ts';
 import { ClassRows, KeyRow, StateCard, Sunken } from './ReviewParts.tsx';
-import { confirmDrop, markSeen, useDropFacts, useDropReview, useRefreshReviews, useReviews, type DropFacts, type Review } from './reviews.ts';
+import { confirmDrop, markSeen, useDropReview, useRefreshReviews, useReviews, useSendFate, type DropFacts, type Review } from './reviews.ts';
 
 // Dar de baja (`/inscripcion/baja/:classNbr`): its own page, never one more
 // click of a list. It says what is lost and what stays in the record before the
@@ -86,23 +87,32 @@ function BeforeCard({ facts, enrollUrl }: { facts: DropFacts; enrollUrl: string 
   );
 }
 
-function DropCard({ facts, classNbr }: { facts: DropFacts; classNbr: string }) {
+/**
+ * The review and its facts came in one answer, so what is read here is what
+ * the red key confirms. `side` is what goes with the question: once it was
+ * answered, or it expired, those facts are not shown anymore.
+ */
+function DropCard({ review, facts, stopped, onAgain, side }: { review: Review; facts: DropFacts; /** This same review stopped before its click. */ stopped: Review | null; onAgain: () => void; side: ReactNode }) {
   const { course } = facts;
   const refresh = useRefreshReviews();
-  const made = useDropReview(classNbr);
-  const review = made.data ?? null;
   const timedOut = useExpired(review);
-  const send = useMutation({ mutationFn: (typed: string) => confirmDrop(review!.id, typed), onSettled: () => refresh() });
+  const send = useMutation({ mutationFn: (typed: string) => confirmDrop(review.id, typed), onSettled: () => refresh() });
   const again = () => {
     // This card already said why it stopped: Inscripción does not repeat it.
-    if (review && refusal?.code === 'stopped') void markSeen(review.id).then(refresh, () => refresh());
-    send.reset();
-    void made.refetch();
+    if (stopped || refusal?.code === 'stopped') void markSeen(review.id).then(refresh, () => refresh());
+    onAgain();
   };
   const refusal = send.error instanceof ApiError ? send.error : null;
   const wrongCode = refusal?.code === 'code';
   const expired = !send.isPending && (send.error && !wrongCode ? refusal?.code === 'expired' : timedOut);
-  const failure = made.error ?? (send.error && !wrongCode && !expired ? send.error : null);
+  const failure = send.error && !wrongCode && !expired ? send.error : null;
+  const waits = refusal?.code === 'busy' || refusal?.code === 'uncertain';
+  const { fate, note } = useSendFate(review.id, waits ? null : failure);
+  // It did go out: the readings of this page say what is known of it.
+  useEffect(() => {
+    if (fate === 'sent') refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fate]);
   const keep = <QuietButton to={HOME}>Conservar la materia</QuietButton>;
 
   if (send.isPending) {
@@ -114,9 +124,20 @@ function DropCard({ facts, classNbr }: { facts: DropFacts; classNbr: string }) {
       </StateCard>
     );
   }
-  if (expired && review) {
+  if (stopped || (failure && fate === 'nothing')) {
     return (
-      <StateCard title={`Pasaron ${review.lifeMinutes} minutos`} label="Dar de baja" live>
+      <StateCard title="No se dio de baja nada" label="Dar de baja" live>
+        <Sunken icon="falla">{stopped ? stopped.note : refusalWords(failure!, note)}</Sunken>
+        <KeyRow>
+          <MainKey onClick={again}>Revisar otra vez</MainKey>
+          {keep}
+        </KeyRow>
+      </StateCard>
+    );
+  }
+  if (expired) {
+    return (
+      <StateCard title="Esta revisión venció" label="Dar de baja" live>
         <ExpiredBox minutes={review.lifeMinutes} nothing="No se dio de baja nada." />
         <KeyRow>
           <MainKey onClick={again}>Revisar otra vez</MainKey>
@@ -127,27 +148,26 @@ function DropCard({ facts, classNbr }: { facts: DropFacts; classNbr: string }) {
   }
   if (failure) {
     return (
-      <StateCard title="No se dio de baja nada" label="Dar de baja" live>
-        <Sunken icon="falla">{failure.message}</Sunken>
+      <StateCard title={waits ? 'Hay un envío sin terminar' : 'Todavía no sé si se envió'} label="Dar de baja" live>
+        {waits ? <Sunken icon="espera">{failure.message}</Sunken> : <UnknownFate />}
         <KeyRow>
-          <MainKey onClick={again}>Revisar otra vez</MainKey>
-          {keep}
+          <MainKey to={HOME}>Volver a Inscripción</MainKey>
         </KeyRow>
       </StateCard>
     );
   }
-  return (
+  const card = (
     <StateCard title="Esto cambia en MiCampus" label="Dar de baja">
       <ClassRows
         label="Lo que se da de baja"
-        rows={course.sections.map((section, index) => ({
-          key: section.classNbr,
+        rows={review.items.map((item) => ({
+          key: item.classNbr,
           glyph: 'minus',
-          title: course.title,
-          section: section.section,
-          practice: index > 0,
-          meetings: section.meetings,
-          trailing: index === 0 ? credits(course.credits) : null,
+          title: item.title,
+          section: item.section,
+          practice: item.practice,
+          meetings: item.meetings,
+          trailing: item.practice ? null : credits(item.credits),
         }))}
       />
       <Lines label="Lo que pierdes">
@@ -168,7 +188,6 @@ function DropCard({ facts, classNbr }: { facts: DropFacts; classNbr: string }) {
           </>
         }
         onConfirm={(typed) => send.mutate(typed)}
-        pending={!review}
         wayOut={keep}
       />
       {wrongCode && (
@@ -178,12 +197,24 @@ function DropCard({ facts, classNbr }: { facts: DropFacts; classNbr: string }) {
       )}
     </StateCard>
   );
+  return (
+    <>
+      {card}
+      {side}
+    </>
+  );
 }
 
 /** What MiCampus answered to the drop of this class, when it is the last one sent. */
-function DropAnswer({ review }: { review: Review }) {
+function DropAnswer({ review, onAgain }: { review: Review; onAgain: () => void }) {
   const refresh = useRefreshReviews();
-  const seen = useMutation({ mutationFn: () => markSeen(review.id), onSuccess: refresh });
+  const seen = useMutation({
+    mutationFn: () => markSeen(review.id),
+    onSuccess: (data) => {
+      onAgain();
+      refresh(data);
+    },
+  });
   const item = review.items[0];
   const out = item.outcome === 'in';
   return (
@@ -206,8 +237,10 @@ function DropAnswer({ review }: { review: Review }) {
 export function Baja() {
   const { classNbr = '' } = useParams();
   const reviews = useReviews();
-  const facts = useDropFacts(classNbr);
   const { data } = reviews;
+  // Not while something is out: a review is refused until it is known.
+  const made = useDropReview(classNbr, Boolean(data && !data.waiting));
+  const again = () => void made.refetch();
   const header = (title: string, hint?: string) => <PageHeader title={title} back={{ to: HOME }} hint={hint} />;
   const column = 'flex max-w-[720px] flex-col gap-4';
 
@@ -229,20 +262,22 @@ export function Baja() {
       <>
         {header(`Dar de baja ${sent.items[0].title}`)}
         <div className={column}>
-          <DropAnswer review={sent} />
+          <DropAnswer review={sent} onAgain={again} />
         </div>
       </>
     );
   }
-  if (!facts.data || !data) {
+  // Made again, the review and its facts go together: never one of them alone.
+  if (!data || !made.data || made.isFetching || made.isError) {
+    const failed = !made.isFetching && (made.isError || reviews.failed);
     return (
       <>
         {header('Dar de baja')}
-        {facts.isError || reviews.failed ? (
+        {failed ? (
           <div className={column}>
             <EmptyState
-              title={facts.isError ? facts.error.message : 'No hay conexión con mikampus'}
-              next="No se dio de baja nada."
+              title={made.isError ? made.error.message : 'No hay conexión con mikampus'}
+              next="Preparar esta revisión no cambia nada en MiCampus."
               action={<SecondaryKey to={HOME}>Volver a Inscripción</SecondaryKey>}
             />
           </div>
@@ -252,15 +287,24 @@ export function Baja() {
       </>
     );
   }
+  const { review, facts } = made.data;
   return (
     <>
-      {header(`Dar de baja ${facts.data.course.title}`, dropHint(facts.data, readWhen(facts.data.deadlines?.readAt, new Date())))}
+      {header(`Dar de baja ${facts.course.title}`, dropHint(facts, readWhen(facts.deadlines?.readAt, new Date())))}
       <div className="flex flex-col gap-4 min-[1100px]:grid min-[1100px]:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] min-[1100px]:items-start min-[1100px]:gap-6">
-        <DropCard facts={facts.data} classNbr={classNbr} />
-        <div className="flex flex-col gap-4">
-          <BeforeCard facts={facts.data} enrollUrl={data.links.enroll} />
-          <RecordCard facts={facts.data} onRead={() => void facts.refetch()} />
-        </div>
+        <DropCard
+          key={review.id}
+          review={review}
+          facts={facts}
+          stopped={data.stopped?.id === review.id ? data.stopped : null}
+          onAgain={again}
+          side={
+            <div className="flex flex-col gap-4">
+              <BeforeCard facts={facts} enrollUrl={data.links.enroll} />
+              <RecordCard facts={facts} onRead={again} />
+            </div>
+          }
+        />
       </div>
     </>
   );

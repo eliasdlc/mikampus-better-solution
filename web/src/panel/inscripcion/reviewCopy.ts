@@ -3,7 +3,7 @@
 // never says more than what MiCampus answered.
 import { longDate, moneyFromCents, relativeThenExact, shortDate, time } from '../format.ts';
 import { keepHour, listEs, sentence } from './copy.ts';
-import type { DropFacts, Made, Review, ReviewItem, Reviews } from './reviews.ts';
+import type { DropFacts, Made, Review, ReviewItem, Reviews, ReviewState } from './reviews.ts';
 
 export const courses = (n: number) => `${n} ${n === 1 ? 'materia' : 'materias'}`;
 export const credits = (n: number | null) => (n === null ? 'créditos sin dato' : `${n} ${n === 1 ? 'crédito' : 'créditos'}`);
@@ -22,11 +22,23 @@ export function addsLine(review: Pick<Review, 'items' | 'termLabel'>): string {
   return `${n === 1 ? 'Se agrega' : 'Se agregan'} ${courses(n)}, ${credits(totalCredits(review.items))}, a tu inscripción${review.termLabel ? ` de ${review.termLabel}` : ''}.`;
 }
 
+export type SendFate = 'nothing' | 'reading' | 'sent';
+const PROVES_NOTHING_SENT = ['no_review', 'expired', 'changed', 'already_in', 'code', 'stopped'];
+
+/** What a failed confirmation lets the page say: only a refusal, or the review read again, proves that nothing was sent. */
+export function sendFate(code: string | null, state: ReviewState | undefined): SendFate {
+  if (code && PROVES_NOTHING_SENT.includes(code)) return 'nothing';
+  if (state === undefined) return 'reading';
+  return ['open', 'expired', 'stopped', 'discarded'].includes(state) ? 'nothing' : 'sent';
+}
+
 /** Few seats is a tag; no live count says only what the cart said. */
 export function itemSeats(item: Pick<ReviewItem, 'seats' | 'status'>): { few: boolean; text: string } {
   const open = item.seats?.open ?? null;
-  if (open !== null && open > 0) return open <= 3 ? { few: true, text: open === 1 ? 'queda 1' : `quedan ${open}` } : { few: false, text: `${open} cupos` };
+  if (item.status === 'waitlist') return { few: true, text: 'lista de espera' };
+  // A closed section can still show open seats: full goes first.
   if (open === 0 || item.seats?.full || item.status === 'closed') return { few: true, text: 'llena' };
+  if (open !== null && open > 0) return open <= 3 ? { few: true, text: open === 1 ? 'queda 1' : `quedan ${open}` } : { few: false, text: `${open} cupos` };
   return { few: false, text: item.status === 'open' ? 'con cupo' : 'cupos sin leer' };
 }
 
@@ -46,11 +58,16 @@ export function pendingOut(reviews: Reviews): ReviewItem[] {
 export function partialTitle(review: Review): string {
   const total = mainItems(review.items).length;
   const out = outOf(review);
-  const entered = total - out.length;
+  const waiting = mainItems(review.items).filter((item) => item.outcome === 'waitlisted').length;
+  const entered = total - out.length - waiting;
   const one = out.length === 1 ? `${out[0].title} ${review.items.some((item) => item.code === out[0].code && item.full) ? 'se llenó mientras confirmabas' : 'no entró'}` : null;
-  if (entered === 0) return one ?? `No entró ninguna de las ${total}`;
+  if (entered === 0) return one ?? (waiting ? `No entraron ${out.length} de ${total}` : `No entró ninguna de las ${total}`);
   const count = `${entered === 1 ? 'Entró' : 'Entraron'} ${entered} de ${total}`;
   return one ? `${count}. ${one}` : count;
+}
+
+export function waitlistTitle(list: readonly { title: string }[]): string {
+  return list.length === 1 ? `${list[0].title} está en lista de espera` : `${list.length} materias están en lista de espera`;
 }
 
 /** "La sección 072 tenía 2 cupos a las 8:01 a. m.; a las 8:03 a. m. MiCampus la dio por llena." */
@@ -65,6 +82,7 @@ export function outLine(item: ReviewItem, finishedAt: string | null, full: boole
 
 export function answerWord(item: Pick<ReviewItem, 'outcome' | 'full'>): string {
   if (item.outcome === 'in') return 'inscrita';
+  if (item.outcome === 'waitlisted') return 'en lista de espera';
   if (item.outcome === 'out') return item.full ? 'llena, no entró' : 'no entró';
   return 'sin respuesta';
 }
@@ -77,7 +95,7 @@ export function cartLines(cart: Made['cart']): { key: string; lead: string; rest
     ...cart.extra.map((course) => ({
       key: `sobra-${course.classNbr}`,
       lead: `Sobra ${name(course)}.`,
-      rest: course.entered ? 'Ya está inscrita y sigue en el carrito.' : 'Está en el carrito y no en tu plan.',
+      rest: course.entered ? 'Ya está inscrita y sigue en el carrito.' : course.waitlisted ? 'Ya está en lista de espera y sigue en el carrito.' : 'Está en el carrito y no en tu plan.',
     })),
     ...cart.noSection.map((course) => ({ key: `sin-${course.code}`, lead: `${course.title} no tiene sección.`, rest: 'No se puede enviar hasta que la elijas.' })),
   ];
@@ -99,7 +117,7 @@ export function waitingWords(waiting: NonNullable<Reviews['waiting']>, review: R
     title: drop ? 'No sé si se dio de baja' : n === 1 ? 'No sé si entró' : 'No sé si entraron',
     lead: `MiCampus no contestó después de recibir ${what}.`,
     rest: waiting.reading ? `Estoy leyendo tu horario para saber ${drop ? 'si sigue ahí' : n === 1 ? 'si quedó' : 'cuáles quedaron'}.` : sentence(review?.note ?? 'No pude leer tu horario'),
-    next: waiting.reading ? 'No lo envíes otra vez todavía: te digo en cuanto lo lea.' : 'Hasta que lo lea no se envía nada más.',
+    next: waiting.reading ? 'No lo envíes otra vez todavía: te digo en cuanto lo lea.' : waiting.closable ? 'Hasta que lo lea, o lo cierres tú, no se envía nada más.' : 'Hasta que lo lea no se envía nada más.',
   };
 }
 

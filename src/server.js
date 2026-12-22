@@ -1891,6 +1891,15 @@ const PORT = process.env.PORT || 4173;
 // host separado, con pairing y TLS explícitos; HOST no es un escape hatch.
 const HOST = '127.0.0.1';
 
+// The lock goes before anything that writes: a second start has to leave
+// without touching a send that the running agent is waiting on.
+try {
+  acquireAgentLock({ port: PORT });
+} catch (error) {
+  console.error(`[agent] ${error.message}`);
+  process.exit(1);
+}
+
 // Cruza los términos que ya están en disco (STRM inscritos + etiquetas de
 // grades) al arrancar, para que el modelo de tiempo esté al día sin esperar a
 // una sync. Es barato: son pocas filas y upserts idempotentes.
@@ -1911,13 +1920,6 @@ if (timers.retired) console.log('[scheduler] inscripción automática de una ver
 if (runtimeStart.hadGap) console.warn('[agent] se registró un intervalo no vigilado; el watcher hará una consulta fresca');
 // Nunca reintenta un submit incierto: solo refresca el estado real del portal.
 scheduler.reconcileUncertainSchedules().catch((error) => console.warn(`[scheduler] no se pudo reconciliar un submit incierto: ${error.message}`));
-
-try {
-  acquireAgentLock({ port: PORT });
-} catch (error) {
-  console.error(`[agent] ${error.message}`);
-  process.exit(1);
-}
 
 const server = app.listen(PORT, HOST, () => {
   console.log(`mikampus en http://localhost:${PORT}`);

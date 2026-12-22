@@ -1932,7 +1932,7 @@ export function createEnrollmentReviewTable(db) {
       user_id     INTEGER NOT NULL,
       kind        TEXT    NOT NULL CHECK (kind IN ('enroll','drop')),
       origin      TEXT    NOT NULL CHECK (origin IN ('student','agent')),
-      state       TEXT    NOT NULL CHECK (state IN ('prepared','open','sending','done','stopped','uncertain','reconciled','discarded')),
+      state       TEXT    NOT NULL CHECK (state IN ('prepared','open','sending','done','stopped','uncertain','reconciled','closed','discarded')),
       term        TEXT    NOT NULL,
       term_label  TEXT,
       items       TEXT    NOT NULL,
@@ -1943,6 +1943,7 @@ export function createEnrollmentReviewTable(db) {
       finished_at INTEGER,
       checked_at  INTEGER,
       seen_at     INTEGER,
+      failed_reads INTEGER NOT NULL DEFAULT 0,   -- readings of the schedule that could not say what happened
       results     TEXT,
       note        TEXT
     );

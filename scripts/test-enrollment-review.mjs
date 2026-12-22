@@ -242,10 +242,10 @@ try {
   assert.equal(log().filter((row) => row.ok === null).length, 5, 'unknown in the history too');
 
   // The agent restarts: still unknown until the schedule is read, then known.
-  await recoverReviews({ portal, clock, emit: () => {} });
+  await recoverReviews({ portal, clock, emit: () => {}, settleMs: 0 });
   assert.equal((await read()).waiting.state, 'uncertain');
   portal.state.scheduleDown = false;
-  await recoverReviews({ portal, clock, emit: () => {} });
+  await recoverReviews({ portal, clock, emit: () => {}, settleMs: 0 });
   page = await read();
   assert.equal(page.waiting, null);
   assert.equal(page.review.state, 'reconciled');
@@ -269,12 +269,12 @@ try {
   fresh();
   const halfway = await review();
   db.prepare("UPDATE panel_enrollment_review SET state = 'sending' WHERE id = ?").run(halfway.id);
-  await recoverReviews({ portal, clock, emit: () => {} });
+  await recoverReviews({ portal, clock, emit: () => {}, settleMs: 0 });
   assert.deepEqual(states(), ['stopped'], 'no mark: it never went out');
   const died = await review();
   db.prepare("UPDATE panel_enrollment_review SET state = 'sending', sent_at = ? WHERE id = ?").run(now, died.id);
   portal.state.scheduleDown = true;
-  await recoverReviews({ portal, clock, emit: () => {} });
+  await recoverReviews({ portal, clock, emit: () => {}, settleMs: 0 });
   assert.deepEqual(states(), ['stopped', 'uncertain'], 'with the mark it is unknown');
   assert.equal((await call('POST', REVISION)).body.code, 'uncertain');
   portal.state.scheduleDown = false;
@@ -285,16 +285,16 @@ try {
   portal.enrollFrom(PLAN);
   await portal.readEnrolled(USER);
   db.prepare("INSERT OR REPLACE INTO class_drop_deadlines (user_id, term_code, class_nbr, delete_by, retain_by, penalty_from) VALUES (1, '3020', '23010', '2027-05-21', '2027-05-28', '2027-05-29')").run();
-  const facts = (await call('GET', `${REVISION}/baja/23010`)).body;
+  const facts = (await call('POST', `${REVISION}/baja/23010`)).body.facts;
   assert.equal(facts.course.title, 'Redes II');
   assert.deepEqual(facts.credits, { before: 21, after: 17 });
   assert.equal(facts.deadlines.deleteBy, '2027-05-21');
   assert.equal(facts.level, 'delete');
   assert.equal(facts.alternative.section, '073');
-  assert.equal((await call('GET', `${REVISION}/baja/23020`)).body.deadlines, null, 'no deadline is invented');
-  assert.equal((await call('GET', `${REVISION}/baja/99999`)).status, 404);
+  assert.equal((await call('POST', `${REVISION}/baja/23020`)).body.facts.deadlines, null, 'no deadline is invented');
+  assert.equal((await call('POST', `${REVISION}/baja/99999`)).status, 404);
 
-  const leaving = (await call('POST', `${REVISION}/baja/23010`)).body;
+  const leaving = (await call('POST', `${REVISION}/baja/23010`)).body.review;
   assert.equal(leaving.kind, 'drop');
   assert.equal((await enroll(leaving.id)).body.code, 'no_review', 'the review of a drop enrolls nothing');
   for (const code of [undefined, '', 'TST-300', 'TST301']) assert.equal((await drop(leaving.id, code)).status, 400, 'the server checks the code');
@@ -314,7 +314,7 @@ try {
   // A drop without an answer blocks an enrollment too.
   portal.state.mode = 'sin-respuesta';
   portal.state.scheduleDown = true;
-  const unsure = (await call('POST', `${REVISION}/baja/23020`)).body;
+  const unsure = (await call('POST', `${REVISION}/baja/23020`)).body.review;
   assert.equal((await drop(unsure.id, 'TST-302')).body.review.state, 'uncertain');
   await settled();
   assert.equal((await call('POST', REVISION)).body.code, 'uncertain');

@@ -7,13 +7,14 @@
 //   entran         every class enters
 //   llena          the classes in `full` filled a moment ago, the rest enters
 //   sin-respuesta  it takes everything and never answers
+//   espera         the classes in `full` go to the waiting list, the rest enters
 //   cambio         `intruder`, a class nobody reviewed, got into the cart: it stops before sending
 //
 // The comparison before the send and the reading of the answers are the real
 // ones (src/peoplesoft/finalStep.js), over the rows this cart would show.
 import { differenceFromReview, readAnswers } from '../../../src/peoplesoft/finalStep.js';
 
-export const MODES = ['entran', 'llena', 'sin-respuesta', 'cambio'];
+export const MODES = ['entran', 'llena', 'sin-respuesta', 'espera', 'cambio'];
 
 export function simulatedMiCampus({ db, term, mode = 'entran', full = [], intruder = '23011', delayMs = 0 }) {
   const state = {
@@ -21,6 +22,10 @@ export function simulatedMiCampus({ db, term, mode = 'entran', full = [], intrud
     full: new Set(full),
     cart: [],
     enrolled: new Set(),
+    /** On the waiting list: in the schedule, but not enrolled. */
+    waitlisted: new Set(),
+    /** Headers of the schedule that cannot be read, as src/enrollments.js reports them. */
+    unread: [],
     /** Every call, in order: what a test reads to know what was sent. */
     calls: [],
     /** The schedule cannot be read while this is on. */
@@ -40,12 +45,17 @@ export function simulatedMiCampus({ db, term, mode = 'entran', full = [], intrud
   const labelOf = (row) => `${row.subject} ${row.subject}${row.catalogNbr}-${row.section} (${row.classNbr})`;
   const seatsNow = (row) => (state.full.has(row.classNbr) ? 0 : row.open);
 
+  const listed = () => [
+    ...[...state.enrolled].map((classNbr) => ({ classNbr, status: 'enrolled' })),
+    ...[...state.waitlisted].map((classNbr) => ({ classNbr, status: 'waitlisted' })),
+  ];
+
   // Writes what a real sync would leave in the schedule of mikampus.
   const saveSchedule = (userId) => {
     db.prepare('DELETE FROM enrollments WHERE user_id = ? AND term = ?').run(userId, term.code);
-    for (const number of state.enrolled) {
-      const row = section(number);
-      db.prepare("INSERT INTO enrollments (user_id, term, course_id, section_id, status, units) VALUES (?, ?, ?, ?, 'enrolled', ?)").run(userId, term.code, row.courseId, row.id, row.credits);
+    for (const { classNbr, status } of listed()) {
+      const row = section(classNbr);
+      db.prepare('INSERT INTO enrollments (user_id, term, course_id, section_id, status, units) VALUES (?, ?, ?, ?, ?, ?)').run(userId, term.code, row.courseId, row.id, status, row.credits);
     }
   };
 
@@ -113,11 +123,15 @@ export function simulatedMiCampus({ db, term, mode = 'entran', full = [], intrud
       onSend();
       state.calls.push(['click']);
       const isFull = (number) => state.mode === 'llena' && state.full.has(number);
-      const entering = state.cart.filter((number) => !isFull(number));
-      for (const number of entering) state.enrolled.add(number);
+      const waits = (number) => state.mode === 'espera' && state.full.has(number);
+      for (const number of state.cart) if (!isFull(number)) (waits(number) ? state.waitlisted : state.enrolled).add(number);
       const answers = state.cart.map((number) => ({
         label: labelOf(section(number)),
-        message: isFull(number) ? `Error: Class ${number} is full. You cannot enroll in this class at this time.` : 'Success: This class has been added to your schedule.',
+        message: isFull(number)
+          ? `Error: Class ${number} is full. You cannot enroll in this class at this time.`
+          : waits(number)
+            ? `Message: Class ${number} is full. You have been placed on the wait list in position number 3.`
+            : 'Success: This class has been added to your schedule.',
       }));
       state.cart = state.cart.filter(isFull);
       if (state.mode === 'sin-respuesta') return { ok: true, sent: true, ...readAnswers(expected, []), note: 'MiCampus dejó de contestar.' };
@@ -140,7 +154,7 @@ export function simulatedMiCampus({ db, term, mode = 'entran', full = [], intrud
       await pause();
       if (state.scheduleDown) throw new Error('MiCampus no abre el horario');
       saveSchedule(userId);
-      return [...state.enrolled];
+      return { classes: listed(), unread: [...state.unread] };
     },
   };
 }
