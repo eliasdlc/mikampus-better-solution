@@ -35,7 +35,7 @@ function sizeOf(target) {
  * puede preservar si el usuario lo pide (sus copias). `runtimeSafe` marca lo que
  * se puede borrar con el agente vivo: la base abierta y el runtime del proceso
  * no lo son, y por eso el borrado desde la UI limpia filas mientras que el de la
- * CLI —que primero detiene el agente— borra los archivos.
+ * CLI (que primero detiene el agente) borra los archivos.
  */
 export function eraseTargets(env = process.env) {
   const paths = dataPaths(env);

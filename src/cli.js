@@ -144,10 +144,10 @@ function printErasePreview(preview) {
   for (const target of preview.targets) {
     console.log(`  ${target.exists ? '•' : '·'} ${target.label}: ${target.path}${target.exists ? ` (${target.bytes} bytes)` : ' (no existe)'}`);
   }
-  for (const item of preview.external) console.log(`  • ${item.label} — ${item.purpose}`);
+  for (const item of preview.external) console.log(`  • ${item.label}: ${item.purpose}`);
   console.log(preview.note);
   console.log('Queda fuera del alcance de mikampus:');
-  for (const item of preview.outsideReach) console.log(`  · ${item.label} — ${item.purpose}`);
+  for (const item of preview.outsideReach) console.log(`  - ${item.label}: ${item.purpose}`);
 }
 async function eraseData() {
   const preview = erasePreview();
