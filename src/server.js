@@ -81,6 +81,8 @@ import { markSourceSynced, pendingSync, runSync, setSyncIntervalMs, startSyncLoo
 import { readCalendar } from './academicCalendar.js';
 import { seatTrend, describeTrend } from './shared/seatTrend.ts';
 import { setReminderSettings, reminderStatus, startClassReminders, stopClassReminders } from './classReminders.js';
+import { startDigestClock, stopDigestClock } from './digest.js';
+import { createDigestRouter } from './digestApi.js';
 
 const DIST_DIR = resourcePath('public', 'dist');
 const app = express();
@@ -112,6 +114,7 @@ const secureCookies = auth.secureCookies;
 
 app.use('/api', auth.localRequestGuard, auth.authMiddleware);
 app.use('/api/panel', createPanelRouter());
+app.use('/api/avisos', createDigestRouter());
 
 // ── Onboarding (Fase 4 §1 y §2): primer uso sin terminal ────────────────────
 // Público: corre antes de que exista una cuenta. No expone datos personales, y
@@ -1993,6 +1996,9 @@ const server = app.listen(PORT, HOST, () => {
   // El aviso antes de clase corre en el agente, no en la pestaña: el sentido
   // entero es que llegue con el navegador cerrado.
   startClassReminders(LOCAL_USER_ID);
+  // Avisos: one digest a day and the three notices apart. It only reads the
+  // database; on start it decides right away, so a wake after the hour counts.
+  startDigestClock(LOCAL_USER_ID);
 });
 server.on('error', (error) => {
   releaseAgentLock();
@@ -2021,6 +2027,7 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
     stopBackupCron();
     stopSyncLoop();
     stopClassReminders();
+    stopDigestClock();
     await shutdown();
 
     const cerrar = () => {
