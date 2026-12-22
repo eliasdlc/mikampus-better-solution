@@ -64,6 +64,12 @@ assert.deepEqual(s.connectionsLine(ok, { kind: 'expired', readAt: null }, readin
 assert.deepEqual(s.connectionsLine(ok, ok, reading([], false)), { text: 'Falta entrar a Teams y al correo', asks: true });
 assert.deepEqual(s.connectionsLine(ok, ok, reading(['payments'])), { text: 'Al día; 1 lectura apagada', asks: false });
 assert.equal(s.connectionsLine({ kind: 'failing', readAt: null }, ok, reading()).text, 'No pude leer la PVA');
+const never = { kind: 'never' };
+assert.equal(s.accountLine(never, new Date(), false), 'Todavía no lo he leído.', 'MiCampus es masculino');
+assert.equal(s.connectionsLine(ok, { kind: 'waiting', readAt: null, why: 'inscripción' }, reading()).text, 'En pausa: MiCampus');
+assert.equal(s.connectionsLine(never, ok, reading()).text, 'Todavía no he leído la PVA', 'lo que nunca se leyó no está al día');
+assert.equal(s.connectionsLine(never, never, reading()).text, 'Todavía no he leído MiCampus ni la PVA');
+assert.equal(s.connectionsLine(never, ok, reading(['coursework'])).text, 'Al día; 1 lectura apagada', 'la PVA apagada no se espera');
 
 assert.deepEqual(s.cardsLine({ cards: [{ key: 'dinero', visible: true }, { key: 'notas', visible: true }, { key: 'tramites', visible: true }, { key: 'inscripcion', visible: true }] }), { text: 'Las 4 a la vista', asks: false });
 assert.equal(s.cardsLine({ cards: [{ key: 'dinero', visible: true }, { key: 'notas', visible: false }, { key: 'tramites', visible: true }, { key: 'inscripcion', visible: true }] }).text, '1 oculta, 3 a la vista');

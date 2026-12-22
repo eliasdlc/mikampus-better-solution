@@ -64,11 +64,11 @@ export function accountLine(state: AccountState, now: Date, female: boolean): st
     case 'ok':
       return sentence(`${read} ${whenRead(state.readAt, now)}`);
     case 'never':
-      return 'Todavía no la he leído.';
+      return `Todavía no ${female ? 'la' : 'lo'} he leído.`;
     case 'expired':
       return `Se cerró la sesión. ${last(state.readAt)}`;
     case 'failing':
-      return `No pude leerla las últimas veces. ${last(state.readAt)}`;
+      return `No pude ${female ? 'leerla' : 'leerlo'} las últimas veces. ${last(state.readAt)}`;
     case 'waiting':
       return `${sentence(`En pausa: ${state.why}`)} ${last(state.readAt)}`;
   }
@@ -118,6 +118,12 @@ export function connectionsLine(pva: AccountState | null, micampus: AccountState
   if (reading && !reading.teams.saved) return { text: 'Falta entrar a Teams y al correo', asks: true };
   const failing = [micampus?.kind === 'failing' && 'MiCampus', pva?.kind === 'failing' && 'la PVA'].filter(Boolean);
   if (failing.length) return { text: `No pude leer ${failing.join(' ni ')}`, asks: false };
+  const waiting = [micampus?.kind === 'waiting' && 'MiCampus', pva?.kind === 'waiting' && 'la PVA'].filter(Boolean);
+  if (waiting.length) return { text: `En pausa: ${waiting.join(' y ')}`, asks: false };
+  // The PVA with its only group off is not something still to be read.
+  const pvaOff = reading?.groups.some((g) => g.key === 'coursework' && !g.on) ?? false;
+  const unread = [micampus?.kind === 'never' && 'MiCampus', pva?.kind === 'never' && !pvaOff && 'la PVA'].filter(Boolean);
+  if (unread.length) return { text: `Todavía no he leído ${unread.join(' ni ')}`, asks: false };
   const off = reading?.groups.filter((g) => !g.on).length ?? 0;
   if (off === 1) return { text: 'Al día; 1 lectura apagada', asks: false };
   if (off > 1) return { text: `Al día; ${off} lecturas apagadas`, asks: false };
