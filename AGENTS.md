@@ -57,6 +57,7 @@ Elias, 21 Dec 2026: "esas plataformas no sirven, tienen una mala experiencia de 
 5. PeopleSoft pages throw `bIsCalledOutsideNavigationCollection` when opened by deep link; some flows depend on entering through the right START page. Check `MAPA-MICAMPUS.md` before changing navigation.
 6. `deploy/aula-a-kino`, `src/moodle/kinoSync.js` and `src/mcp/kino.js` run live every 6 hours from the owner's checkout. Do not change them until the Kino path through Claude replaces them.
 7. Credentials live in `~/.local/share/mikampus/credenciales.env`. Read them only through `src/credentialStore.js`; never print them, log them or put them in a fixture.
+8. `npm start` with any credential in its data dir starts the sync loop, and an invented credential would try to log into the real portals. `npm run dev` proxies `/api` to port 4173, which on the owner's machine is the live app. To see a screen use `npm run panel:shots`, which loads neither.
 
 ## Surfaces
 
@@ -76,6 +77,7 @@ npm ci
 npm run dev            # web UI with Vite
 npm start              # the local agent and API
 npm run mcp            # MCP over stdio
+npm run panel:shots -- /hoy --sizes 390 --themes light   # captures with invented data (scripts/demo/)
 npm test && npm run typecheck && npm run lint && npm run audit:public
 ```
 

@@ -61,6 +61,7 @@
     "check-budget": "node scripts/check-budget.mjs",
     "dev": "vite",
     "build": "vite build",
+    "panel:shots": "vite build --logLevel error && node scripts/panel-shots.mjs",
     "preview": "vite preview",
     "start": "node src/launcher.js",
     "mikampus": "node src/launcher.js cli",
