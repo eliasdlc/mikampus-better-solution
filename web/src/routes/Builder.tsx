@@ -367,8 +367,8 @@ export function Builder({
           <h2 className="font-display text-2xl font-semibold tracking-tight">Horario</h2>
           <p className="text-muted mt-1 text-sm">
             {embedded
-              ? 'Elegí grupos para las materias del mismo plan; el solver sugiere combinaciones sin choque.'
-              : 'Elegí secciones y mirá el horario armarse; el solver sugiere combinaciones sin choque.'}
+              ? 'Elige grupos para las materias del mismo plan; el solver sugiere combinaciones sin choque.'
+              : 'Elige secciones y mira el horario armarse; el solver sugiere combinaciones sin choque.'}
           </p>
         </div>
         {!embedded && (plansQ.data ?? []).length > 0 && (
@@ -452,16 +452,16 @@ export function Builder({
               <p className="text-fg text-sm">La oferta de este ciclo todavía no se publicó</p>
               <p className="mx-auto mt-1 max-w-sm text-xs">
                 {preinscripcion
-                  ? `PUCMM publica los grupos cerca de la preinscripción, del ${preinscripcion}. Hasta entonces podés decidir QUÉ cursar en la etapa Plan: el pénsum y tus pendientes ya están.`
-                  : 'PUCMM todavía no publicó los grupos de este ciclo. Hasta entonces podés decidir QUÉ cursar en la etapa Plan: el pénsum y tus pendientes ya están.'}
+                  ? `PUCMM publica los grupos cerca de la preinscripción, del ${preinscripcion}. Hasta entonces puedes decidir QUÉ cursar en la etapa Plan: el pénsum y tus pendientes ya están.`
+                  : 'PUCMM todavía no publicó los grupos de este ciclo. Hasta entonces puedes decidir QUÉ cursar en la etapa Plan: el pénsum y tus pendientes ya están.'}
               </p>
             </div>
           ) : candidates.length === 0 ? (
             <div className="border-line text-muted rounded-[var(--radius)] border border-dashed p-6 text-center">
               <p className="text-fg text-sm">Todavía no elegiste qué cursar</p>
               <p className="mx-auto mt-1 max-w-sm text-xs">
-                Buscá una materia arriba o volvé a la etapa <span className="text-fg">Plan</span> y cargá uno: acá
-                elegís el grupo de cada una y el horario se arma solo.
+                Busca una materia arriba o vuelve a la etapa <span className="text-fg">Plan</span> y carga uno: aquí
+                eliges el grupo de cada una y el horario se arma solo.
               </p>
             </div>
           ) : (

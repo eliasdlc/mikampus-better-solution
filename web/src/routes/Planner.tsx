@@ -431,7 +431,7 @@ export function Planner({
                 <button
                   onClick={exportICS}
                   disabled={!termDates?.startDate}
-                  title={termDates?.startDate ? undefined : 'Sin fechas del término (sincronizá Mi Horario)'}
+                  title={termDates?.startDate ? undefined : 'Sin fechas del término (sincroniza Mi Horario)'}
                   className="underline underline-offset-2 disabled:no-underline disabled:opacity-50"
                 >
                   exportar ICS
@@ -496,7 +496,7 @@ export function Planner({
             <WeeklyGrid blocks={blocks} animate />
             {plannedCount === 0 && (
               <p className="text-muted mt-2 text-xs">
-                Las materias deseadas no tienen bloque: elegí grupo para verlas en el horario.
+                Las materias deseadas no tienen bloque: elige grupo para verlas en el horario.
               </p>
             )}
           </section>
@@ -683,7 +683,7 @@ function RecommendationPanel({
           {proposal && proposal.blocked.length > 0 && (
             <div className="border-line mt-3 rounded-[var(--radius)] border">
               <p className="border-line border-b px-3 py-2 text-sm font-medium">
-                Todavía no podés cursarlas ({proposal.blocked.length})
+                Todavía no puedes cursarlas ({proposal.blocked.length})
               </p>
               <ul className="divide-line divide-y">
                 {proposal.blocked.map((item) => (
@@ -702,7 +702,7 @@ function RecommendationPanel({
 
           {excluded.length > 0 && (
             <div className="border-line mt-3 rounded-[var(--radius)] border border-dashed px-3 py-2">
-              <p className="text-muted text-xs">Descartadas por vos para este ciclo:</p>
+              <p className="text-muted text-xs">Descartadas por ti para este ciclo:</p>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {excluded.map((code) => (
                   <button

@@ -291,7 +291,7 @@ export const WRITE_TOOLS = [
       },
     },
     async run({ datasets = [], catalog = [] }, { scope, connection } = {}) {
-      if (!datasets.length && !catalog.length) throw new Error('Pedí al menos una fuente en datasets o una materia en catalog.');
+      if (!datasets.length && !catalog.length) throw new Error('Pide al menos una fuente en datasets o una materia en catalog.');
       const result = await callLane('/sync', { datasets, catalog }, { connection });
       // The orchestrator also runs what each source depends on. Those the
       // connection may not read are refreshed, and not told.
