@@ -28,6 +28,27 @@ export type CardInput = {
   summary: Record<string, unknown>;
 };
 
+// Why a card has no reading: the source is switched off until its first live
+// reading (sin_verificar), or it never read yet (sin_lectura). Charges in two
+// currencies cannot be added up (monedas_distintas).
+export type NoReadingReason = 'sin_verificar' | 'sin_lectura' | 'monedas_distintas';
+
+// Every amount is integer cents in `currency`; `owed` is null without a reading.
+export type DineroCardSummary = {
+  owed: number | null;
+  currency: string | null;
+  next: { label: string; amount: number; dueAt: string } | null;
+  reason?: NoReadingReason;
+  message?: string;
+};
+
+export type TramitesCardSummary = {
+  holds: { title: string; blocksEnrollment: boolean | null; link: string | null }[];
+  // null while the evaluation has no reading; then evaluationsReason says why.
+  evaluations: { pending: number; dueAt: string | null } | null;
+  evaluationsReason?: NoReadingReason;
+};
+
 export type Card = {
   key: CardKey;
   state: CardState;

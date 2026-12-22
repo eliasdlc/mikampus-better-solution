@@ -51,12 +51,12 @@ function Key({ base, to, href, icon, children, className = '', ...rest }: KeyPro
   );
 }
 
-/** The main key: orange, with thickness. One per view. */
-export function MainKey(props: KeyProps) {
+/** The main key: orange, with thickness. One per view. `large` is the one of Ahora. */
+export function MainKey({ large = false, ...props }: KeyProps & { large?: boolean }) {
   return (
     <Key
       {...props}
-      base={`${BASE} bg-pv-ac text-pv-on font-bold shadow-[0_3px_0_var(--pv-acdeep)] hover:brightness-95 active:translate-y-0.5 active:shadow-[0_1px_0_var(--pv-acdeep)]`}
+      base={`${BASE} ${large ? '!min-h-[52px] !px-7 !text-[17px] min-[1100px]:!px-10' : ''} bg-pv-ac text-pv-on font-bold shadow-[0_3px_0_var(--pv-acdeep)] hover:brightness-95 active:translate-y-0.5 active:shadow-[0_1px_0_var(--pv-acdeep)]`}
     />
   );
 }

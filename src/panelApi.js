@@ -19,6 +19,12 @@ import { agendaOf, nextItem, weekOf } from './shared/panel/today.ts';
 import { CARD_KEYS, buildBoard, isCardKey } from './shared/panel/cards.ts';
 import { asksForAction, courseStanding, gradeReportUrl, mostUrgent } from './shared/panel/standing.ts';
 import { HISTORY_DAYS, NEW_FOR_MS, buildChanges, diffSnapshot, isChangeId } from './shared/panel/changes.ts';
+import { dineroSummary, dueRows, estimateNextTerm } from './shared/panel/finance.ts';
+import { buildProcedures, evaluationsSummary } from './shared/panel/procedures.ts';
+import { ACCOUNT_LINKS, readAccount } from './peoplesoft/account.js';
+import { readEvaluations } from './peoplesoft/evaluations.js';
+import { UNVERIFIED_SOURCES, isUnverifiedSource } from './syncOrchestrator.js';
+import { degreePathFor } from './recommendations.js';
 
 const SECOND = 1000;
 const fromSeconds = (value) => (value === null || value === undefined ? null : Number(value) * SECOND);
@@ -321,6 +327,154 @@ function courseDetail(userId, course, now) {
   return { ...courseSummary(course, items), graded, pending };
 }
 
+// ── Dinero and Trámites ────────────────────────────────────────────────────
+
+// The account and the evaluation are not in SOURCE_DESCRIPTORS until their
+// first live reading (UNVERIFIED_SOURCES in src/syncOrchestrator.js), so their
+// health is read from sync_log here: the last outcome, and when it last worked.
+function readerSource(userId, health, key) {
+  const listed = cardSource(health, key);
+  if (listed) return listed;
+  const last = db
+    .prepare('SELECT status FROM sync_log WHERE user_id = ? AND kind = ? ORDER BY id DESC LIMIT 1')
+    .get(userId, key);
+  const ok = db
+    .prepare("SELECT finished_at AS at FROM sync_log WHERE user_id = ? AND kind = ? AND status = 'ok' ORDER BY id DESC LIMIT 1")
+    .get(userId, key);
+  const status = !last ? 'never_synced' : last.status === 'ok' ? 'ok' : 'failing';
+  return { key, platform: 'micampus', status, lastSuccessAt: ok?.at ?? null };
+}
+
+const gated = (key) => ({ reason: 'sin_verificar', message: UNVERIFIED_SOURCES[key] });
+
+// Credits enrolled this term, one value per course: a lab section is not a
+// second course. Null when any course does not say its credits.
+function enrolledCredits(userId, term) {
+  if (!term) return null;
+  const aliases = [term.code, term.label].filter(Boolean);
+  if (!aliases.length) return null;
+  const rows = db
+    .prepare(
+      `SELECT e.course_id AS courseId, MAX(COALESCE(e.units, c.credits)) AS credits
+       FROM enrollments e JOIN courses c ON c.id = e.course_id
+       WHERE e.user_id = ? AND e.status = 'enrolled' AND e.term IN (${aliases.map(() => '?').join(', ')})
+       GROUP BY e.course_id`
+    )
+    .all(userId, ...aliases);
+  if (!rows.length || rows.some((row) => row.credits === null)) return null;
+  return rows.reduce((sum, row) => sum + Number(row.credits), 0);
+}
+
+// The next term of the curriculum: the first term of the degree path.
+function nextTermCredits(userId, label) {
+  try {
+    const path = degreePathFor(userId, { startTerm: label });
+    const first = path.available ? path.terms[0] : null;
+    return first && first.credits > 0 ? { label: first.label ?? label, credits: first.credits } : null;
+  } catch {
+    return null;
+  }
+}
+
+function accountView(userId, now, health) {
+  if (isUnverifiedSource('account')) return { source: null, ...gated('account'), account: null };
+  const source = readerSource(userId, health, 'account');
+  const account = readAccount(userId);
+  return account ? { source, account } : { source, reason: 'sin_lectura', account: null };
+}
+
+function dineroCard(userId, now, health) {
+  const view = accountView(userId, now, health);
+  if (!view.account) {
+    return {
+      key: 'dinero',
+      source: view.source,
+      dueAt: null,
+      payment: false,
+      summary: { owed: null, currency: null, next: null, reason: view.reason, ...(view.message ? { message: view.message } : {}) },
+    };
+  }
+  const summary = dineroSummary(view.account.charges);
+  return {
+    key: 'dinero',
+    source: view.source,
+    dueAt: summary.next ? Date.parse(summary.next.dueAt) : null,
+    payment: Boolean(summary.owed && summary.owed > 0),
+    summary,
+  };
+}
+
+function evaluationsView(userId, health) {
+  if (isUnverifiedSource('evaluations')) return { source: null, ...gated('evaluations'), evaluations: null };
+  const source = readerSource(userId, health, 'evaluations');
+  // An empty list is only "none" after a reading that worked.
+  if (!source.lastSuccessAt) return { source, reason: 'sin_lectura', evaluations: null };
+  return { source, evaluations: readEvaluations(userId) };
+}
+
+function dineroPage(userId, now) {
+  const health = sourceHealth(userId, now);
+  const view = accountView(userId, now, health);
+  const base = { generatedAt: toLocalIso(now), source: view.source, links: ACCOUNT_LINKS };
+  if (!view.account) {
+    return {
+      ...base,
+      reason: view.reason,
+      ...(view.message ? { message: view.message } : {}),
+      owed: null,
+      balance: null,
+      due: [],
+      history: [],
+      nextTerm: null,
+    };
+  }
+  const { account } = view;
+  const summary = dineroSummary(account.charges);
+  const terms = readTerms(new Date(now));
+  const current = terms.current ?? null;
+  const nextLabel = terms.next?.label ?? null;
+  const next = nextLabel ? nextTermCredits(userId, nextLabel) : null;
+  return {
+    ...base,
+    owed: summary.owed === null ? null : { cents: summary.owed, currency: summary.currency },
+    ...(summary.reason ? { reason: summary.reason } : {}),
+    // "Nothing due" is said only when MiCampus said it.
+    nothingDue: account.charges.length === 0 && account.chargesEmpty,
+    balance: account.balance,
+    due: dueRows(account.charges, now),
+    history: account.payments.map((payment) => ({
+      postedOn: payment.postedOn,
+      label: payment.description,
+      cents: payment.cents,
+      currency: payment.currency,
+    })),
+    nextTerm: estimateNextTerm({
+      charges: account.charges,
+      payments: account.payments,
+      currentTerm: current?.label ?? null,
+      currentCredits: enrolledCredits(userId, current),
+      nextTerm: next?.label ?? nextLabel,
+      nextCredits: next?.credits ?? null,
+    }),
+  };
+}
+
+function tramitesPage(userId, now) {
+  const health = sourceHealth(userId, now);
+  const view = evaluationsView(userId, health);
+  const holds = readHolds(userId);
+  const { pending, done } = buildProcedures({ holds, evaluations: view.evaluations }, now);
+  return {
+    generatedAt: toLocalIso(now),
+    sources: { holds: cardSource(health, 'holds'), evaluations: view.source },
+    evaluations: view.evaluations
+      ? { known: true }
+      : { known: false, reason: view.reason, ...(view.message ? { message: view.message } : {}) },
+    pending,
+    done,
+  };
+}
+
 // ── Cards ──────────────────────────────────────────────────────────────────
 
 function hiddenCards(userId) {
@@ -340,16 +494,13 @@ function boardInputs(userId, now, health) {
   const courses = readCourses(userId).map((course) => courseSummary(course, courseItems(userId, course.courseId)));
   const worst = mostUrgent(courses);
 
+  const evaluations = evaluationsView(userId, health);
+  const evaluationCard = evaluations.evaluations ? evaluationsSummary(evaluations.evaluations) : null;
+  const evaluationsDue = evaluationCard?.pending ? Date.parse(evaluationCard.dueAt ?? '') : NaN;
+
   return [
-    {
-      // There is no table with payments today: the card says it has no data
-      // and never shows an amount.
-      key: 'dinero',
-      source: null,
-      dueAt: null,
-      payment: false,
-      summary: { owed: null, reason: 'sin_fuente' },
-    },
+    // Without a reading the card says so and never shows an amount.
+    dineroCard(userId, now, health),
     {
       key: 'inscripcion',
       source: cardSource(health, 'enrollmentWindows'),
@@ -363,7 +514,7 @@ function boardInputs(userId, now, health) {
     {
       key: 'tramites',
       source: cardSource(health, 'holds'),
-      dueAt: null,
+      dueAt: Number.isFinite(evaluationsDue) ? evaluationsDue : null,
       urgent: holds.length > 0,
       summary: {
         holds: holds.map((hold) => ({
@@ -372,8 +523,9 @@ function boardInputs(userId, now, health) {
           blocksEnrollment: hold.severity === 'blocking' ? true : hold.severity === 'info' ? false : null,
           link: hold.link ?? null,
         })),
-        // No table holds the professor evaluation today.
-        evaluations: null,
+        // null while the evaluation has no reading (or is not switched on).
+        evaluations: evaluationCard,
+        ...(evaluations.evaluations ? {} : { evaluationsReason: evaluations.reason }),
       },
     },
     {
@@ -575,6 +727,16 @@ export function createPanelRouter({ clock = () => Date.now() } = {}) {
         ...courseDetail(req.userId, course, now),
       });
     })
+  );
+
+  router.get(
+    '/dinero',
+    handle((req, res) => res.json(dineroPage(req.userId, clock())))
+  );
+
+  router.get(
+    '/tramites',
+    handle((req, res) => res.json(tramitesPage(req.userId, clock())))
   );
 
   router.get(

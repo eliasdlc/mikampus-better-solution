@@ -70,6 +70,17 @@ export function money(amount: number | null | undefined): string {
   return `${amount < 0 ? '-' : ''}RD$ ${body}`;
 }
 
+/**
+ * The amounts of the API: integer cents with their currency. `RD$ 18,450` for
+ * 1845000 DOP. Another currency keeps its own code, and a missing currency is
+ * "sin dato": a figure without its currency could read as pesos.
+ */
+export function moneyFromCents(cents: number | null | undefined, currency: string | null | undefined): string {
+  if (cents == null || !Number.isFinite(cents) || !currency) return 'sin dato';
+  const pesos = money(cents / 100);
+  return currency === 'DOP' ? pesos : pesos.replace('RD$', currency);
+}
+
 /** `vie 22 ene` */
 export function shortDate(input: DateInput): string {
   const d = toDay(input);

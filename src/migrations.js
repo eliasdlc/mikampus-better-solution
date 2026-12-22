@@ -5,6 +5,7 @@ import { isStrmCode, cycleKey } from './shared/terms.ts';
 // backfill y lo que la app infiere en caliente tienen que ser la misma regla, o
 // una base migrada terminaría contradiciendo a la pantalla que la muestra.
 import { campusFromLabel, CAMPUS_BY_SECTION_PREFIX } from './shared/campus.ts';
+import { CONNECTIONS, DEFAULT_GRANTED_AREAS } from './shared/permissions.ts';
 
 // Versionado de esquema (Fase 4 §6). Hasta acá el esquema se recreaba con
 // `CREATE TABLE IF NOT EXISTS` en cada arranque: alcanza para agregar tablas,
@@ -300,6 +301,27 @@ export const MIGRATIONS = [
     // Tablas nuevas con prefijo propio: una app de esquema 20 no las conoce.
     minCompatibleVersion: 1,
     up: createPanelTables,
+  },
+  {
+    version: 22,
+    name: 'permisos-de-agentes',
+    // Tabla nueva: una app de esquema 21 no la conoce, y su MCP no mira permisos.
+    minCompatibleVersion: 1,
+    up: createAgentGrantTable,
+  },
+  {
+    version: 23,
+    name: 'cuenta-y-evaluacion-profesoral',
+    // Tablas nuevas y nada más: una app de esquema anterior no las conoce.
+    minCompatibleVersion: 1,
+    up: createAccountTables,
+  },
+  {
+    version: 24,
+    name: 'panel-foco',
+    // Tabla nueva y nada más: una app de esquema 23 no la conoce y no la toca.
+    minCompatibleVersion: 1,
+    up: createPanelFocusTable,
   },
 ];
 
@@ -1721,4 +1743,123 @@ export function widenPvaAlertTable(db) {
     CREATE INDEX IF NOT EXISTS idx_pva_alert_sin_kino
       ON pva_alert (occurred_at DESC) WHERE kino_at IS NULL;
   `);
+}
+
+/**
+ * The account and the professor evaluation, as MiCampus lists them
+ * (src/peoplesoft/account.js, src/peoplesoft/evaluations.js). Each reading
+ * replaces the last one whole.
+ *
+ * Money is integer cents with its currency, never a REAL: a float cannot hold
+ * RD$ 0.10 exactly, and a balance that drifts by a cent is a wrong balance.
+ * Dates are `YYYY-MM-DD` as the page declared them; instants are ms.
+ *
+ * account_balance has one row per person once the account was read: its
+ * `charges_empty` is 1 only when MiCampus's own "nothing due" message was on
+ * the page, which is the only way the app may say "you owe nothing".
+ */
+export function createAccountTables(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS account_charges (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id      INTEGER NOT NULL,
+      description  TEXT    NOT NULL,
+      term         TEXT,
+      due_on       TEXT    NOT NULL,
+      amount_cents INTEGER NOT NULL,
+      currency     TEXT    NOT NULL,
+      read_at      INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_account_charges_user ON account_charges (user_id, due_on);
+
+    CREATE TABLE IF NOT EXISTS account_payments (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id      INTEGER NOT NULL,
+      posted_on    TEXT    NOT NULL,
+      description  TEXT    NOT NULL,
+      amount_cents INTEGER NOT NULL,
+      currency     TEXT    NOT NULL,
+      read_at      INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_account_payments_user ON account_payments (user_id, posted_on DESC);
+
+    CREATE TABLE IF NOT EXISTS account_balance (
+      user_id       INTEGER PRIMARY KEY,
+      amount_cents  INTEGER NOT NULL,
+      currency      TEXT    NOT NULL,
+      charges_empty INTEGER NOT NULL CHECK (charges_empty IN (0, 1)),
+      read_at       INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS professor_evaluations (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id     INTEGER NOT NULL,
+      class_nbr   TEXT,
+      course      TEXT    NOT NULL,
+      component   TEXT,
+      term        TEXT,
+      opens_on    TEXT,
+      closes_on   TEXT,
+      state       TEXT    NOT NULL CHECK (state IN ('pending', 'done', 'unknown')),
+      state_text  TEXT    NOT NULL,
+      done_at     INTEGER,
+      read_at     INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_professor_evaluations_user ON professor_evaluations (user_id, closes_on);
+  `);
+}
+
+/**
+ * Lo que Ahora recuerda entre recargas (src/panelFocus.js): la tarea que el
+ * estudiante empezó y las que marcó "Listo" hoy.
+ *
+ * Es solo una marca dentro de mikampus: "Listo" nunca entrega nada en la PVA.
+ * Por eso la fila guarda el título y la materia tal como se vieron, no una
+ * referencia a una tabla pva_*. Las horas van en milisegundos (Date.now()),
+ * como el resto de panel_*. Un índice único parcial garantiza que solo hay
+ * una tarea en curso por persona.
+ */
+export function createPanelFocusTable(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS panel_focus (
+      focus_id     INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id      INTEGER NOT NULL,
+      task_key     TEXT    NOT NULL,
+      title        TEXT    NOT NULL,
+      course_label TEXT,
+      started_at   INTEGER NOT NULL,
+      finished_at  INTEGER
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_panel_focus_active ON panel_focus (user_id) WHERE finished_at IS NULL;
+    CREATE INDEX IF NOT EXISTS idx_panel_focus_recent ON panel_focus (user_id, finished_at DESC);
+  `);
+}
+
+/**
+ * What each AI agent may do, by connection and area (src/shared/permissions.ts).
+ *
+ * A row is a grant; revoking deletes it, so a missing row is a no. Times in ms.
+ * expires_at is NULL for a reading area and always set for a writing one.
+ *
+ * The seed keeps what worked before this version: the reading areas that exist
+ * today, for both connections, except payments. Writing starts off for
+ * everyone, also for a connection that holds the write token.
+ */
+export function createAgentGrantTable(db, { now = Date.now() } = {}) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS agent_grant (
+      user_id    INTEGER NOT NULL,
+      connection TEXT    NOT NULL CHECK (connection IN ('laptop','connector')),
+      area       TEXT    NOT NULL,
+      granted_at INTEGER NOT NULL,
+      expires_at INTEGER,
+      PRIMARY KEY (user_id, connection, area)
+    );
+  `);
+  const insert = db.prepare(
+    'INSERT OR IGNORE INTO agent_grant (user_id, connection, area, granted_at, expires_at) VALUES (1, ?, ?, ?, NULL)'
+  );
+  for (const connection of CONNECTIONS) {
+    for (const area of DEFAULT_GRANTED_AREAS) insert.run(connection, area, now);
+  }
 }

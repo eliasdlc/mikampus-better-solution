@@ -21,6 +21,7 @@ try {
     db.prepare('INSERT INTO panel_change (user_id, kind, platform, subject_key, label, detected_at) VALUES (?, ?, ?, ?, ?, 0)').run(
       user, 'hold_added', 'micampus', 'hold:X', 'x'
     );
+    db.prepare('INSERT INTO panel_focus (user_id, task_key, title, started_at) VALUES (?, ?, ?, 0)').run(user, 'event:1', 'x');
     db.prepare('INSERT INTO panel_change_seen (user_id, change_key, seen_at) VALUES (?, ?, 0)').run(user, 'panel:1');
   }
 
