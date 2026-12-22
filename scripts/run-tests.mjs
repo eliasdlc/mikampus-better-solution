@@ -6,10 +6,12 @@
 //   node scripts/run-tests.mjs mcp pva     only files whose name contains a word
 //   MIKAMPUS_TEST_JOBS=1                   one at a time
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { availableParallelism, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { defaultDataDir } from '../src/paths.js';
 
 // These build and install packages. They have their own smoke:* script.
 const SEPARATE = new Set(['test-distribution.mjs', 'test-npm-package.mjs', 'test-packaging.mjs']);
@@ -25,6 +27,11 @@ if (files.length === 0) {
   console.error(`No test matches: ${words.join(' ')}`);
   process.exit(1);
 }
+
+// The parser tests open Chromium. Each test gets an empty data dir, so mikampus
+// would not find the browser it installed in the usual one: point at it here.
+const installed = path.join(defaultDataDir(process.platform, { ...process.env, MIKAMPUS_DATA_DIR: '' }), 'browsers');
+const browsers = process.env.PLAYWRIGHT_BROWSERS_PATH || (existsSync(installed) ? installed : null);
 
 const jobs = Math.max(1, Number(process.env.MIKAMPUS_TEST_JOBS) || Math.min(4, availableParallelism()));
 
@@ -45,6 +52,7 @@ async function run(name) {
         MIKAMPUS_RUNTIME_DIR: '',
         MIKAMPUS_CREDENTIALS_FILE: '',
         MIKAMPUS_KEYCHAIN: 'off',
+        ...(browsers ? { PLAYWRIGHT_BROWSERS_PATH: browsers } : {}),
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });

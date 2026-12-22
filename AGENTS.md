@@ -50,7 +50,7 @@ Elias, 21 Dec 2026: "esas plataformas no sirven, tienen una mala experiencia de 
 
 ## Ways to hurt yourself
 
-1. `npm test` fails with "No hay un browser compatible instalado" when Chromium is not where mikampus looks. Run it with `PLAYWRIGHT_BROWSERS_PATH=$HOME/.local/share/mikampus/browsers`.
+1. `npm test` uses the Chromium that `mikampus` installed in the data dir. If it says "No hay un browser compatible instalado", install one (`npm run install-browsers`) or set `PLAYWRIGHT_BROWSERS_PATH`.
 2. `npm test` runs `scripts/run-tests.mjs`, which finds every `scripts/test-*.mjs` and gives each one its own empty data dir. Never list tests in `package.json`: two branches that edit one line always conflict. A single test run by hand (`node scripts/test-x.mjs`) falls back to the real data dir unless it sets its own, so run it as `npm test x`.
 3. The recon scripts (`npm run recon:*`) and the smokes log into the real portals with the owner's account. Never run them in automation or without the owner's go, and never commit their output.
 4. A selector change in `src/peoplesoft` passes its fixture test while the real page differs. Record a synthetic fragment of the real page first (`docs/fixtures-policy.md`).
@@ -76,7 +76,7 @@ npm ci
 npm run dev            # web UI with Vite
 npm start              # the local agent and API
 npm run mcp            # MCP over stdio
-PLAYWRIGHT_BROWSERS_PATH=$HOME/.local/share/mikampus/browsers npm test && npm run typecheck && npm run lint && npm run audit:public
+npm test && npm run typecheck && npm run lint && npm run audit:public
 ```
 
 All four must pass before a PR. Anything that needs a real session (login, a scraper against the live page, a write) is the owner's to run on his account; automated tests never touch the platforms.
