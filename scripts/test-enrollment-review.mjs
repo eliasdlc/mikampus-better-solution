@@ -183,11 +183,12 @@ try {
   const moved = await review();
   const stopped = await enroll(moved.id);
   assert.deepEqual([stopped.status, stopped.body.code], [409, 'stopped']);
-  assert.match(stopped.body.error, /sobra TST TST322-071 \(23220\)/, 'the difference in words');
+  assert.match(stopped.body.error, /sobra TST TST301-073 \(23011\)/, 'the difference in words');
   assert.equal(clicks(), 0);
   assert.deepEqual(states(), ['stopped']);
   assert.equal(log().at(-1).ok, 0, 'the attempt is in the history');
   assert.equal((await read()).stopped.id, moved.id);
+  assert.deepEqual((await call('POST', REVISION)).body.cart.extra.map((course) => course.classNbr), ['23011'], 'and the next review shows it');
   assert.equal((await call('POST', `${REVISION}/${moved.id}/vista`)).body.stopped, null);
 
   // A portal that fails before the click is a stop, not an unknown.

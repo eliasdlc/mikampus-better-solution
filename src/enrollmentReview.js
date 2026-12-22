@@ -32,9 +32,10 @@ import { sectionView } from './panelEnrollment.js';
 import { readCatalog } from './peoplesoft/catalog.js';
 import { readCart as readSavedCart } from './peoplesoft/cart.js';
 import { ACCOUNT_LINKS, readAccount } from './peoplesoft/account.js';
+import { CART_URL } from './peoplesoft/constants.js';
 import { readClassDropDeadlines } from './peoplesoft/enrollmentDeadlines.js';
 import { removeEnrollmentCourse } from './peoplesoft/mySchedule.js';
-import { hasPractice, lectureSections } from './shared/sections.ts';
+import { hasPractice, isPractice, lectureSections } from './shared/sections.ts';
 import { dropConsequence } from './shared/dropDeadlines.ts';
 import { sectionChoices } from './shared/panel/enrollment.ts';
 import { localDayKey, toLocalIso } from './shared/panel/time.ts';
@@ -104,7 +105,7 @@ function view(row, now) {
       return { ...item, outcome: result?.outcome ?? null, full: result?.full ?? false, message: result?.message || null };
     }),
     expiresInMs: Math.max(0, row.expires_at - now),
-    lifeMinutes: Math.round((row.expires_at - row.created_at) / 60_000),
+    lifeMinutes: REVIEW_MS / 60_000,
     madeAt: toLocalIso(row.created_at),
     sentAt: row.sent_at ? toLocalIso(row.sent_at) : null,
     finishedAt: row.finished_at ? toLocalIso(row.finished_at) : null,
@@ -215,7 +216,7 @@ function wantedClasses(userId, term, entered) {
  * picked for a course whose practice was not chosen is not a difference: it is
  * shown in the review like any other class.
  */
-function cartAgainstPlan(rows, wanted, entered) {
+function cartAgainstPlan(rows, wanted, entered, term) {
   const inCart = new Set(rows.map((row) => String(row.classNbr)));
   const missing = [];
   for (const course of wanted) {
@@ -224,8 +225,13 @@ function cartAgainstPlan(rows, wanted, entered) {
   }
   const numbers = new Set(wanted.flatMap((course) => [course.classNbr, course.practiceNbr]).filter(Boolean));
   const freePractice = new Set(wanted.filter((course) => !course.practiceNbr && inCart.has(course.classNbr)).map((course) => course.code));
+  // Another lecture of the same course is a difference like any other.
+  const knownLecture = (row) => {
+    const section = db.prepare('SELECT component FROM sections WHERE class_nbr = ? AND term = ?').get(String(row.classNbr), term.code);
+    return Boolean(section?.component) && !isPractice(section);
+  };
   const extra = rows
-    .filter((row) => !numbers.has(String(row.classNbr)) && !freePractice.has(row.courseCode))
+    .filter((row) => !numbers.has(String(row.classNbr)) && !(freePractice.has(row.courseCode) && !knownLecture(row)))
     .map((row) => ({
       code: row.courseCode,
       title: row.title,
@@ -287,7 +293,7 @@ async function enrollReview(userId, { portal, clock, reviewMs = REVIEW_MS }, { a
   const rows = await readCartRows(userId, portal);
   const entered = enteredIn(userId, term);
   const { wanted, noSection } = wantedClasses(userId, term, entered);
-  const { missing, extra } = cartAgainstPlan(rows, wanted, entered);
+  const { missing, extra } = cartAgainstPlan(rows, wanted, entered, term);
   const repeated = extra.filter((row) => row.entered);
   if (rows.length === 0 && wanted.length === 0) {
     throw refuse('empty', entered.courses.length ? 'No queda nada por inscribir de tu plan.' : 'Tu carrito de MiCampus está vacío y tu plan no tiene secciones elegidas.');
@@ -329,7 +335,7 @@ export function arrangeCartAndReview(userId, deps, { swap = null } = {}) {
     const { wanted } = wantedClasses(userId, term, entered);
     if (wanted.length === 0) throw refuse('empty', 'Tu plan no tiene secciones elegidas para poner en el carrito.');
     const rows = await readCartRows(userId, portal);
-    const { missing, extra } = cartAgainstPlan(rows, wanted, entered);
+    const { missing, extra } = cartAgainstPlan(rows, wanted, entered, term);
     const changed = new Set([...missing, ...extra].map((item) => item.code));
     const remove = rows.filter((row) => changed.has(row.courseCode)).map((row) => ({ classNbr: String(row.classNbr), code: row.courseCode, title: row.title }));
     const add = wanted.filter((course) => changed.has(course.code));
@@ -799,7 +805,7 @@ export function readReviews(userId, now) {
       formalizeBy: formalize?.endsOn ?? null,
       payment: charge ? { label: charge.description, dueOn: charge.dueOn, cents: charge.cents, currency: charge.currency } : null,
     },
-    links: { pay: ACCOUNT_LINKS.pay },
+    links: { pay: ACCOUNT_LINKS.pay, enroll: CART_URL },
   };
 }
 

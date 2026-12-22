@@ -7,7 +7,7 @@
 //   entran         every class enters
 //   llena          the classes in `full` filled a moment ago, the rest enters
 //   sin-respuesta  it takes everything and never answers
-//   cambio         a class nobody reviewed got into the cart: it stops before sending
+//   cambio         `intruder`, a class nobody reviewed, got into the cart: it stops before sending
 //
 // The comparison before the send and the reading of the answers are the real
 // ones (src/peoplesoft/finalStep.js), over the rows this cart would show.
@@ -15,9 +15,7 @@ import { differenceFromReview, readAnswers } from '../../../src/peoplesoft/final
 
 export const MODES = ['entran', 'llena', 'sin-respuesta', 'cambio'];
 
-const INTRUDER = { label: 'TST TST322-071 (23220)', message: '' };
-
-export function simulatedMiCampus({ db, term, mode = 'entran', full = [], delayMs = 0 }) {
+export function simulatedMiCampus({ db, term, mode = 'entran', full = [], intruder = '23011', delayMs = 0 }) {
   const state = {
     mode,
     full: new Set(full),
@@ -104,8 +102,12 @@ export function simulatedMiCampus({ db, term, mode = 'entran', full = [], delayM
     async submit(userId, { expected, termCode, onSend }) {
       state.calls.push(['submit', expected.map((item) => item.classNbr)]);
       await pause();
+      if (state.mode === 'cambio') {
+        // Once: the review that follows finds it in the cart and says so.
+        state.cart.push(intruder);
+        state.mode = 'entran';
+      }
       const rows = state.cart.map((number) => ({ label: labelOf(section(number)), message: '' }));
-      if (state.mode === 'cambio') rows.push(INTRUDER);
       const difference = differenceFromReview(expected, { termCode: term.code, rows }, { termCode });
       if (difference) return { ok: false, sent: false, complete: false, reason: difference, results: [] };
       onSend();
