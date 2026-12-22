@@ -128,6 +128,7 @@
   --color-pv-d1: var(--pv-d1);
   --color-pv-d2: var(--pv-d2);
   --color-pv-d3: var(--pv-d3);
+  --color-pv-glass: var(--pv-glass);
 
   --color-bg: var(--bg);
   --color-fg: var(--fg);

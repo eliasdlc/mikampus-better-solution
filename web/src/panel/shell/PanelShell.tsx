@@ -218,7 +218,7 @@ function Frame({ children }: { children: ReactNode }) {
       {/* Phone: the floating bar, 12 px from the edges, glass, one shadow. */}
       <nav
         aria-label="Secciones"
-        className="bg-pv-glass fixed right-3 left-3 z-30 grid grid-cols-4 gap-0.5 rounded-[var(--pv-r-bar)] p-1.5 shadow-[var(--pv-float)] backdrop-blur-[20px] backdrop-saturate-[1.6] lg:hidden print:hidden"
+        className="bg-pv-glass fixed right-3 left-3 z-30 mx-auto grid max-w-[560px] grid-cols-4 gap-0.5 rounded-[var(--pv-r-bar)] p-1.5 shadow-[var(--pv-float)] backdrop-blur-[20px] backdrop-saturate-[1.6] lg:hidden print:hidden"
         style={{ bottom: 'calc(0.75rem + var(--safe-bottom))' }}
       >
         {DESTINATIONS.map((dest) => (
