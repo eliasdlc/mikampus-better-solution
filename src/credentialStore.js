@@ -1,12 +1,30 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { dataPaths } from './paths.js';
+import { keychainBackend, keychainDelete, keychainGet, keychainMode, keychainSet } from './keychain.js';
 
-// La credencial del portal vive en un archivo .env del usuario, dentro del
-// data dir de mikampus. Es la única fuente: iniciar sesión lo escribe, cerrar
-// sesión lo vacía, y el usuario puede editarlo a mano cuando quiera. Se lee en
-// cada uso y nunca se cachea, así que un cambio manual aplica en la próxima
-// operación sin reiniciar el agente.
+// Las credenciales de mikampus tienen dos lugares posibles, y este módulo es el
+// único que sabe cuál es cuál:
+//
+// - El llavero del sistema (src/keychain.js) guarda los secretos: las dos
+//   contraseñas, el token y la llave de acceso de la PVA, y la huella de la
+//   contraseña que la PVA ya rechazó. Un login nuevo los escribe ahí.
+// - El archivo `credenciales.env` del data dir (0600) guarda el usuario, el
+//   índice de qué secretos están en el llavero y, donde no hay llavero (un
+//   servidor sin sesión de escritorio, o MIKAMPUS_KEYCHAIN=off), los secretos
+//   mismos, como siempre.
+//
+// La regla de lectura, por llave: si el archivo tiene un valor, manda el
+// archivo (así una instalación vieja sigue igual hasta `mikampus llavero
+// mover`, y una edición a mano aplica en la próxima operación). Si está vacío y
+// el índice dice que está en el llavero, se lee del llavero. Si no, no hay.
+//
+// El índice es lo que hace seguro el borrado: cerrar sesión saca la llave del
+// índice en el archivo ANTES de tocar el llavero. Si el llavero no deja borrar
+// (bloqueado, sin servicio), la llave queda anotada como pendiente de borrar,
+// pero nunca vuelve a leerse: una contraseña rechazada no puede resucitar y
+// gastar un intento contra una cuenta que se bloquea.
 //
 // El archivo existe siempre (se crea vacío al arrancar) para que la persona
 // sepa dónde está y qué llaves lleva, aunque todavía no haya entrado.
@@ -16,29 +34,40 @@ export const PASSWORD_KEY = 'MIKAMPUS_PORTAL_PASSWORD';
 
 // La PVA (el Moodle de PUCMM) es la segunda fuente y pide su propia
 // contraseña: el usuario es el mismo del portal, la contraseña no. Su token de
-// Web Service vive acá y no en la base, porque no caduca solo: vale hasta que
+// Web Service no vive en la base, porque no caduca solo: vale hasta que
 // alguien lo revoque, así que es una credencial y no un dato. Por eso tampoco
 // entra a los backups, que copian la base y nada más.
 export const PVA_PASSWORD_KEY = 'MIKAMPUS_PVA_PASSWORD';
 export const PVA_TOKEN_KEY = 'MIKAMPUS_PVA_TOKEN';
 // La tercera credencial del dominio, y la más fácil de confundir con un dato:
 // `userprivateaccesskey` viene dentro de la respuesta de site_info y abre el
-// calendario y los archivos SIN sesión. Vive acá y no en la base, y sirve para
-// bajar materiales por tokenpluginfile.php, que no deja el token en la query.
+// calendario y los archivos SIN sesión. Sirve para bajar materiales por
+// tokenpluginfile.php, que no deja el token en la query.
 export const PVA_ACCESS_KEY_KEY = 'MIKAMPUS_PVA_ACCESS_KEY';
-// La huella de la contraseña del portal que la PVA YA rechazó. No es una
-// credencial: es lo que evita gastar un intento por login contra una cuenta que
-// puede bloquearse. Vive acá y no en la base por la misma razón que el token,
-// que el archivo no entra a los backups.
+// La huella de la contraseña del portal que la PVA YA rechazó. Es lo que evita
+// gastar un intento por login contra una cuenta que puede bloquearse. Es un
+// sha256 sin sal de usuario y contraseña: se puede atacar por diccionario, así
+// que se guarda como un secreto más.
 export const PVA_AUTOLINK_KEY = 'MIKAMPUS_PVA_AUTOLINK_RECHAZADA';
 
+// Las llaves que pueden vivir en el llavero. El usuario no: no es secreto, y
+// tenerlo en el archivo es lo que deja ver de un vistazo quién está guardado.
+export const SECRET_KEYS = [PASSWORD_KEY, PVA_PASSWORD_KEY, PVA_TOKEN_KEY, PVA_ACCESS_KEY_KEY, PVA_AUTOLINK_KEY];
+
+// El índice: qué llaves están en el llavero. Y las que hay que borrar del
+// llavero pero el llavero no dejó.
+export const KEYCHAIN_INDEX_KEY = 'MIKAMPUS_LLAVERO';
+export const KEYCHAIN_PENDING_KEY = 'MIKAMPUS_LLAVERO_POR_BORRAR';
+
 const HEADER = [
-  '# Credenciales que usa mikampus para entrar por vos. Son dos fuentes.',
-  '# micampus (PeopleSoft): usuario y contraseña del portal.',
-  '# PVA (Moodle): el MISMO usuario, con SU propia contraseña, y el token que',
+  '# Credenciales que usa mikampus para entrar por ti. Son dos fuentes.',
+  '# MiCampus (PeopleSoft): usuario y contraseña del portal.',
+  '# PVA: el MISMO usuario, con SU propia contraseña, y el token que',
   '# mikampus saca con ella. El token no caduca: vale hasta que se revoque.',
-  '# Iniciar sesión en la app las escribe; cerrar sesión las vacía todas.',
-  '# Podés editarlas a mano: el cambio aplica en la próxima operación.',
+  '# Donde hay llavero del sistema, los secretos viven ahí y no en este archivo:',
+  `# ${KEYCHAIN_INDEX_KEY} dice cuáles. \`mikampus llavero estado\` lo explica.`,
+  '# Iniciar sesión en la app las escribe; cerrar sesión las borra de los dos lugares.',
+  '# Puedes escribir una contraseña aquí a mano: manda sobre la del llavero.',
   '# Si una fuente rechaza su contraseña, mikampus borra la suya y deja la otra.',
 ].join('\n');
 
@@ -80,8 +109,26 @@ function readText(file) {
   }
 }
 
-// Escritura atómica y solo legible por el dueño: la contraseña va en claro, y
-// los permisos del archivo son lo que la protege del resto del sistema.
+// La huella del archivo: cambia con cada escritura (la escritura es un rename,
+// así que cambia el inode). Es lo que invalida la caché del llavero cuando otro
+// proceso (la CLI, el MCP, el agente) cambió algo.
+function stampOf(file) {
+  try {
+    const stats = fs.statSync(file);
+    return `${stats.ino}:${stats.mtimeMs}:${stats.size}`;
+  } catch {
+    return 'none';
+  }
+}
+
+function readState(file) {
+  const text = readText(file);
+  if (text == null) return null;
+  return { values: parse(text), stamp: stampOf(file) };
+}
+
+// Escritura atómica y solo legible por el dueño: donde no hay llavero la
+// contraseña va en claro, y los permisos del archivo son lo que la protege.
 function writeText(file, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
@@ -90,9 +137,9 @@ function writeText(file, text) {
   fs.chmodSync(file, 0o600);
 }
 
-// Reescribe el archivo conservando cualquier línea ajena a las dos llaves. Una
-// llave nuestra repetida a mano se colapsa en una sola: si no, vaciar dejaría
-// viva la copia de abajo.
+// Reescribe el archivo conservando cualquier línea ajena a las llaves que se
+// cambian. Una llave nuestra repetida a mano se colapsa en una sola: si no,
+// vaciar dejaría viva la copia de abajo.
 function upsert(file, values) {
   const existing = readText(file);
   const lines = existing == null ? [HEADER] : existing.replace(/\n$/, '').split('\n');
@@ -109,7 +156,184 @@ function upsert(file, values) {
   }
   for (const [key, value] of pending) out.push(`${key}=${quote(value)}`);
   writeText(file, `${out.join('\n')}\n`);
+  invalidateCache(file);
 }
+
+// ── El índice del llavero ─────────────────────────────────────────────────
+
+function listOf(values, key) {
+  return new Set(
+    String(values?.[key] ?? '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter((item) => SECRET_KEYS.includes(item))
+  );
+}
+
+function joinList(set) {
+  return SECRET_KEYS.filter((key) => set.has(key)).join(',');
+}
+
+// Las dos líneas del índice solo se escriben si cambian o si ya existían: una
+// instalación sin llavero no gana líneas que no usa.
+function indexUpdate(values, index, pendingDelete) {
+  const update = {};
+  const nextIndex = joinList(index);
+  const nextPending = joinList(pendingDelete);
+  if (KEYCHAIN_INDEX_KEY in (values ?? {}) || nextIndex) update[KEYCHAIN_INDEX_KEY] = nextIndex;
+  if (KEYCHAIN_PENDING_KEY in (values ?? {}) || nextPending) update[KEYCHAIN_PENDING_KEY] = nextPending;
+  return update;
+}
+
+// La instancia separa dos instalaciones en el mismo llavero (un data dir de
+// prueba no pisa al de verdad): es un hash de la ruta del archivo.
+export function keychainInstance(file = credentialFilePath()) {
+  return crypto.createHash('sha256').update(path.resolve(file)).digest('hex').slice(0, 16);
+}
+
+// ── Caché y estado del llavero en este proceso ────────────────────────────
+
+// Leer el llavero lanza un proceso (secret-tool, security o PowerShell), y el
+// middleware de auth lee la contraseña en CADA request. Por eso un valor leído
+// se guarda en memoria hasta que pase una de dos cosas: el archivo cambia (toda
+// escritura o borrado, de cualquier proceso de mikampus, reescribe el archivo)
+// o pasan CACHE_TTL_MS, que es el techo para un cambio hecho por fuera de
+// mikampus, en la app de llaveros del sistema.
+export const CACHE_TTL_MS = 60_000;
+// Tras una falla (bloqueado, sin servicio, sin respuesta) no se vuelve a
+// intentar durante este tiempo: un llavero que tarda 5 s en fallar no puede
+// costar 5 s por request.
+export const FAILURE_BACKOFF_MS = 30_000;
+
+const cache = new Map();
+let lastFailure = null;
+let lastSuccessAt = null;
+
+function cacheKey(file, key) {
+  return `${path.resolve(file)}\n${key}`;
+}
+
+function invalidateCache(file) {
+  const prefix = `${path.resolve(file)}\n`;
+  for (const key of cache.keys()) if (key.startsWith(prefix)) cache.delete(key);
+}
+
+function noteResult(result) {
+  if (['ok', 'missing'].includes(result.state)) {
+    lastSuccessAt = Date.now();
+    lastFailure = null;
+  } else if (result.state !== 'off') {
+    lastFailure = { state: result.state, detail: result.detail ?? null, at: Date.now() };
+  }
+  return result;
+}
+
+function keychainBlocked(now = Date.now()) {
+  if (keychainMode() === 'off') return 'off';
+  if (!keychainBackend()) return 'unsupported';
+  if (lastFailure && now - lastFailure.at < FAILURE_BACKOFF_MS) return lastFailure.state;
+  return null;
+}
+
+/** Olvida la caché y las fallas recordadas. Para los tests y para `llavero`. */
+export function resetKeychainMemory() {
+  cache.clear();
+  lastFailure = null;
+  lastSuccessAt = null;
+}
+
+function readKeychainValue(file, stamp, key) {
+  const id = cacheKey(file, key);
+  const hit = cache.get(id);
+  if (hit && hit.stamp === stamp && Date.now() - hit.at < CACHE_TTL_MS) return hit.value;
+  if (keychainBlocked()) return '';
+  const result = noteResult(keychainGet(keychainInstance(file), key));
+  const value = result.state === 'ok' ? result.value : '';
+  if (['ok', 'missing'].includes(result.state)) cache.set(id, { value, stamp, at: Date.now() });
+  return value;
+}
+
+function secretFrom(file, state, key) {
+  if (!state) return '';
+  const inFile = state.values[key] ?? '';
+  if (inFile.trim()) return inFile;
+  if (!listOf(state.values, KEYCHAIN_INDEX_KEY).has(key)) return '';
+  return readKeychainValue(file, state.stamp, key);
+}
+
+// Guarda en el llavero y lo vuelve a leer: un llavero que dice "ok" y guarda
+// otra cosa es la forma más silenciosa de perder una contraseña.
+function storeVerified(file, key, value) {
+  const instance = keychainInstance(file);
+  const stored = noteResult(keychainSet(instance, key, value));
+  if (stored.state !== 'ok') return stored;
+  const back = noteResult(keychainGet(instance, key));
+  if (back.state !== 'ok') return back;
+  if (back.value !== value) return { state: 'error', detail: 'el llavero devolvió otro valor al leerlo' };
+  return { state: 'ok' };
+}
+
+// Escribe secretos. Cada uno va al llavero si se puede; si el llavero falla, va
+// al archivo, porque perder la credencial es peor que guardarla en claro, y
+// `credentialInfo` dice que pasó.
+function writeSecrets(file, secrets) {
+  const state = readState(file);
+  const index = listOf(state?.values, KEYCHAIN_INDEX_KEY);
+  const pendingDelete = listOf(state?.values, KEYCHAIN_PENDING_KEY);
+  const update = {};
+  const stored = new Map();
+  for (const [key, value] of Object.entries(secrets)) {
+    const result = keychainBlocked() ? null : storeVerified(file, key, value);
+    if (result?.state === 'ok') {
+      update[key] = '';
+      index.add(key);
+      pendingDelete.delete(key);
+      stored.set(key, value);
+    } else {
+      update[key] = value;
+      // Lo que quedó en el llavero de antes ya no es la verdad: se borra.
+      if (index.delete(key)) pendingDelete.add(key);
+    }
+  }
+  upsert(file, { ...update, ...indexUpdate(state?.values, index, pendingDelete) });
+  const stamp = stampOf(file);
+  for (const [key, value] of stored) cache.set(cacheKey(file, key), { value, stamp, at: Date.now() });
+  if (pendingDelete.size) sweepPendingDeletes(file);
+}
+
+// Borra secretos de los dos lugares. Primero el archivo (vaciar la llave y
+// sacarla del índice, en una sola escritura atómica); después el llavero.
+function clearSecrets(file, keys) {
+  const state = readState(file);
+  const index = listOf(state?.values, KEYCHAIN_INDEX_KEY);
+  const pendingDelete = listOf(state?.values, KEYCHAIN_PENDING_KEY);
+  const update = {};
+  for (const key of keys) {
+    update[key] = '';
+    if (index.delete(key)) pendingDelete.add(key);
+  }
+  upsert(file, { ...update, ...indexUpdate(state?.values, index, pendingDelete) });
+  if (pendingDelete.size) sweepPendingDeletes(file);
+}
+
+// Reintenta borrar del llavero lo que quedó pendiente. Lo que no se pueda
+// sigue anotado, y `mikampus llavero estado` lo enseña.
+function sweepPendingDeletes(file) {
+  const state = readState(file);
+  const pendingDelete = listOf(state?.values, KEYCHAIN_PENDING_KEY);
+  if (!pendingDelete.size || keychainBlocked()) return [...pendingDelete];
+  const instance = keychainInstance(file);
+  for (const key of [...pendingDelete]) {
+    const result = noteResult(keychainDelete(instance, key));
+    if (['ok', 'missing'].includes(result.state)) pendingDelete.delete(key);
+    else break;
+  }
+  const index = listOf(state.values, KEYCHAIN_INDEX_KEY);
+  upsert(file, indexUpdate(state.values, index, pendingDelete));
+  return [...pendingDelete];
+}
+
+// ── API pública (la misma de antes) ───────────────────────────────────────
 
 export function ensureCredentialFile(file = credentialFilePath()) {
   if (readText(file) != null) return file;
@@ -124,19 +348,20 @@ export function ensureCredentialFile(file = credentialFilePath()) {
 }
 
 export function readCredential(file = credentialFilePath()) {
-  const text = readText(file);
-  if (text == null) return null;
-  const values = parse(text);
-  const username = values[USER_KEY]?.trim() ?? '';
-  const password = values[PASSWORD_KEY] ?? '';
-  if (!username || !password) return null;
+  const state = readState(file);
+  if (!state) return null;
+  const username = state.values[USER_KEY]?.trim() ?? '';
+  if (!username) return null;
+  const password = secretFrom(file, state, PASSWORD_KEY);
+  if (!password) return null;
   return { username, password };
 }
 
 export function writeCredential({ username, password }, file = credentialFilePath()) {
   const user = String(username ?? '').trim();
   if (!user || !password) throw new Error('Usuario y contraseña son obligatorios');
-  upsert(file, { [USER_KEY]: user, [PASSWORD_KEY]: String(password) });
+  upsert(file, { [USER_KEY]: user });
+  writeSecrets(file, { [PASSWORD_KEY]: String(password) });
 }
 
 // Vaciar en vez de borrar el archivo: la persona sigue viendo dónde iría.
@@ -145,7 +370,8 @@ export function writeCredential({ username, password }, file = credentialFilePat
 // exactamente lo que no puede pasar. Cerrar sesión sí vacía todo, llamando
 // también a deletePvaCredential.
 export function deleteCredential(file = credentialFilePath()) {
-  upsert(file, { [USER_KEY]: '', [PASSWORD_KEY]: '' });
+  upsert(file, { [USER_KEY]: '' });
+  clearSecrets(file, [PASSWORD_KEY]);
 }
 
 // ── PVA (Moodle) ───────────────────────────────────────────────────────────
@@ -156,42 +382,38 @@ export function deleteCredential(file = credentialFilePath()) {
 // un token nuevo, aunque el que ya tenga siga sirviendo. Volver a entrar al
 // portal la devuelve a como estaba, porque su contraseña nunca se tocó.
 export function readPvaCredential(file = credentialFilePath()) {
-  const text = readText(file);
-  if (text == null) return null;
-  const values = parse(text);
-  const username = values[USER_KEY]?.trim() ?? '';
-  const password = values[PVA_PASSWORD_KEY] ?? '';
-  if (!username || !password) return null;
+  const state = readState(file);
+  if (!state) return null;
+  const username = state.values[USER_KEY]?.trim() ?? '';
+  if (!username) return null;
+  const password = secretFrom(file, state, PVA_PASSWORD_KEY);
+  if (!password) return null;
   return { username, password };
 }
 
 export function writePvaPassword(password, file = credentialFilePath()) {
   if (!password) throw new Error('La contraseña de la PVA es obligatoria');
-  upsert(file, { [PVA_PASSWORD_KEY]: String(password) });
+  writeSecrets(file, { [PVA_PASSWORD_KEY]: String(password) });
 }
 
 export function readPvaToken(file = credentialFilePath()) {
-  const text = readText(file);
-  if (text == null) return null;
-  const token = parse(text)[PVA_TOKEN_KEY]?.trim() ?? '';
-  return token || null;
+  const state = readState(file);
+  return secretFrom(file, state, PVA_TOKEN_KEY).trim() || null;
 }
 
 export function writePvaToken(token, file = credentialFilePath()) {
   if (!token) throw new Error('El token de la PVA es obligatorio');
-  upsert(file, { [PVA_TOKEN_KEY]: String(token) });
+  writeSecrets(file, { [PVA_TOKEN_KEY]: String(token) });
 }
 
 export function readPvaAccessKey(file = credentialFilePath()) {
-  const text = readText(file);
-  if (text == null) return null;
-  const key = parse(text)[PVA_ACCESS_KEY_KEY]?.trim() ?? '';
-  return key || null;
+  const state = readState(file);
+  return secretFrom(file, state, PVA_ACCESS_KEY_KEY).trim() || null;
 }
 
 export function writePvaAccessKey(key, file = credentialFilePath()) {
   if (!key) throw new Error('La llave de acceso de la PVA es obligatoria');
-  upsert(file, { [PVA_ACCESS_KEY_KEY]: String(key) });
+  writeSecrets(file, { [PVA_ACCESS_KEY_KEY]: String(key) });
 }
 
 // El token murió (revocado, o cambió la contraseña de la PVA) pero la
@@ -200,7 +422,7 @@ export function writePvaAccessKey(key, file = credentialFilePath()) {
 export function forgetPvaToken(file = credentialFilePath()) {
   // La llave de acceso se va con el token: las dos salen de la misma sesión y
   // una llave vieja contra un token nuevo solo produce 403 silenciosos.
-  upsert(file, { [PVA_TOKEN_KEY]: '', [PVA_ACCESS_KEY_KEY]: '' });
+  clearSecrets(file, [PVA_TOKEN_KEY, PVA_ACCESS_KEY_KEY]);
 }
 
 // La PVA rechazó la contraseña, o se cerró sesión: fuera las dos llaves. El
@@ -211,7 +433,7 @@ export function forgetPvaToken(file = credentialFilePath()) {
 // PVA se cambió allá para que coincida con la del portal, esa es la única forma
 // de decírselo a mikampus sin abrir una pantalla nueva.
 export function deletePvaCredential(file = credentialFilePath()) {
-  upsert(file, { [PVA_PASSWORD_KEY]: '', [PVA_TOKEN_KEY]: '', [PVA_ACCESS_KEY_KEY]: '', [PVA_AUTOLINK_KEY]: '' });
+  clearSecrets(file, [PVA_PASSWORD_KEY, PVA_TOKEN_KEY, PVA_ACCESS_KEY_KEY, PVA_AUTOLINK_KEY]);
 }
 
 // El intento automático con la contraseña del portal se hace UNA vez por
@@ -219,22 +441,146 @@ export function deletePvaCredential(file = credentialFilePath()) {
 // bloqueo por intentos. Cambiar la contraseña del portal cambia la huella y
 // habilita un intento nuevo, que es justo cuando vale la pena reintentar.
 export function pvaAutolinkRejected(file = credentialFilePath()) {
-  if (!fs.existsSync(file)) return null;
-  const mark = parse(fs.readFileSync(file, 'utf8'))[PVA_AUTOLINK_KEY]?.trim() ?? '';
-  return mark || null;
+  const state = readState(file);
+  return secretFrom(file, state, PVA_AUTOLINK_KEY).trim() || null;
 }
 
 export function markPvaAutolinkRejected(fingerprint, file = credentialFilePath()) {
-  upsert(file, { [PVA_AUTOLINK_KEY]: String(fingerprint) });
+  writeSecrets(file, { [PVA_AUTOLINK_KEY]: String(fingerprint) });
 }
 
 export function clearPvaAutolinkRejected(file = credentialFilePath()) {
-  upsert(file, { [PVA_AUTOLINK_KEY]: '' });
+  clearSecrets(file, [PVA_AUTOLINK_KEY]);
 }
 
-// Lo que la UI puede mostrar: quién está guardado y en qué archivo. Nunca la
-// contraseña.
+/**
+ * Borra todos los secretos de los dos lugares y el usuario. Es "borrar todo":
+ * devuelve las llaves que el llavero no dejó borrar, que siguen anotadas en el
+ * archivo para un reintento.
+ */
+export function eraseAllSecrets(file = credentialFilePath()) {
+  if (readText(file) == null) return [];
+  upsert(file, { [USER_KEY]: '' });
+  clearSecrets(file, SECRET_KEYS);
+  return [...listOf(readState(file)?.values, KEYCHAIN_PENDING_KEY)];
+}
+
+// ── Dónde vive cada cosa ──────────────────────────────────────────────────
+
+/** El llavero visto desde este proceso, sin tocarlo. */
+export function keychainStatus() {
+  const mode = keychainMode();
+  const backend = keychainBackend();
+  let state = 'unknown';
+  if (mode === 'off') state = 'off';
+  else if (!backend) state = 'unsupported';
+  else if (lastFailure) state = lastFailure.state;
+  else if (lastSuccessAt) state = 'available';
+  return {
+    mode,
+    backend,
+    state,
+    detail: lastFailure?.detail ?? null,
+    checkedAt: lastFailure ? new Date(lastFailure.at).toISOString() : lastSuccessAt ? new Date(lastSuccessAt).toISOString() : null,
+  };
+}
+
+/**
+ * Dónde vive cada secreto, sin leer ninguno: `file`, `keychain` o `empty`, y
+ * cuáles esperan ser borrados del llavero.
+ */
+export function credentialLocations(file = credentialFilePath()) {
+  const state = readState(file);
+  const index = listOf(state?.values, KEYCHAIN_INDEX_KEY);
+  const locations = {};
+  for (const key of SECRET_KEYS) {
+    if ((state?.values[key] ?? '').trim()) locations[key] = 'file';
+    else if (index.has(key)) locations[key] = 'keychain';
+    else locations[key] = 'empty';
+  }
+  return { locations, pendingDelete: [...listOf(state?.values, KEYCHAIN_PENDING_KEY)] };
+}
+
+/**
+ * El resumen que la UI muestra en Ajustes: `keychain` si todos los secretos
+ * guardados están en el llavero, `file` si todos están en el archivo, `mixed`
+ * si hay de los dos, `empty` si no hay ninguno.
+ */
+export function credentialStoreInfo(file = credentialFilePath()) {
+  const { locations, pendingDelete } = credentialLocations(file);
+  const used = Object.values(locations).filter((where) => where !== 'empty');
+  let store = 'empty';
+  if (used.length) store = used.every((where) => where === 'keychain') ? 'keychain' : used.every((where) => where === 'file') ? 'file' : 'mixed';
+  return { store, path: file, keychain: keychainStatus(), pendingDelete };
+}
+
+// Lo que la UI puede mostrar: quién está guardado, en qué archivo y en qué
+// lugar viven sus secretos. Nunca la contraseña.
 export function credentialInfo(file = credentialFilePath()) {
   const credential = readCredential(file);
-  return credential ? { username: credential.username, path: file } : null;
+  if (!credential) return null;
+  const { store, keychain } = credentialStoreInfo(file);
+  return { username: credential.username, path: file, store, keychain: { backend: keychain.backend, state: keychain.state } };
+}
+
+/**
+ * `mikampus llavero mover`: pasa al llavero cada secreto que todavía está en el
+ * archivo. Cada uno se escribe, se vuelve a leer y se compara; solo si TODOS
+ * salen bien se vacían del archivo, en una sola escritura. Ante cualquier falla
+ * el archivo queda como estaba, y lo que se alcanzó a escribir en el llavero se
+ * borra.
+ */
+export function moveSecretsToKeychain(file = credentialFilePath()) {
+  const state = readState(file);
+  if (!state) return { ok: false, state: 'empty', moved: [], reason: 'no hay archivo de credenciales' };
+  if (keychainMode() === 'off') return { ok: false, state: 'off', moved: [], reason: 'MIKAMPUS_KEYCHAIN=off' };
+  if (!keychainBackend()) return { ok: false, state: 'unsupported', moved: [], reason: 'este sistema no tiene llavero compatible' };
+  const candidates = SECRET_KEYS.filter((key) => (state.values[key] ?? '').trim());
+  const written = [];
+  for (const key of candidates) {
+    const result = storeVerified(file, key, state.values[key]);
+    if (result.state !== 'ok') {
+      // La que falló también: pudo quedar escrita aunque no se verificara.
+      const instance = keychainInstance(file);
+      for (const done of [...written, key]) keychainDelete(instance, done);
+      return { ok: false, state: result.state, failedKey: key, moved: [], reason: result.detail ?? null };
+    }
+    written.push(key);
+  }
+  // Si el archivo cambió mientras se copiaba (otro proceso escribió), no se
+  // vacía nada: se vaciaría un valor que no es el que se verificó.
+  if (stampOf(file) !== state.stamp) {
+    const instance = keychainInstance(file);
+    for (const done of written) keychainDelete(instance, done);
+    return { ok: false, state: 'changed', moved: [], reason: 'el archivo cambió mientras se movía; repítelo' };
+  }
+  const index = listOf(state.values, KEYCHAIN_INDEX_KEY);
+  const pendingDelete = listOf(state.values, KEYCHAIN_PENDING_KEY);
+  const update = {};
+  for (const key of candidates) {
+    update[key] = '';
+    index.add(key);
+    pendingDelete.delete(key);
+  }
+  if (candidates.length || pendingDelete.size !== listOf(state.values, KEYCHAIN_PENDING_KEY).size) {
+    upsert(file, { ...update, ...indexUpdate(state.values, index, pendingDelete) });
+  }
+  const pending = sweepPendingDeletes(file);
+  return { ok: true, state: 'ok', moved: candidates, pendingDelete: pending };
+}
+
+/**
+ * `mikampus llavero estado`: además de dónde vive cada secreto, comprueba que
+ * los que dicen estar en el llavero de verdad estén. Lee el valor para saberlo,
+ * pero no lo devuelve.
+ */
+export function verifyKeychainSecrets(file = credentialFilePath()) {
+  const { locations, pendingDelete } = credentialLocations(file);
+  const checks = {};
+  for (const [key, where] of Object.entries(locations)) {
+    if (where !== 'keychain') continue;
+    const result = noteResult(keychainGet(keychainInstance(file), key));
+    checks[key] = result.state === 'ok' ? 'present' : result.state;
+  }
+  return { locations, checks, pendingDelete, keychain: keychainStatus() };
 }
