@@ -112,7 +112,9 @@ export async function createHandler({ token, writeToken = null, now } = {}) {
       return plain(res, error.status ?? 400, error.status ? error.message : 'invalid JSON');
     }
 
-    const server = createMcpServer({ allowWrites: isWrite, ...(now ? { now } : {}) });
+    // Both tokens are the connector: its grants are the 'connector' ones. The
+    // write token still decides whether the write tools exist at all.
+    const server = createMcpServer({ connection: 'connector', allowWrites: isWrite, ...(now ? { now } : {}) });
     if (isWrite) await registerWrites(server);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => {

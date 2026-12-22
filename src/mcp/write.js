@@ -216,34 +216,23 @@ const SPECS = [
       classNbr: z.string().optional().describe('Número de clase de la sección, para desambiguar'),
     },
   },
-  {
-    name: 'micampus_schedule_enroll',
-    title: 'Programar la inscripción a una hora',
-    destructive: true,
-    idempotent: true,
-    description:
-      'Programa que mikampus inscriba el carrito de MiCampus a una hora exacta, como la apertura de la cita de inscripción, o cancela lo programado con atISO: null. Programar se deshace cancelando antes de la hora; lo que se inscriba a esa hora ya no se deshace, y se inscribe el carrito que haya en ese momento.',
-    shape: { atISO: z.string().nullable().describe('ISO con zona, ej. 2027-01-08T08:30:00-04:00; null cancela') },
-  },
+  // Ningún agente inscribe por su cuenta: no hay inscripción programada ni
+  // automática en el MCP, y src/writeLane.js las rechaza aunque se le pidan
+  // directo. El vigía solo avisa; inscribir es micampus_enroll, con su preview.
   {
     name: 'micampus_watch',
     title: 'Vigilar cupo',
-    destructive: true,
+    destructive: false,
     idempotent: true,
+    openWorld: false,
     description:
-      'Enciende o apaga el vigía de cupo, que revisa el cupo de las secciones del carrito y avisa al estudiante. Con autoEnroll: true inscribe solo cuando aparece cupo, sin volver a preguntar, y eso no se deshace; sin autoEnroll solo avisa. Se deshace apagándolo con enabled: false.',
+      'Enciende o apaga el vigía de cupo, que revisa el cupo de las secciones del carrito y avisa al estudiante cuando aparece. Solo avisa: nunca inscribe. Se deshace apagándolo con enabled: false.',
     shape: {
       enabled: z.boolean().describe('true lo enciende, false lo apaga'),
-      autoEnroll: z.boolean().optional().describe('Inscribir solo al aparecer cupo; por defecto false. No vale con scope "groups"'),
-      appointmentAt: z
-        .string()
-        .nullable()
-        .optional()
-        .describe('Hora ISO de la cita de inscripción: antes de ella autoEnroll no inscribe. Sin ella se usa la apertura de la ventana, si tiene hora'),
       scope: z
         .enum(['seats', 'groups', 'both'])
         .optional()
-        .describe('seats: cupo en las secciones del carrito; groups: secciones nuevas con cupo, que nunca se inscriben solas; both (por defecto)'),
+        .describe('seats: cupo en las secciones del carrito; groups: secciones nuevas con cupo; both (por defecto)'),
     },
   },
   {

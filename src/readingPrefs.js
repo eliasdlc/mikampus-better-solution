@@ -22,8 +22,9 @@ const META_KEY = 'reading.off';
 export const READING_GROUPS = [
   { key: 'schedule', label: 'Horario y clases', from: 'MiCampus', match: (source) => source.key === 'mySchedule' },
   { key: 'coursework', label: 'Tareas, cuestionarios y notas', from: 'la PVA', match: (source) => Boolean(source.needsPva) },
-  // A payments source added to the orchestrator joins this list by its key.
-  { key: 'payments', label: 'Pagos y trámites', from: 'MiCampus', match: (source) => ['holds'].includes(source.key) },
+  // `account` and `evaluations` wait for their first live reading outside the
+  // registry (UNVERIFIED_SOURCES); they belong here from the day they join it.
+  { key: 'payments', label: 'Pagos y trámites', from: 'MiCampus', match: (source) => ['account', 'evaluations', 'holds'].includes(source.key) },
 ];
 
 export function groupSourceKeys(group, sources) {

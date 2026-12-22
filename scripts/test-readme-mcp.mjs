@@ -20,7 +20,9 @@ process.env.MIKAMPUS_SILENT = '1';
 
 const SECTION = '## Tu agente de IA (MCP)';
 // Nombres con forma de herramienta que el README cita y no lo son.
-const NOT_TOOLS = new Set(['action_log']);
+// Permission area keys look like tool names too.
+const { AREA_KEYS } = await import('../src/shared/permissions.ts');
+const NOT_TOOLS = new Set(['action_log', ...AREA_KEYS]);
 const LANES = {
   '### Lo que puede leer': 'read',
   '#### El carril de escritura': 'write',

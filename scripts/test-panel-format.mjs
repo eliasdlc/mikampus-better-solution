@@ -17,6 +17,13 @@ assert.equal(f.money(-1200), '-RD$ 1,200', 'the sign goes before the currency');
 assert.equal(f.money(null), 'sin dato');
 assert.equal(f.money(undefined), 'sin dato');
 assert.equal(f.money(Number.NaN), 'sin dato');
+// The API sends integer cents: read as pesos, a payment looks 100 times bigger.
+assert.equal(f.moneyFromCents(1845000, 'DOP'), 'RD$ 18,450');
+assert.equal(f.moneyFromCents(1845050, 'DOP'), 'RD$ 18,450.50');
+assert.equal(f.moneyFromCents(-120000, 'DOP'), '-RD$ 1,200');
+assert.equal(f.moneyFromCents(5000, 'USD'), 'USD 50', 'another currency is never shown as pesos');
+assert.equal(f.moneyFromCents(5000, null), 'sin dato', 'an amount without its currency is not guessed');
+assert.equal(f.moneyFromCents(null, 'DOP'), 'sin dato');
 
 // ── Dates: short `vie 22 ene`, long `viernes 22 de enero` ──────────────────
 assert.equal(f.shortDate('2027-01-22'), 'vie 22 ene');

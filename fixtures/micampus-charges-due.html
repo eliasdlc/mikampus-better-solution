@@ -1,0 +1,31 @@
+<!-- INVENTADO, no visto en vivo. Charges Due (SSF_CHRGS_DUE_FL), vista resumen.
+     Los ids de las filas son una suposición (src/peoplesoft/account.js); montos,
+     fechas y conceptos son inventados. -->
+<html><body>
+<form name="win0" method="post" action="#">
+<input type="hidden" id="ICSID" name="ICSID" value="SCRUBBED_FOR_FIXTURE">
+<input type="hidden" id="ICStateNum" name="ICStateNum" value="SCRUBBED_FOR_FIXTURE">
+<div id="win0divSSF_DER_CHDU_FL_SSF_CHRGDUE_OPT_FL">
+  <input type="radio" id="SSF_DER_CHDU_FL_SSF_CHRGDUE_OPT_FL" name="SSF_DER_CHDU_FL_SSF_CHRGDUE_OPT_FL" value="S" checked> Summary
+  <input type="radio" id="SSF_DER_CHDU_FL_SSF_CHRGDUE_OPT_FL$10$" name="SSF_DER_CHDU_FL_SSF_CHRGDUE_OPT_FL" value="D"
+         onclick="window.__pageActions.push('detail-radio')"> Detail
+</div>
+<table class="ps_grid-flex" id="SSF_SS_CHGDUE$scroll$0">
+  <tr id="SSF_SS_CHGDUE$0_row_0">
+    <td><span class="ps_box-value" id="SSF_DUE_DT$0">22/01/2027</span></td>
+    <td><span class="ps_box-value" id="SSF_ITEM_DESCR$0">Cuota 2 de 3</span></td>
+    <td><span class="ps_box-value" id="SSF_ITEM_TERM$0">2027-1</span></td>
+    <td><span class="ps_box-value" id="SSF_AMT_DUE$0">18,450.00</span></td>
+    <td><span class="ps_box-value" id="SSF_CURRENCY_CD$0">DOP</span></td>
+  </tr>
+  <tr id="SSF_SS_CHGDUE$0_row_1">
+    <td><span class="ps_box-value" id="SSF_DUE_DT$1">19/02/2027</span></td>
+    <td><span class="ps_box-value" id="SSF_ITEM_DESCR$1">Cuota 3 de 3</span></td>
+    <td><span class="ps_box-value" id="SSF_ITEM_TERM$1">2027-1</span></td>
+    <td><span class="ps_box-value" id="SSF_AMT_DUE$1">18,450.00</span></td>
+    <td><span class="ps_box-value" id="SSF_CURRENCY_CD$1">DOP</span></td>
+  </tr>
+</table>
+<a id="SSF_MAP_FL_PAY_PB" href="#" onclick="window.__pageActions.push('payment');return false;">Make a Payment</a>
+</form>
+</body></html>

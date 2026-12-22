@@ -1,0 +1,132 @@
+import { db } from './db.js';
+import {
+  AREAS,
+  CONNECTIONS,
+  CONNECTION_LABELS,
+  expiryFor,
+  isAreaKey,
+  isConnection,
+  judgeGrant,
+  toolsOfArea,
+} from './shared/permissions.ts';
+
+// The student's side of the agent permissions: list, grant and revoke. Only
+// the web API behind the session and CSRF guard (src/permissionsApi.js) and the
+// CLI (`mikampus permisos`) call this. No MCP tool and no agent token reaches
+// it; the MCP process only reads the table, with its read-only connection
+// (src/mcp/permissions.js).
+
+function permissionError(message, status = 400) {
+  return Object.assign(new Error(message), { status });
+}
+
+function validate(connection, area) {
+  if (!isConnection(connection)) {
+    throw permissionError(`Conexión desconocida: ${connection}. Las que hay: ${CONNECTIONS.join(', ')}.`);
+  }
+  if (!isAreaKey(area)) {
+    throw permissionError(`Área desconocida: ${area}. Las que hay: ${AREAS.map((entry) => entry.key).join(', ')}.`);
+  }
+}
+
+function rowsOf(userId) {
+  return db.prepare('SELECT connection, area, granted_at, expires_at FROM agent_grant WHERE user_id = ?').all(userId);
+}
+
+/** Every area for every connection, with its tools and whether it is granted now. */
+export function listPermissions(userId, { now = Date.now() } = {}) {
+  const rows = rowsOf(userId);
+  const rowFor = (connection, area) => rows.find((row) => row.connection === connection && row.area === area) ?? null;
+  return {
+    connections: CONNECTIONS.map((key) => ({ key, label: CONNECTION_LABELS[key] })),
+    areas: AREAS.map((area) => {
+      const tools = toolsOfArea(area.key);
+      return {
+        key: area.key,
+        kind: area.kind,
+        label: area.label,
+        expires: area.kind === 'write',
+        tools,
+        note: tools.length === 0 ? 'Todavía ninguna herramienta usa esta área.' : null,
+        grants: Object.fromEntries(
+          CONNECTIONS.map((connection) => {
+            const row = rowFor(connection, area.key);
+            const verdict = judgeGrant(row, area.key, connection, now);
+            return [
+              connection,
+              {
+                granted: verdict.granted,
+                grantedAt: verdict.granted && typeof row?.granted_at === 'number' ? new Date(row.granted_at).toISOString() : null,
+                expiresAt: verdict.granted && verdict.expiresAt != null ? new Date(verdict.expiresAt).toISOString() : null,
+                state: verdict.granted ? 'granted' : verdict.reason,
+              },
+            ];
+          })
+        ),
+      };
+    }),
+  };
+}
+
+/** Grants one area to one connection. Granting a writing area again renews its 7 days. */
+export function grantPermission(userId, connection, area, { now = Date.now() } = {}) {
+  validate(connection, area);
+  db.prepare(
+    `INSERT INTO agent_grant (user_id, connection, area, granted_at, expires_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (user_id, connection, area) DO UPDATE SET granted_at = excluded.granted_at, expires_at = excluded.expires_at`
+  ).run(userId, connection, area, now, expiryFor(area, now));
+  return listPermissions(userId, { now });
+}
+
+// ── `mikampus permisos` ─────────────────────────────────────────────────────
+// The CLI door, for a machine with no browser (agentbox). Returns the lines to
+// print, so it is tested without spawning the CLI.
+
+export const PERMISSIONS_USAGE =
+  'Uso: mikampus permisos [ver] | mikampus permisos dar <conexión> <área> | mikampus permisos quitar <conexión> <área>. Conexiones: laptop, connector.';
+
+function stateText(grant) {
+  if (grant.granted) return grant.expiresAt ? `sí, vence ${grant.expiresAt}` : 'sí';
+  if (grant.state === 'expired') return 'no (venció)';
+  if (grant.state === 'unreadable') return 'no (no se pudo leer)';
+  return 'no';
+}
+
+export function formatPermissions(list) {
+  const lines = [];
+  for (const kind of ['read', 'write']) {
+    lines.push(kind === 'read' ? 'Leer (no vence):' : 'Escribir (vence a los 7 días):');
+    for (const area of list.areas.filter((entry) => entry.kind === kind)) {
+      const grants = list.connections.map((connection) => `${connection.key}: ${stateText(area.grants[connection.key])}`).join('; ');
+      lines.push(`  ${area.key}  ${area.label}. ${grants}.`);
+      lines.push(`    ${area.tools.length ? `Herramientas: ${area.tools.join(', ')}` : area.note}`);
+    }
+  }
+  return lines;
+}
+
+export function runPermissionsCommand(args, { userId, now = Date.now() } = {}) {
+  const [verb = 'ver', connection, area] = args;
+  if (verb === 'ver' || verb === 'list') return { ok: true, lines: formatPermissions(listPermissions(userId, { now })) };
+  const grant = verb === 'dar' || verb === 'grant';
+  const revoke = verb === 'quitar' || verb === 'revoke';
+  if ((!grant && !revoke) || !connection || !area) return { ok: false, lines: [PERMISSIONS_USAGE] };
+  try {
+    const list = grant ? grantPermission(userId, connection, area, { now }) : revokePermission(userId, connection, area, { now });
+    const entry = list.areas.find((item) => item.key === area);
+    const state = entry.grants[connection];
+    const line = grant
+      ? `Permiso dado: ${entry.label} (${area}) para ${connection}${state.expiresAt ? `, vence ${state.expiresAt}` : ', no vence'}.`
+      : `Permiso quitado: ${entry.label} (${area}) para ${connection}. Rige desde la próxima llamada del agente.`;
+    return { ok: true, lines: [line] };
+  } catch (error) {
+    return { ok: false, lines: [error.message] };
+  }
+}
+
+/** Revokes one area from one connection. Immediate: the MCP checks on every call. */
+export function revokePermission(userId, connection, area, { now = Date.now() } = {}) {
+  validate(connection, area);
+  db.prepare('DELETE FROM agent_grant WHERE user_id = ? AND connection = ? AND area = ?').run(userId, connection, area);
+  return listPermissions(userId, { now });
+}
