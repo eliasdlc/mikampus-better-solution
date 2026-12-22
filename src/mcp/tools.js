@@ -297,7 +297,7 @@ function schedule({ term, from, to, now }) {
   const blocks = expandBlocks(courses.filter((entry) => entry.status === 'enrolled'), fromIso, toIso);
 
   // La próxima clase se compara contra la hora LOCAL: "qué tengo ahora" es una
-  // pregunta del reloj de Elias, no del reloj UTC.
+  // pregunta del reloj del estudiante, no del reloj UTC.
   const nowStamp = `${localDate(now)}${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   const next = blocks.find((block) => `${block.date}${block.start}` >= nowStamp) ?? null;
 
@@ -1587,14 +1587,113 @@ function pvaSection({ course, section, now }) {
   });
 }
 
+// ── Lo que comparten las descripciones ──────────────────────────────────────
+// Las descripciones las lee cualquier modelo que se conecte, para cualquier
+// estudiante: nombran a "el estudiante", nunca a una persona, y cada término de
+// PeopleSoft o de PUCMM se explica donde aparece por primera vez para esa
+// herramienta. scripts/test-mcp-tickets.mjs falla si una pasa de 600
+// caracteres, nombra al dueño o le faltan title y anotaciones.
+
+const TERM_NOW =
+  'Ciclo: su STRM (el código numérico con que PeopleSoft nombra el ciclo, ej. 1940) o su etiqueta ("Septiembre de 2026"). Por defecto el que corre hoy o, entre ciclos, el próximo.';
+const TERM_NEXT =
+  'STRM del ciclo (código numérico del ciclo en PeopleSoft, ej. 1940). Por defecto el PRÓXIMO ciclo, el de planificación.';
+const TERM_PVA_SCOPED =
+  'STRM del ciclo (ej. 1940) o "all" para todas las aulas. Por defecto el que corre hoy o, entre ciclos, el próximo.';
+const TERM_PVA_ALL = 'STRM del ciclo para acotar (ej. 1940). Por defecto todas las aulas.';
+const PVA_COURSE_ARG =
+  'El aula: su nombre corto (ej. CSTI-1940-6487, lo trae get_pva_courses), parte del nombre de la materia o su courseId';
+
+// Los sobres de las herramientas de MiCampus que no tienen un contrato propio
+// en shared/mcp.ts. Declaran el sobre común y las claves de data que siempre
+// vienen, sin cerrar lo de adentro: es la forma estable que un cliente puede
+// esperar, y lo que no está declarado pasa igual.
+const looseObject = z.object({}).passthrough();
+const looseList = z.array(looseObject);
+const looseEnvelope = (data) =>
+  z
+    .object({
+      asOf: z.string(),
+      data,
+      freshness: z.array(z.object({ kind: z.string(), stale: z.boolean(), neverSynced: z.boolean() }).passthrough()),
+      warnings: z.array(z.object({ kind: z.string(), detail: z.string() }).passthrough()),
+      unknown: z.array(z.object({ kind: z.string(), reason: z.string() }).passthrough()),
+    })
+    .passthrough();
+
+const overviewEnvelopeSchema = looseEnvelope(
+  z
+    .object({
+      account: looseObject,
+      profile: looseObject.nullable(),
+      cycle: z.object({ current: looseObject.nullable(), next: looseObject.nullable() }).passthrough(),
+      enrolled: looseList,
+      enrolledCredits: z.number(),
+      gpa: z.object({ value: z.number().nullable() }).passthrough(),
+      remainingCredits: z.number().nullable(),
+      holds: z.object({ total: z.number(), blocking: z.number() }).passthrough(),
+      agent: looseObject,
+    })
+    .passthrough()
+);
+const cycleEnvelopeSchema = looseEnvelope(
+  z
+    .object({
+      terms: looseList,
+      current: looseObject.nullable(),
+      next: looseObject.nullable(),
+      phase: looseObject.nullable(),
+      term: looseObject.optional(),
+      events: looseList.optional(),
+      academicDates: looseList.optional(),
+    })
+    .passthrough()
+);
+const scheduleEnvelopeSchema = looseEnvelope(
+  z
+    .object({
+      term: z.string().nullable(),
+      termLabel: z.string().nullable(),
+      from: z.string(),
+      to: z.string(),
+      enrolled: looseList,
+      blocks: looseList,
+      nextClass: looseObject.nullable(),
+    })
+    .passthrough()
+);
+const academicsEnvelopeSchema = looseEnvelope(
+  z
+    .object({
+      summary: z.object({ gpa: z.number().nullable() }).passthrough(),
+      termSummaries: looseList,
+      insights: z.unknown(),
+      goals: looseList,
+      projection: looseObject.nullable(),
+      courses: looseList.optional(),
+    })
+    .passthrough()
+);
+const degreeProgressEnvelopeSchema = looseEnvelope(
+  z.object({ totals: looseObject.nullable(), career: z.unknown(), groups: looseList }).passthrough()
+);
+const findCoursesEnvelopeSchema = looseEnvelope(
+  z
+    .object({ term: z.string().nullable(), courses: looseList, totalMatches: z.number(), truncated: z.boolean() })
+    .passthrough()
+);
+const suggestLoadEnvelopeSchema = looseEnvelope(looseObject.nullable());
+const activityEnvelopeSchema = looseEnvelope(z.object({ entries: looseList, connection: z.unknown() }).passthrough());
+
 export const READ_TOOLS = [
   {
     name: 'get_overview',
     config: {
-      title: 'Cómo voy',
+      title: 'Resumen de la carrera',
       description:
-        'Retrato completo de MiCampus en una sola llamada: carrera y pénsum, ciclo actual y siguiente, materias inscritas con créditos, índice acumulado, créditos que faltan, holds y estado del agente. Las materias inscritas son las del ciclo que corre hoy o, si hoy cae entre ciclos, las del próximo; el resumen dice cuál. Empezá por acá en cualquier conversación sobre la carrera de Elias.',
+        'Resumen del estudiante en MiCampus, el portal oficial (PeopleSoft) de PUCMM: carrera y pénsum (el plan de estudios), ciclo actual y próximo, materias inscritas con créditos, índice acumulado, créditos que faltan, holds y si el agente local de mikampus está corriendo. Úsala primero en cualquier conversación sobre la carrera; el detalle está en get_academics, get_degree_progress y get_schedule. Si hoy cae entre ciclos, las inscritas son las del próximo y el resumen lo dice.',
       inputSchema: {},
+      outputSchema: overviewEnvelopeSchema,
     },
     run: overview,
   },
@@ -1603,8 +1702,9 @@ export const READ_TOOLS = [
     config: {
       title: 'En qué etapa está el ciclo y sus fechas',
       description:
-        'Etapa del ciclo académico y qué se puede hacer en ella (inscribir, modificar, retirar), con las fechas de cada etapa: las de inscripción salen del portal, y las de modificación, retiro parcial y total y notas salen del calendario académico publicado por PUCMM (source "calendario"). academicDates trae además las fechas institucionales de los próximos 120 días (pagos, asuetos, preinscripción, exámenes I/E). Las etapas abiertas son varias a la vez: `open` es la lista real y `phase` es solo el título. Por defecto, el ciclo que corre hoy o el próximo si hoy cae entre ciclos.',
-      inputSchema: { term: z.string().optional().describe('STRM (ej. 1940) o etiqueta del ciclo; por defecto el actual o, entre ciclos, el próximo') },
+        'Etapa del ciclo académico (inscripción, modificación, retiro, notas) con las fechas de cada etapa, cada una con su source: la inscripción sale del portal y el resto del calendario académico publicado por PUCMM ("calendario"); academicDates suma las fechas institucionales de los próximos 120 días (pagos, asuetos, exámenes). Úsala para "¿hasta cuándo puedo retirar?" o "¿ya abrió la inscripción?"; clases y entregas están en get_upcoming. Varias etapas pueden estar abiertas a la vez: `open` es la lista real y `phase` solo el título. Una etapa sin fecha publicada sale en unknown, nunca estimada.',
+      inputSchema: { term: z.string().optional().describe(TERM_NOW) },
+      outputSchema: cycleEnvelopeSchema,
     },
     run: ({ term, now }) => cycle({ term: term ?? null, now }),
   },
@@ -1613,22 +1713,24 @@ export const READ_TOOLS = [
     config: {
       title: 'Qué tengo hoy o esta semana',
       description:
-        'Clases con día, hora y aula, expandidas a fechas concretas dentro de un rango, recortadas contra las fechas reales de cada inscripción, más la lista de materias inscritas del ciclo con sus componentes. Devuelve también la próxima clase. Por defecto usa el ciclo que corre hoy o, entre ciclos, el próximo; si sus clases empiezan después del rango, el resumen dice cuándo. Una sección o un profesor en null es "no se sabe" (unknown dice por qué), no "no tiene".',
+        'Las clases del estudiante con día, hora y aula, expandidas a fechas concretas entre from y to, más la próxima clase y las materias inscritas con sus componentes (LEC teoría, PRA práctica, LAB laboratorio: una materia puede ocupar una fila por componente). Úsala para "¿qué tengo hoy?" o "¿esta semana?"; las entregas del aula están en get_pending. Si las clases del ciclo empiezan después del rango, el resumen dice cuándo. Una sección o un profesor en null significa "no se sabe" (unknown dice por qué), no "no tiene".',
       inputSchema: {
-        term: z.string().optional().describe('STRM o etiqueta; por defecto el actual o, entre ciclos, el próximo'),
+        term: z.string().optional().describe(TERM_NOW),
         from: z.string().optional().describe('Fecha ISO YYYY-MM-DD; por defecto hoy'),
         to: z.string().optional().describe('Fecha ISO YYYY-MM-DD; por defecto dentro de 7 días'),
       },
+      outputSchema: scheduleEnvelopeSchema,
     },
     run: ({ term, from, to, now }) => schedule({ term: term ?? null, from: from ?? null, to: to ?? null, now }),
   },
   {
     name: 'get_academics',
     config: {
-      title: 'Cómo van las notas',
+      title: 'Índice y notas oficiales',
       description:
-        'Índice acumulado, índice por ciclo, señales sobre el histórico (tendencia, áreas, materias repetidas) y metas de índice con su veredicto y proyección.',
+        'Las notas oficiales del expediente en MiCampus: índice acumulado (promedio ponderado por créditos, de 0 a 4), índice por ciclo, señales del histórico (tendencia, áreas, materias repetidas) y las metas de índice del estudiante con su veredicto y proyección. Úsala para "¿cómo voy de índice?" o "¿llego a mi meta?"; la nota que el profesor lleva en el aula es otra y sale de get_pva_grades. includeCourses agrega el histórico materia por materia, que es grande. Sin créditos calificados el índice es null, no cero.',
       inputSchema: { includeCourses: z.boolean().optional().describe('Incluir el histórico materia por materia (respuesta grande)') },
+      outputSchema: academicsEnvelopeSchema,
     },
     run: ({ includeCourses, now }) => academics({ includeCourses: Boolean(includeCourses), now }),
   },
@@ -1637,11 +1739,15 @@ export const READ_TOOLS = [
     config: {
       title: 'Qué falta del pénsum',
       description:
-        'El árbol de requisitos aplanado a lo accionable: por bloque, qué falta, cuántos créditos y qué materias pendientes se ofertan este ciclo. Incluye el resumen de trayectoria (ciclos restantes, egreso estimado).',
+        'Qué le falta al estudiante del pénsum (el plan de estudios de su carrera), por bloque (período o grupo de electivas): créditos, materias pendientes y si cada una se oferta en el ciclo consultado, más la trayectoria (ciclos restantes, egreso estimado). Úsala para "¿qué me falta para graduarme?"; para secciones concretas, find_courses, y para una carga armada, suggest_load. offered sale del catálogo local: si ese ciclo no se barrió, false no prueba que no se oferte. Si el informe de avance nunca se leyó, groups viene vacío y unknown lo dice.',
       inputSchema: {
-        status: z.enum(['pending', 'all']).optional().describe('Por defecto pending'),
-        term: z.string().optional().describe('Ciclo contra el que se mira la oferta'),
+        status: z.enum(['pending', 'all']).optional().describe('pending (por defecto): solo lo que falta; all: también lo aprobado'),
+        term: z
+          .string()
+          .optional()
+          .describe('STRM del ciclo contra el que se mira la oferta (ej. 1940); por defecto el actual o, entre ciclos, el próximo'),
       },
+      outputSchema: degreeProgressEnvelopeSchema,
     },
     run: ({ status, term, now }) => degreeProgress({ status: status ?? 'pending', term: term ?? null, now }),
   },
@@ -1650,15 +1756,16 @@ export const READ_TOOLS = [
     config: {
       title: 'Qué puedo inscribir',
       description:
-        'Busca materias y secciones del catálogo local de un ciclo, con cupo, horario y el choque contra lo que ya tenés inscrito. Por defecto mira el PRÓXIMO ciclo (el de planificación), no el actual. Si ese ciclo nunca se barrió completo, warnings lo dice: entonces que una materia no aparezca no significa que no se oferte. El campus solo aparece si el portal lo escribió: no se deduce del número de sección.',
+        'Busca materias y secciones en el catálogo local de un ciclo, con cupo, horario, profesor, número de clase (classNbr, el que pide el carrito) y el choque contra lo que el estudiante ya tiene inscrito. Por defecto mira el PRÓXIMO ciclo, el de planificación; para una propuesta de carga armada, suggest_load. Si ese ciclo nunca se barrió completo, warnings lo dice, y entonces que una materia no aparezca no significa que no se oferte. El campus solo sale si el portal lo escribió, y los prerrequisitos no se conocen.',
       inputSchema: {
-        term: z.string().optional().describe('STRM o etiqueta; por defecto el próximo ciclo'),
-        codes: z.array(z.string()).optional().describe('Códigos canónicos exactos, ej. ICC-303'),
+        term: z.string().optional().describe(TERM_NEXT),
+        codes: z.array(z.string()).optional().describe('Códigos canónicos exactos, sigla y número: ej. ICC-303'),
         query: z.string().optional().describe('Texto libre sobre código y título'),
-        onlyPending: z.boolean().optional().describe('Solo materias pendientes de tu pénsum'),
-        fitsSchedule: z.boolean().optional().describe('Solo secciones que no chocan con tu horario'),
-        maxResults: z.number().int().min(1).max(100).optional(),
+        onlyPending: z.boolean().optional().describe('Solo materias que el pénsum del estudiante tiene pendientes'),
+        fitsSchedule: z.boolean().optional().describe('Solo secciones que no chocan con el horario inscrito'),
+        maxResults: z.number().int().min(1).max(100).optional().describe('Por defecto 25; truncated dice si quedaron más'),
       },
+      outputSchema: findCoursesEnvelopeSchema,
     },
     run: ({ term, codes, query, onlyPending, fitsSchedule, maxResults, now }) =>
       findCourses({
@@ -1676,11 +1783,12 @@ export const READ_TOOLS = [
     config: {
       title: 'Qué debería inscribir',
       description:
-        'Propone una combinación de materias para un ciclo drenando primero el período pendiente más viejo del pénsum, con secciones que caben juntas en el horario. Por defecto el próximo ciclo. Solo propone sobre lo que hay en el catálogo local: si ese ciclo no se barrió, warnings lo dice. No guarda nada ni toca el portal.',
+        'Propone qué inscribir en un ciclo: una combinación de materias que avanza primero el período más atrasado del pénsum, con secciones que caben juntas en el horario y sin pasar de maxCredits. Úsala para "¿qué debería tomar?"; para explorar opciones una por una, find_courses. Por defecto el próximo ciclo, y solo propone sobre el catálogo local: si ese ciclo no se barrió, warnings lo dice. No verifica prerrequisitos, no guarda nada y no toca el portal.',
       inputSchema: {
-        term: z.string().optional().describe('STRM o etiqueta; por defecto el próximo ciclo'),
-        maxCredits: z.number().min(1).max(40).optional().describe('Por defecto 21'),
+        term: z.string().optional().describe(TERM_NEXT),
+        maxCredits: z.number().min(1).max(40).optional().describe('Tope de créditos de la propuesta; por defecto 21'),
       },
+      outputSchema: suggestLoadEnvelopeSchema,
     },
     run: ({ term, maxCredits, now }) => suggestLoad({ term: term ?? null, maxCredits: maxCredits ?? 21, now }),
   },
@@ -1689,7 +1797,7 @@ export const READ_TOOLS = [
     config: {
       title: 'Qué me está frenando',
       description:
-        'Lista rankeada de lo que bloquea a Elias ahora en MiCampus: holds, ventana de inscripción por cerrar o cerrada del ciclo actual o el próximo (la de un ciclo ya terminado no se lista), secciones cerradas en el carrito, datos viejos o nunca leídos, agente apagado, inconsistencias de datos. No incluye tareas del aula: para eso, get_pending.',
+        'Lista ordenada por urgencia de lo que frena al estudiante ahora en MiCampus: holds (bloqueos administrativos del portal), ventana de inscripción por cerrar o cerrada del ciclo actual o el próximo, secciones cerradas en el carrito, datos viejos o nunca leídos, agente apagado e inconsistencias de datos. Úsala antes de inscribir o cuando algo "no deja"; las tareas del aula están en get_pending. Un hold con severity unknown puede bloquear: el portal no dijo si lo hace.',
       inputSchema: {},
       outputSchema: blockersEnvelopeSchema,
     },
@@ -1700,8 +1808,8 @@ export const READ_TOOLS = [
     config: {
       title: 'Qué viene',
       description:
-        'Lista plana de fechas próximas (clases, límites de ciclo, apertura y cierre de inscripción, disparos programados, tareas y foros del aula sin entregar) con id estable, precisión y procedencia. Es el contrato de Kino: no trae cuestionarios, anuncios ni lo ya vencido (eso está en get_pending), ni las fechas de retiro o modificación (eso está en get_cycle). Cuando allDay es true NO hay hora publicada y no se puede poner un recordatorio a hora fija encima.',
-      inputSchema: { horizonDays: z.number().int().min(1).max(120).optional().describe('Por defecto 14') },
+        'Lista plana de fechas próximas con id estable, precisión y procedencia: clases, inicio y fin de ciclo, apertura y cierre de inscripción, inscripciones programadas, y tareas y foros del aula sin entregar. Úsala para alimentar un calendario o un asistente de recordatorios, porque el id no cambia entre llamadas; lo vencido, los cuestionarios y los anuncios están en get_pending, y el retiro y la modificación en get_cycle. Si allDay es true no hay hora publicada, y no cabe un recordatorio a hora fija.',
+      inputSchema: { horizonDays: z.number().int().min(1).max(120).optional().describe('Días hacia adelante; por defecto 14') },
       outputSchema: upcomingEnvelopeSchema,
     },
     run: ({ horizonDays, now }) => upcoming({ horizonDays: horizonDays ?? 14, now }),
@@ -1711,9 +1819,9 @@ export const READ_TOOLS = [
     config: {
       title: 'Mis materias en el aula (PVA)',
       description:
-        'Las aulas de la PVA, el Moodle de PUCMM, de UN ciclo: por defecto el que corre hoy o, entre ciclos, el próximo (term="all" las trae todas, term="1930" las de ese ciclo). Cada aula trae su ciclo y número de clase (salen del nombre CSTI-<ciclo>-<clase>), la materia de MiCampus a la que corresponde (micampusCode), si está oculta en el tablero (hiddenInDashboard: el sync no la refresca), los profesores conocidos con su procedencia, cuántas tareas hay y entregadas, y si el libro de calificaciones es legible. otherCycles dice cuántas aulas quedaron fuera por ciclo. El correo del profesor no se conoce. Es el aula: para el expediente, la inscripción o el horario, usá las herramientas de MiCampus.',
+        'Las aulas del estudiante en la PVA (el aula virtual Moodle de PUCMM) de un ciclo: su nombre corto CSTI-<STRM>-<número de clase>, la materia de MiCampus que le corresponde (micampusCode), los profesores conocidos, tareas totales y entregadas y si el libro de calificaciones es legible. Úsala para obtener el courseId o el nombre corto que piden las otras herramientas de la PVA; horario, inscripción y notas oficiales están en MiCampus. otherCycles cuenta las aulas de otros ciclos, y hiddenInDashboard true significa que el sync no la refresca. El correo del profesor no se conoce.',
       inputSchema: {
-        term: z.string().optional().describe('STRM del ciclo (ej. 1940) o "all"; por defecto el actual o, entre ciclos, el próximo'),
+        term: z.string().optional().describe(TERM_PVA_SCOPED),
       },
       outputSchema: pvaCoursesEnvelopeSchema,
     },
@@ -1724,11 +1832,11 @@ export const READ_TOOLS = [
     config: {
       title: 'Qué tengo pendiente en el aula',
       description:
-        'La lista para un recordatorio: tareas, foros con fecha y cuestionarios de la PVA entre hace overdueDays días y dentro de days días, cada uno con su fecha exacta en ISO (UTC) y en hora de Santo Domingo (dueLocal), su estado (entregada, respondido por mí, vencida, sin acceso, desconocido...) y el enlace a la actividad. Lo ya hecho se oculta salvo includeDone. Por defecto el ciclo que corre o, entre ciclos, el próximo; term="all" mira todas las aulas. Solo lectura: no entrega ni publica nada.',
+        'Los pendientes del aula para un recordatorio: tareas, foros con fecha y cuestionarios de la PVA desde hace overdueDays días hasta dentro de days días, cada uno con fecha en ISO (UTC) y en hora de Santo Domingo (dueLocal), su estado (entregada, respondido, vencida, sin acceso, desconocido) y el enlace. Úsala para "¿qué tengo que entregar?", incluido lo vencido; get_pva_due solo mira hacia adelante y suma el calendario del aula. Lo ya hecho se oculta salvo includeDone, y un estado desconocido no se lee como entregado.',
       inputSchema: {
         days: z.number().int().min(1).max(120).optional().describe('Hacia adelante; por defecto 14'),
         overdueDays: z.number().int().min(0).max(120).optional().describe('Hacia atrás, para lo vencido sin hacer; por defecto 14'),
-        term: z.string().optional().describe('STRM o "all"; por defecto el actual o, entre ciclos, el próximo'),
+        term: z.string().optional().describe(TERM_PVA_SCOPED),
         includeDone: z.boolean().optional().describe('Incluir lo ya entregado o hecho; por defecto false'),
       },
       outputSchema: pendingEnvelopeSchema,
@@ -1741,10 +1849,10 @@ export const READ_TOOLS = [
     config: {
       title: 'Qué hay de nuevo en el aula',
       description:
-        'Lo nuevo en la PVA desde una fecha, para el resumen diario: los anuncios que el profesor publicó en el tablón con su texto completo y autor, y lo que el sync detectó como nuevo (tarea nueva, nota publicada o cambiada, material nuevo, tarea por vencer), cada uno con enlace. Por defecto desde hace 24 horas y en el ciclo que corre o el próximo. Los cambios de fecha de entrega no se registran como novedad.',
+        'Lo nuevo en la PVA desde una fecha, para un resumen diario: los anuncios que el profesor publicó en el tablón, con texto completo y autor, y lo que el sync detectó (tarea nueva, nota publicada o cambiada, material nuevo, tarea por vencer), cada uno con enlace. Úsala con since = la hora del último resumen; para la campanita de avisos clasificada, get_pva_announcements. Por defecto desde hace 24 horas. Un cambio de fecha de entrega no se registra como novedad.',
       inputSchema: {
         since: z.string().optional().describe('Fecha o fecha y hora ISO; por defecto hace 24 horas'),
-        term: z.string().optional().describe('STRM o "all"; por defecto el actual o, entre ciclos, el próximo'),
+        term: z.string().optional().describe(TERM_PVA_SCOPED),
         limit: z.number().int().min(1).max(200).optional().describe('Por defecto 50 por lista'),
       },
       outputSchema: pvaNewsEnvelopeSchema,
@@ -1756,10 +1864,10 @@ export const READ_TOOLS = [
     config: {
       title: 'Qué vence en el aula',
       description:
-        'Lo que vence en la PVA en los próximos días: tareas, foros con fecha, cuestionarios (kind quiz, por su cierre) y eventos del calendario, unidos por cmid y con el estado de entrega de cada uno y la hora local (dueLocal). Mira solo hacia adelante: lo vencido sin entregar está en get_pending. Por defecto todas las aulas (las fechas ya filtran); term lo acota a un ciclo. El feed de la PVA solo publica lo que tiene acción pendiente, así que lo ya entregado sale de la tarea y no del calendario.',
+        'Lo que vence en la PVA en los próximos days días: tareas, foros con fecha, cuestionarios (kind quiz, por su cierre) y eventos del calendario del aula, unidos por cmid (el id de la actividad en Moodle), con estado de entrega y hora local (dueLocal). Solo mira hacia adelante: lo vencido sin entregar está en get_pending. Por defecto todas las aulas, porque las fechas ya filtran. El calendario de la PVA solo publica lo que tiene acción pendiente, así que el estado de lo ya entregado sale de la tarea.',
       inputSchema: {
-        days: z.number().int().min(1).max(60).optional().describe('Por defecto 7'),
-        term: z.string().optional().describe('STRM del ciclo; por defecto todos'),
+        days: z.number().int().min(1).max(60).optional().describe('Días hacia adelante; por defecto 7'),
+        term: z.string().optional().describe(TERM_PVA_ALL),
       },
       outputSchema: pvaDueEnvelopeSchema,
     },
@@ -1770,10 +1878,10 @@ export const READ_TOOLS = [
     config: {
       title: 'Estado de una tarea',
       description:
-        'El estado real de una tarea de la PVA: si está entregada, si fue tarde, si todavía se puede editar, hasta cuándo se acepta y qué nota y comentario puso el profesor en su aula. Se busca por id, por cmid o por nombre; si el nombre coincide con varias, devuelve las opciones en vez de elegir.',
+        'El estado real de una tarea de la PVA: si está entregada y si fue tarde, si todavía se puede editar, hasta cuándo se acepta, y la nota y el comentario que puso el profesor en el aula. Úsala antes de afirmar que algo está entregado o antes de preparar una entrega; la lista de tareas está en get_pending. Se busca por assignmentId, cmid o parte del nombre; si el nombre coincide con varias, devuelve las opciones en vez de elegir.',
       inputSchema: {
-        assignmentId: z.number().int().optional(),
-        cmid: z.number().int().optional(),
+        assignmentId: z.number().int().optional().describe('El id de la tarea (assignmentId), el que trae get_pva_due'),
+        cmid: z.number().int().optional().describe('El id de la actividad en Moodle, de get_pva_section'),
         query: z.string().min(2).optional().describe('Parte del nombre de la tarea'),
       },
       outputSchema: pvaAssignmentEnvelopeSchema,
@@ -1785,9 +1893,9 @@ export const READ_TOOLS = [
     config: {
       title: 'Notas del aula de una materia',
       description:
-        'El libro de calificaciones que el profesor lleva en la PVA para una materia, item por item, con su total. NO es el expediente: la nota oficial sale de MiCampus con get_academics y no tiene por qué coincidir. Si el profesor ocultó su libro, la respuesta lo dice en unknown en vez de contestar que no hay notas.',
+        'El libro de calificaciones que el profesor lleva en la PVA para una materia, ítem por ítem y con su total. NO es el expediente: la nota oficial sale de get_academics y no tiene por qué coincidir, así que ante "¿cuánto saqué?" aclara de cuál de las dos se habla. Si el profesor ocultó su libro, unknown lo dice en vez de contestar que no hay notas.',
       inputSchema: {
-        course: z.string().min(2).describe('Nombre corto del aula (ej. CSTI-1940-6487, lo trae get_pva_courses), parte del nombre de la materia o su courseId'),
+        course: z.string().min(2).describe(PVA_COURSE_ARG),
       },
       outputSchema: pvaGradesEnvelopeSchema,
     },
@@ -1798,10 +1906,10 @@ export const READ_TOOLS = [
     config: {
       title: 'Avisos y anuncios del aula',
       description:
-        'Dos listas. items: los avisos recientes de la campanita de la PVA, clasificados (anuncio del profesor solo si el aviso resuelve a un foro de anuncios; mensaje_de_foro; tarea_por_vencer; tarea; otro), con body = el texto completo del mensaje cuando ya se leyó del foro, y preview = el resumen corto que manda la PVA. teacherAnnouncements: lo que el profesor publicó en el tablón de anuncios, con autor y texto completo, haya generado aviso o no. Por defecto todas las aulas; term acota a un ciclo. Si un anuncio no trae body, unknown dice por qué.',
+        'Dos listas del aula. items: los avisos recientes de la campanita de la PVA, clasificados (anuncio, solo si viene del foro de anuncios; mensaje_de_foro; tarea_por_vencer; tarea; otro), con body = el texto completo cuando el foro ya se leyó y preview = el resumen corto de la PVA. teacherAnnouncements: lo publicado en el tablón de anuncios, con autor y texto, haya generado aviso o no. Úsala para "¿qué dijo el profesor?"; para lo nuevo desde una fecha, get_pva_news. Un anuncio sin body dice en unknown por qué.',
       inputSchema: {
         limit: z.number().int().min(1).max(50).optional().describe('Por defecto 20'),
-        term: z.string().optional().describe('STRM del ciclo; por defecto todos'),
+        term: z.string().optional().describe(TERM_PVA_ALL),
       },
       outputSchema: pvaAnnouncementsEnvelopeSchema,
     },
@@ -1812,10 +1920,10 @@ export const READ_TOOLS = [
     config: {
       title: 'Un foro de la materia con lo que dijeron los compañeros',
       description:
-        'Un foro de la PVA (de estudiantes o el tablón de anuncios del profesor): su consigna, su fecha y cada mensaje publicado, con autor y texto, agrupado por discusión. Sirve para redactar un aporte que no repita lo que ya dijeron los demás, o para leer un hilo de anuncios entero. Se pide por forumId, cmid (los trae get_pva_section) o parte del nombre; varias coincidencias se devuelven para elegir. answeredByMe dice si la persona ya publicó. Es lectura de lo que se guardó en el último sync de foros: publicar en el foro no es algo que esta herramienta haga.',
+        'Un foro de la PVA (de estudiantes o el tablón de anuncios) con su consigna, su fecha y cada mensaje guardado, con autor y texto, agrupado por discusión; answeredByMe dice si el estudiante ya publicó. Úsala para redactar un aporte que no repita lo que dijeron los compañeros, o para leer un hilo entero. Se pide por forumId, cmid o parte del nombre, y varias coincidencias se devuelven para elegir. Refleja el último sync de foros y no publica nada; get_pva_discussions, donde exista, lee en vivo.',
       inputSchema: {
-        forumId: z.number().int().optional(),
-        cmid: z.number().int().optional(),
+        forumId: z.number().int().optional().describe('El id del foro en Moodle (forumId)'),
+        cmid: z.number().int().optional().describe('El id de la actividad en Moodle, de get_pva_section'),
         query: z.string().min(2).optional().describe('Parte del nombre del foro'),
       },
       outputSchema: pvaForumEnvelopeSchema,
@@ -1827,9 +1935,9 @@ export const READ_TOOLS = [
     config: {
       title: 'Contenido de una materia',
       description:
-        'Las secciones de una materia en la PVA con lo que hay dentro: tareas, archivos, enlaces, páginas, foros y cuestionarios con sus fechas, en el orden en que el profesor los puso. De cada archivo dice si ya se descargó y se puede leer con get_pva_file; uno sin descargar existe y tiene nombre, pero no se sabe qué dice.',
+        'Las secciones (unidades o semanas) de una materia en la PVA con lo que hay dentro, en el orden del profesor: tareas, archivos, enlaces, páginas, foros y cuestionarios, con sus fechas, su cmid y el fileId de cada archivo. Úsala para ver el temario o ubicar un material; para leerlo, get_pva_file, y para buscar dentro, search_pva_files. Un archivo sin descargar existe y tiene nombre, pero no se sabe qué dice.',
       inputSchema: {
-        course: z.string().min(2).describe('Nombre corto del aula (ej. CSTI-1940-6487), parte del nombre de la materia o su courseId'),
+        course: z.string().min(2).describe(PVA_COURSE_ARG),
         section: z.number().int().min(0).optional().describe('Número de sección; sin él, todas'),
       },
       outputSchema: pvaSectionsEnvelopeSchema,
@@ -1841,7 +1949,7 @@ export const READ_TOOLS = [
     config: {
       title: 'Buscar dentro de los materiales del aula',
       description:
-        'Busca texto dentro de los PDF, documentos, presentaciones y páginas que el profesor subió a la PVA, sobre la copia local ya descargada. Devuelve el fragmento donde aparece, en qué archivo y de qué materia. Varias palabras se piden todas juntas. La respuesta dice cuántos materiales hay indexados: si son cero, no encontrar nada no significa que el tema no esté.',
+        'Busca texto dentro de los PDF, documentos, presentaciones y páginas que el profesor subió a la PVA, sobre la copia local ya descargada, y devuelve el fragmento, el archivo (fileId) y la materia. Úsala para una pregunta concreta sobre el material; para leer un documento entero, get_pva_file. Varias palabras se buscan todas juntas. La respuesta dice cuántos materiales hay indexados: con cero, no encontrar nada no significa que el tema no esté.',
       inputSchema: {
         query: z.string().min(2).describe('Palabras a buscar dentro de los documentos'),
         limit: z.number().int().min(1).max(50).optional().describe('Por defecto 20'),
@@ -1855,9 +1963,9 @@ export const READ_TOOLS = [
     config: {
       title: 'Leer un material del aula',
       description:
-        'El texto completo de un material que el profesor subió a la PVA, para leerlo entero en vez del fragmento que devuelve la búsqueda. Se pide por fileId (el que traen search_pva_files y get_pva_section) o por parte del nombre del archivo; si el nombre coincide con varios, devuelve las opciones en vez de elegir. Devuelve texto, no el fichero: el binario no sale del disco. El texto sale por partes: mientras el sobre traiga nextOffset, el documento sigue. Un material que la PVA declara pero que todavía no se descargó lo dice en unknown en vez de contestar vacío, y uno que es un libro o un dataset avisa cuántas llamadas costaría antes de que valga la pena recorrerlo.',
+        'El texto extraído de un material de la PVA, por partes: mientras la respuesta traiga nextOffset, el documento sigue, y se pide el resto con offset. Úsala después de search_pva_files o get_pva_section para leer entero lo que la búsqueda solo muestra a fragmentos; se pide por fileId o parte del nombre, y varias coincidencias se devuelven para elegir. Nunca devuelve el archivo. Distingue "no se descargó" de "se descargó y no dejó texto", y en un libro o dataset avisa cuántas llamadas costaría recorrerlo.',
       inputSchema: {
-        fileId: z.number().int().optional(),
+        fileId: z.number().int().optional().describe('El id del material, de search_pva_files o get_pva_section'),
         query: z.string().min(2).optional().describe('Parte del nombre del archivo'),
         course: z.string().min(2).optional().describe('Nombre corto de la materia, para desambiguar por nombre'),
         offset: z.number().int().min(0).optional().describe('Desde qué carácter seguir leyendo; por defecto 0'),
@@ -1872,8 +1980,9 @@ export const READ_TOOLS = [
     config: {
       title: 'Qué hizo mikampus',
       description:
-        'El recibo: acciones que mikampus ejecutó sobre la matrícula con la respuesta literal del portal, más las sincronizaciones, de lo más reciente a lo más viejo.',
-      inputSchema: { limit: z.number().int().min(1).max(100).optional() },
+        'El historial de mikampus, de lo más reciente a lo más viejo: las acciones que ejecutó sobre la matrícula con la respuesta literal del portal, y las sincronizaciones con su resultado. Úsala para comprobar si una inscripción, una baja o un sync de verdad ocurrió y qué contestó el portal. Si mikampus nunca ejecutó una acción, unknown lo dice.',
+      inputSchema: { limit: z.number().int().min(1).max(100).optional().describe('Cuántos eventos; por defecto 20') },
+      outputSchema: activityEnvelopeSchema,
     },
     run: ({ limit, now }) => activity({ limit: limit ?? 20, now }),
   },
@@ -1884,24 +1993,38 @@ export const READ_TOOLS = [
 // pregunta.
 export const ABOUT_RESOURCE = `# mikampus, para un agente
 
-mikampus es una herramienta local que opera el portal PeopleSoft de PUCMM con la
-cuenta del propio estudiante. Todo lo que devuelve sale de una base SQLite local
-que un scraper llenó; nada se consulta en vivo al portal desde este servidor.
+mikampus es una herramienta local que lee los portales de PUCMM con la cuenta
+del propio estudiante, el que instaló mikampus y lo conectó a esta IA. Las
+herramientas de lectura contestan desde una base SQLite local que llena el
+agente de mikampus (el proceso que sincroniza en segundo plano); no consultan
+el portal en vivo. Las del carril de escritura, si este servidor las expone, sí
+le piden al agente que vaya al portal.
 
 ## Vocabulario
 
+- MiCampus: el portal académico oficial de PUCMM, hecho en PeopleSoft.
+- PVA: el aula virtual de PUCMM, un Moodle (campusvirtual).
 - STRM: el código numérico con que PeopleSoft nombra un ciclo, por ejemplo 1930.
 - Etiqueta: el nombre del ciclo en español, por ejemplo "Septiembre de 2026".
   Las dos formas conviven; el identificador que usa la app es el STRM si existe.
-- LEC / PRA / LAB: componentes de una misma materia. Una materia inscrita puede
-  ocupar dos filas del horario, una por componente.
+- Pénsum: el plan de estudios de la carrera, con sus períodos y electivas.
+- Índice: el promedio de notas ponderado por créditos, de 0 a 4.
+- LEC / PRA / LAB: componentes de una misma materia (teoría, práctica,
+  laboratorio). Una materia inscrita puede ocupar dos filas del horario, una
+  por componente.
+- classNbr: el número de clase con que PeopleSoft identifica una sección
+  concreta en un ciclo; es lo que piden el carrito y la baja.
 - Hold: un bloqueo administrativo del portal. severity 'unknown' NO significa
   que no bloquee: significa que el portal no dijo si bloquea.
+- W: la marca de retiro que una baja puede dejar en el récord, según la fecha.
 - precision 'date': el portal publicó una fecha sin hora. No hay hora que citar.
 - Aula: un curso de la PVA. Su nombre corto es CSTI-<STRM>-<número de clase>,
   así que de ahí sale su ciclo y la materia de MiCampus que le corresponde.
+- courseId, cmid, fileId: ids de Moodle del aula, de una actividad dentro del
+  aula y de un material descargado. Salen de get_pva_courses, get_pva_section
+  y search_pva_files.
 
-## Qué ciclo usa cada herramienta si no le pasás term
+## Qué ciclo usa cada herramienta si no recibe term
 
 - get_overview, get_schedule, get_cycle, get_pva_courses, get_pending y
   get_pva_news: el ciclo que corre hoy; si hoy cae entre ciclos, el próximo. El
@@ -1951,8 +2074,8 @@ asistencia: nada de eso existe en esa plataforma, así que no se busca ahí.
   unknown cuándo pasa.
 - El correo del profesor: la PVA no deja listar participantes y MiCampus solo da
   el nombre. Nunca se arma un correo a partir del nombre.
-- Si ya hiciste el intento de un cuestionario cuyo profesor no activó la
-  finalización.
+- Si el estudiante ya hizo el intento de un cuestionario cuyo profesor no
+  activó la finalización.
 - Los cambios de fecha de entrega: se guarda la fecha vigente, no su historia.
 - Lo que hay adentro de un archivo del aula que todavía no se descargó, o que
   no dejó texto: una imagen o un PDF escaneado se guardan igual, pero no se
@@ -1978,7 +2101,16 @@ lectura de clase.
 
 ## Cómo leer una respuesta
 
-Toda herramienta devuelve asOf, data, freshness, warnings y unknown. Antes de
-afirmar algo, mirá freshness (si stale o neverSynced, decilo) y unknown (lo que
-está ahí no se sabe y no se estima).
+Toda herramienta de lectura devuelve asOf, data, freshness, warnings y unknown.
+Antes de afirmar algo, mira freshness (si dice stale o neverSynced, dilo) y
+unknown (lo que está ahí no se sabe y no se estima). Si el carril de escritura
+está disponible, sync_now relee una fuente vieja antes de contestar.
+
+## Escribir en el portal
+
+Solo existe si este servidor se arrancó con el carril de escritura o el de
+acción. Nada se ejecuta sin el sí explícito del estudiante a un preview concreto
+o, en el carril de acción, sin el código de 6 dígitos que le llega al teléfono.
+Lo que no se deshace (inscribir, dar de baja, entregar, publicar) lo dice cada
+herramienta en su descripción.
 `;

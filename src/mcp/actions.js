@@ -204,7 +204,9 @@ export const ACTION_TOOLS = [
     config: {
       title: 'Proponer una acción',
       description:
-        'Crea un ticket para una acción sobre el portal y NO la ejecuta. Devuelve un resumen redactado por mikampus y, cuando la acción cambia la matrícula, exige un código de confirmación de 6 dígitos que mikampus manda por notificación push al teléfono de Elias. Pedile ese código a él: acá nunca aparece. Si no hay ningún teléfono suscrito, esto falla y no propone nada.',
+        'Crea un ticket para una acción sobre el portal (sync, carrito, inscripción, baja o entrega en la PVA) y NO la ejecuta: devuelve un resumen redactado por mikampus y el ticketId que pide confirm_action. Si la acción cambia la matrícula, mikampus manda un código de 6 dígitos por notificación push al teléfono del estudiante; pídeselo a él, porque en esta conversación nunca aparece. Sin ningún teléfono suscrito, falla y no propone nada.',
+      // Crea un ticket local y manda una push: escribe, pero no destruye nada.
+      annotations: { title: 'Proponer una acción', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       inputSchema: { payload: actionPayloadSchema },
     },
     async run({ payload }) {
@@ -214,7 +216,7 @@ export const ACTION_TOOLS = [
       if (parsed.kind !== 'sync' && !parsed.kind.startsWith('pva_')) requireScraperMutationSupport();
       const ticket = await tickets.createTicket(parsed);
       return {
-        summary: `${ticket.summary} ${ticket.requiresCode ? `Pedile a Elias el código de 6 dígitos que le llegó al teléfono (${ticket.deliveredVia.join(', ')}). Vence ${ticket.expiresAt}.` : 'Confirmá con confirm_action.'}`,
+        summary: `${ticket.summary} ${ticket.requiresCode ? `Pídele al estudiante el código de 6 dígitos que le llegó al teléfono (${ticket.deliveredVia.join(', ')}). Vence ${ticket.expiresAt}.` : 'Confirma con confirm_action.'}`,
         payload: ticket,
       };
     },
@@ -224,10 +226,17 @@ export const ACTION_TOOLS = [
     config: {
       title: 'Confirmar y ejecutar una acción',
       description:
-        'Ejecuta un ticket pendiente. Las acciones que cambian matrícula exigen el código de 6 dígitos que le llegó por push al teléfono de Elias; el ticket es de un solo uso y tres códigos errados lo cancelan. Cada intento errado queda registrado en el audit log de mikampus.',
+        'Ejecuta en el portal un ticket pendiente de propose_action. Las acciones que cambian la matrícula exigen el código de 6 dígitos que le llegó al estudiante por push; el ticket es de un solo uso, vence a los tres minutos y tres códigos errados lo cancelan. Lo ejecutado no se deshace desde aquí, y cada intento errado queda en el registro de auditoría de mikampus.',
+      annotations: {
+        title: 'Confirmar y ejecutar una acción',
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
       inputSchema: {
-        ticketId: z.string(),
-        code: z.string().optional().describe('Los 6 dígitos que mikampus le mandó por push a Elias'),
+        ticketId: z.string().describe('El ticketId que devolvió propose_action'),
+        code: z.string().optional().describe('Los 6 dígitos que mikampus le mandó por push al estudiante'),
       },
     },
     async run({ ticketId, code }) {
@@ -246,8 +255,16 @@ export const ACTION_TOOLS = [
     name: 'cancel_action',
     config: {
       title: 'Cancelar una acción propuesta',
-      description: 'Descarta un ticket pendiente sin ejecutarlo.',
-      inputSchema: { ticketId: z.string() },
+      description:
+        'Descarta un ticket pendiente sin ejecutarlo. Úsala cuando el estudiante no confirma o cambia de idea; un ticket sin confirmar también vence solo a los tres minutos.',
+      annotations: {
+        title: 'Cancelar una acción propuesta',
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+      inputSchema: { ticketId: z.string().describe('El ticketId que devolvió propose_action') },
     },
     async run({ ticketId }) {
       const ticket = tickets.cancelTicket(ticketId);
@@ -258,8 +275,17 @@ export const ACTION_TOOLS = [
     name: 'list_pending_actions',
     config: {
       title: 'Acciones propuestas sin resolver',
-      description: 'Lista los tickets sin resolver con su resumen y cuándo vencen. Un ticket vive tres minutos.',
+      description:
+        'Lista los tickets propuestos que siguen sin confirmar ni cancelar, con su resumen y cuándo vencen. Úsala para retomar una confirmación o antes de proponer otra acción; un ticket vive tres minutos, así que una lista vacía puede ser uno que ya venció.',
+      annotations: {
+        title: 'Acciones propuestas sin resolver',
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       inputSchema: {},
+      outputSchema: z.object({ pending: z.array(z.object({}).passthrough()) }),
     },
     async run() {
       const pending = tickets.listPending();

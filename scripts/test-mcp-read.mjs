@@ -77,7 +77,14 @@ try {
       );
       continue;
     }
-    const serialized = JSON.stringify(sanitize(entry.run({ ...(REQUIRED_ARGS[entry.name] ?? {}), now }).payload));
+    const sanitized = sanitize(entry.run({ ...(REQUIRED_ARGS[entry.name] ?? {}), now }).payload);
+    // El cliente MCP valida structuredContent contra el outputSchema: un sobre
+    // que no cumple su contrato es un error en el cliente, no un dato.
+    if (entry.config.outputSchema) {
+      const parsed = entry.config.outputSchema.safeParse(sanitized);
+      assert.ok(parsed.success, `${entry.name} cumple su outputSchema: ${parsed.error?.message ?? ''}`);
+    }
+    const serialized = JSON.stringify(sanitized);
     assert.ok(!serialized.includes('elias.delacruz'), `${entry.name} no expone el username del portal`);
     assert.ok(!serialized.includes('portal_username'), `${entry.name} no expone la columna del username`);
   }

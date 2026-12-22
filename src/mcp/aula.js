@@ -12,7 +12,7 @@ export const PVA_TIMEZONE = 'America/Santo_Domingo';
 
 const DAY_SECONDS = 86_400;
 
-// La hora como la vive Elias. El ISO en UTC es el dato; esto es para citarlo
+// La hora como la vive el estudiante. El ISO en UTC es el dato; esto es para citarlo
 // sin que nadie haga la cuenta de la zona (y se equivoque de día a las 21:00).
 const localFormat = new Intl.DateTimeFormat('es-DO', {
   timeZone: PVA_TIMEZONE,
