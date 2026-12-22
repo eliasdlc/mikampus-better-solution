@@ -1,0 +1,37 @@
+name: Algo no funciona
+description: Una pantalla, una lectura o el MCP hacen algo distinto a lo que esperabas
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Este repo es público.** No pegues contraseñas, cookies, notas, tu matrícula ni capturas con tus datos.
+        Si es una falla de seguridad, sigue [SECURITY.md](https://github.com/eliasdlc/mikampus-better-solution/blob/main/SECURITY.md).
+  - type: textarea
+    id: paso
+    attributes:
+      label: Qué hiciste y qué pasó
+      placeholder: Abrí Notas, toqué una materia y la pantalla se quedó en blanco.
+    validations:
+      required: true
+  - type: textarea
+    id: esperabas
+    attributes:
+      label: Qué esperabas
+    validations:
+      required: true
+  - type: input
+    id: equipo
+    attributes:
+      label: Tu equipo
+      description: Sistema, versión de Node y versión de mikampus
+      placeholder: Ubuntu 24.04, Node 24.10, mikampus 0.1.0
+    validations:
+      required: true
+  - type: checkboxes
+    id: datos
+    attributes:
+      label: Antes de enviar
+      options:
+        - label: Revisé que no hay datos personales míos ni de nadie en este reporte
+          required: true

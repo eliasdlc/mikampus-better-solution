@@ -2,7 +2,8 @@
   "name": "mikampus",
   "version": "0.1.0",
   "private": false,
-  "description": "Herramienta local y single-user para operar mikampus con tu propia cuenta.",
+  "description": "Tu semestre de la PUCMM en un solo lugar: MiCampus y la PVA en un panel local, y un servidor MCP para tu agente de IA.",
+  "keywords": ["pucmm", "mcp", "peoplesoft", "campus-solutions", "moodle", "student", "adhd", "local-first"],
   "license": "MIT",
   "repository": {
     "type": "git",

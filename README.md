@@ -144,6 +144,7 @@ El detalle de qué sale de tu equipo, qué se guarda y contra qué protege está
 | Entender el código | [Cómo funciona por dentro](docs/arquitectura.md) |
 | Cambiar los permisos del MCP | [Permisos de los agentes](docs/permisos-de-agentes.md) |
 | Proponer un cambio | [Contribuir](CONTRIBUTING.md) |
+| Ver qué cambió en cada versión | [Cambios](CHANGELOG.md) |
 | Reportar una falla de seguridad | [Security policy](SECURITY.md) |
 
 ## Desarrollo
