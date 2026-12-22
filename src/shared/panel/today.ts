@@ -5,6 +5,7 @@
 // What the data does not have stays null: the first step of a task, the length
 // of a reading, the attempts of a quiz. The screen says it does not know.
 
+import { endOfDay } from './finance.ts';
 import { DAY, MINUTE, atLocalTime, daysBetween, localDayKey, localParts, startOfLocalDay, toLocalIso, type Weekday } from './time.ts';
 
 export type ClassInput = {
@@ -78,7 +79,7 @@ export type AgendaItem =
     };
 
 export type WeekItem = {
-  kind: 'due' | 'quiz' | 'rescue' | 'lost';
+  kind: 'due' | 'quiz' | 'rescue' | 'lost' | 'payment' | 'procedure';
   id: string;
   title: string;
   courseLabel: string | null;
@@ -89,6 +90,20 @@ export type WeekItem = {
   dateChanged: boolean;
   attempts: null;
   url: string | null;
+  // Only on a `payment`: the amount in integer cents with its currency.
+  amount?: { cents: number; currency: string };
+  // Only on a `procedure`: how many professor evaluations are still pending.
+  count?: number;
+};
+
+/**
+ * What the account and the professor evaluation add to the week. Each is
+ * absent until a reading of it exists: without one it simply does not appear,
+ * and nothing is guessed in its place.
+ */
+export type WeekExtras = {
+  payment?: { label: string; dueOn: string; cents: number; currency: string } | null;
+  evaluations?: { pending: number; dueAt: string | null } | null;
 };
 
 export type WeekDay = { date: string; weekday: Weekday; daysFromToday: number; items: WeekItem[] };
@@ -217,13 +232,22 @@ function weekItem(deadline: DeadlineInput, kind: WeekItem['kind'], at: number): 
   };
 }
 
+// A payment or a procedure of MiCampus: no course, no link of its own (the
+// screen says "en MiCampus"), no fixed id beyond its kind.
+function accountItem(kind: 'payment' | 'procedure', title: string, at: number): WeekItem {
+  const iso = toLocalIso(at);
+  const id = kind === 'payment' ? 'payment' : 'evaluations';
+  return { kind, id, title, courseLabel: null, at: iso, dueAt: iso, cutoffAt: null, opensAt: null, dateChanged: false, attempts: null, url: null };
+}
+
 /**
  * The 6 days after today, each with what is due, plus what can still be rescued
  * and what was lost today. Lost leaves the list the next day and is never counted.
  */
 export function weekOf(
   deadlines: readonly DeadlineInput[],
-  now: number
+  now: number,
+  extras: WeekExtras = {}
 ): { days: WeekDay[]; rescue: WeekItem[]; lost: WeekItem[] } {
   const startToday = startOfLocalDay(now);
   const days: WeekDay[] = [];
@@ -256,9 +280,33 @@ export function weekOf(
     if (day) day.items.push(item);
     else rescue.push(item);
   }
+  // The next payment and the pending evaluation sit on the day they are due.
+  // Without a reading they are absent; today and past dates are not this week.
+  const { payment, evaluations } = extras;
+  if (payment) {
+    const dueMs = endOfDay(payment.dueOn);
+    const day = dueMs === null ? undefined : byDate.get(localDayKey(dueMs));
+    if (day && dueMs !== null) {
+      day.items.push({
+        ...accountItem('payment', payment.label, dueMs),
+        amount: { cents: payment.cents, currency: payment.currency },
+      });
+    }
+  }
+  if (evaluations && evaluations.pending > 0 && evaluations.dueAt) {
+    const dueMs = Date.parse(evaluations.dueAt);
+    const day = Number.isNaN(dueMs) ? undefined : byDate.get(localDayKey(dueMs));
+    if (day) {
+      day.items.push({
+        ...accountItem('procedure', 'Evaluación profesoral', dueMs),
+        count: evaluations.pending,
+      });
+    }
+  }
+
   // In clock order; at the same minute what can still be rescued goes first,
-  // because it is the one about to be lost.
-  const urgency = (item: WeekItem) => (item.kind === 'rescue' ? 0 : 1);
+  // because it is the one about to be lost, and the account goes last.
+  const urgency = (item: WeekItem) => ({ rescue: 0, payment: 2, procedure: 3 })[item.kind as string] ?? 1;
   for (const day of days) {
     day.items.sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || urgency(a) - urgency(b) || a.id.localeCompare(b.id));
   }
