@@ -511,7 +511,7 @@ export function Builder({
               <button
                 disabled={!loadedPlanId || saveToPlan.isPending}
                 onClick={() => saveToPlan.mutate()}
-                title={loadedPlanId ? undefined : 'Elegí un plan primero'}
+                title={loadedPlanId ? undefined : 'Elige un plan primero'}
                 className="border-line hover:bg-surface-2 rounded-[var(--radius)] border px-3 py-2 text-sm disabled:opacity-50"
               >
                 {saveToPlan.isPending ? 'Guardando…' : saveToPlan.isSuccess ? <><Check className="mr-1 inline size-3.5" aria-hidden />Guardado</> : 'Guardar en plan'}

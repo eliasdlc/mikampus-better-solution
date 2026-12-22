@@ -239,7 +239,7 @@ export function EnrollmentContext({
             conoce — y prometer una verificación que no existe es peor que
             decir dónde sí está. */}
         <p className="text-muted text-xs">
-          Los prerrequisitos se revisan al armar el plan recomendado, no acá: el carrito puede traer materias que el
+          Los prerrequisitos se revisan al armar el plan recomendado, no aquí: el carrito puede traer materias que el
           plan académico no lista.
         </p>
         <button

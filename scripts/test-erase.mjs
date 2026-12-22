@@ -71,7 +71,7 @@ try {
   for (const target of preview.targets) {
     assert.ok(
       target.path.startsWith(dir + path.sep),
-      `el objetivo ${target.id} apunta fuera del temporal (${target.path}); abortá antes de borrarlo`
+      `el objetivo ${target.id} apunta fuera del temporal (${target.path}); aborta antes de borrarlo`
     );
   }
   const ids = preview.targets.map((target) => target.id);
@@ -86,7 +86,7 @@ try {
   assert.match(preview.note, /micampus/, 'aclara que la cuenta del portal no se toca');
   assert.ok(
     preview.outsideReach.some((item) => item.id === 'service-worker'),
-    'y declara lo que no puede borrar por vos en vez de prometer un borrado total'
+    'y declara lo que no puede borrar por ti en vez de prometer un borrado total'
   );
 
   // Con el agente vivo solo se pueden borrar copias y diagnósticos: la base

@@ -11,7 +11,7 @@
 if (!process.env.MIKAMPUS_DB) {
   console.error(
     'seed-catalog siembra materias INVENTADAS y solo corre contra una base desechable.\n' +
-      'Usá:  MIKAMPUS_DB=/tmp/ui.db node scripts/seed-catalog.mjs\n' +
+      'Usa:  MIKAMPUS_DB=/tmp/ui.db node scripts/seed-catalog.mjs\n' +
       'Para el catálogo real:  node scripts/sync-catalog.mjs ICC'
   );
   process.exit(1);

@@ -62,20 +62,30 @@ Two limits, known and accepted:
 
 ### Web API
 
-All three go through `auth.localRequestGuard` and `auth.authMiddleware`: the
-web session cookie on every call, the CSRF token on PUT and DELETE. A request
+They all go through `auth.localRequestGuard` and `auth.authMiddleware`: the
+web session cookie on every call, the CSRF token on PUT, POST and DELETE. A request
 that carries the agent token header is refused with 403.
 
 ```
 GET    /api/agentes/permisos
 PUT    /api/agentes/permisos/:connection/:area
 DELETE /api/agentes/permisos/:connection/:area
+DELETE /api/agentes/permisos/:connection                  # disconnect: revoke every area
+POST   /api/agentes/permisos/:connection/:area/deshacer   # undo that revoke
 ```
 
-Each answers the full list: `connections`, and per area its `key`, `kind`,
-`label`, `expires`, `tools`, a `note` when no tool uses it yet, and `grants`
-per connection with `granted`, `grantedAt`, `expiresAt` and `state`
-(`granted`, `missing`, `expired` or `unreadable`).
+Each answers the full list. `connections` carry `lastCallAt` and, for `laptop`,
+the `command` that connects a client. Each area has its `key`, `kind`, `label`,
+`expires`, `tools`, a `note` when no tool uses it yet, and `grants` per
+connection with `granted`, `grantedAt`, `expiresAt`, `state` (`granted`,
+`missing`, `expired` or `unreadable`), `acts` (whether a tool uses it today),
+`usedAt`, `usedToday` and `refusedAt`. `phones` counts the devices that can
+receive the code of a write.
+
+An undo writes back the grant that was revoked, with its old expiry and never a
+new 7 days. It answers 409 when that revoke is no longer the last thing that
+happened to the grant, when the grant expired meanwhile, or after mikampus
+restarts, because the revoked row is kept only in memory.
 
 ### CLI
 

@@ -109,7 +109,7 @@ async function main() {
     const links = sharePointLinks(await get(pageUrl));
     if (links.length === 0) {
       throw new Error(
-        `No hay enlaces de SharePoint en ${pageUrl}. La página cambió de forma: revisá a mano dónde quedó el pénsum.`
+        `No hay enlaces de SharePoint en ${pageUrl}. La página cambió de forma: revisa a mano dónde quedó el pénsum.`
       );
     }
     console.log(`  ${links.length} enlace(s) candidatos`);

@@ -98,6 +98,8 @@ Task branches from `dev`, PRs into `dev`, a release is `dev` into `main`. CI (`C
 - Database and migrations: `src/db.js`, `src/migrations.js`, test `scripts/test-migrations.mjs`
 - MCP server and tools: `src/mcp/`, tests `scripts/test-mcp-*.mjs`
 - Write lane: `src/writeLane.js`, `src/mcp/write.js`, test `scripts/test-mcp-write.mjs`
+- Enrolling and dropping, only from a review the student confirms: `src/enrollmentReview.js`, `src/enrollments.js`, `src/peoplesoft/{enroll,dropClass,finalStep}.js`, tests `scripts/test-enroll*.mjs`
+- Agent permissions and their record: `src/permissions.js`, `src/permissionsApi.js`, `src/agentLog.js` (`docs/permisos-de-agentes.md`)
 - Shared domain logic (TypeScript): `src/shared/`, run through `npm run typecheck` and the tests that import it
 - Web API: `src/server.js`; web UI: `web/src/`
 - CLI: `bin/mikampus.mjs`, `src/cli.js`, `src/cliCommands.js`

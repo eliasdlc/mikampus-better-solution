@@ -3,7 +3,7 @@ import { QuietButton, SecondaryKey } from '../../ui/Keys.tsx';
 import { ListCard, Section } from '../avisos/parts.tsx';
 import { Outcome } from '../pieces.tsx';
 import type { ConnectionKey, Permissions } from './api.ts';
-import { AgentGlyph } from './glyphs.tsx';
+import { Icon } from '../../ui/Icon.tsx';
 import { areaRows, connectionState, revokedKey, unbroken, type AreaRow } from './rules.ts';
 import { keyId, type useAgents } from './useAgents.ts';
 
@@ -23,7 +23,7 @@ function Row({ row, connection, agents }: { row: AreaRow; connection: Connection
   return (
     <li className="py-2.5">
       <div className="grid min-h-10 grid-cols-[20px_minmax(0,1fr)_auto] items-center gap-x-3">
-        <AgentGlyph
+        <Icon
           name={row.state !== 'granted' ? 'nunca' : row.kind === 'write' ? 'editar' : 'leer'}
           className="text-pv-body mt-px self-start"
         />

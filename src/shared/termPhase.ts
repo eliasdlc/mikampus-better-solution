@@ -394,7 +394,7 @@ function gatedCapabilities(at: (id: TermEventId) => EventWindow): Record<GatedCa
     // mikampus no ejecuta un retiro total (es presencial): esta capacidad
     // gobierna una tarjeta informativa con la fecha límite, nunca un botón.
     'retiro-total': windowState(at('retiro-total'), {
-      future: (date) => `El retiro total abre el ${date}. Se hace en secretaría, no desde acá.`,
+      future: (date) => `El retiro total abre el ${date}. Se hace en secretaría, no desde aquí.`,
       expired: (date) => `El plazo de retiro total de este ciclo venció el ${date}.`,
       unknown: 'No sé hasta cuándo se puede retirar el ciclo completo. Carga esa fecha del calendario académico.',
     }),

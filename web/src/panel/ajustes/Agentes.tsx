@@ -6,7 +6,7 @@ import { OfflineState, PartialFailure } from '../ui/States.tsx';
 import type { ConnectionKey, Permissions } from './agentes/api.ts';
 import { Areas } from './agentes/Areas.tsx';
 import { ConnectSheet, ConnectionPicker, Connections, FirstConnection } from './agentes/Connections.tsx';
-import { AgentGlyph } from './agentes/glyphs.tsx';
+import { Icon } from '../ui/Icon.tsx';
 import { Log, useAgentLog } from './agentes/Log.tsx';
 import { firstConnection, moment, writingLine } from './agentes/rules.ts';
 import { useAgents } from './agentes/useAgents.ts';
@@ -105,14 +105,14 @@ function YouDecide({ data, connection }: { data: Permissions | undefined; connec
       </h2>
       <ul className="m-0 flex list-none flex-col gap-2 p-0 text-[15px] leading-[22px]">
         <li className="grid grid-cols-[20px_minmax(0,1fr)] gap-x-2.5">
-          <AgentGlyph name="editar" className="mt-px" />
+          <Icon name="editar" className="mt-px" />
           <span className="text-pv-body">
             <strong className="text-pv-ink font-semibold">Entregar, inscribir o dar de baja:</strong> un agente lo prepara y tú lo confirmas, uno
             por uno.
           </span>
         </li>
         <li className="grid grid-cols-[20px_minmax(0,1fr)] gap-x-2.5">
-          <AgentGlyph name="nunca" className="mt-px" />
+          <Icon name="nunca" className="mt-px" />
           <span className="text-pv-body">
             <strong className="text-pv-ink font-semibold">Nunca:</strong> pagar, enviar correos o darse permisos.
           </span>

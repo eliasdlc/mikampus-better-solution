@@ -35,7 +35,7 @@ assert.match(discrepa.explanation, /3\.100/, 'y muestra las dos cifras');
 assert.equal(reconcileGpa(null, mio).status, 'unknown');
 assert.equal(reconcileGpa(oficial, null).status, 'unknown');
 assert.equal(reconcileGpa(oficial, { gradePoints: 0, unitsTowardGpa: 0 }).status, 'unknown');
-assert.match(reconcileGpa(null, mio).explanation, /Actualizá tus notas/);
+assert.match(reconcileGpa(null, mio).explanation, /Actualiza tus notas/);
 
 // ── Créditos en curso: el bug que inflaba el mejor caso ────────────────────
 const cursando = [

@@ -930,7 +930,7 @@ function pvaSearch({ query, limit, now }) {
   if (!corpus.indexed) {
     unknown.push({
       kind: 'pva_indice_vacio',
-      reason: 'No hay ningún material indexado todavía: una búsqueda sin resultados acá no significa que el tema no esté en tus materiales.',
+      reason: 'No hay ningún material indexado todavía: una búsqueda sin resultados aquí no significa que el tema no esté en tus materiales.',
     });
   }
 
@@ -1023,7 +1023,7 @@ function pvaFile({ fileId, query, course, offset, maxChars, now }) {
   if (target.extractor == null) {
     unknown.push({
       kind: 'pva_material_sin_bajar',
-      reason: 'La PVA declara este material pero todavía no se descargó: no hay contenido que leer, y que esté vacío acá no dice nada de lo que tiene adentro.',
+      reason: 'La PVA declara este material pero todavía no se descargó: no hay contenido que leer, y que esté vacío aquí no dice nada de lo que tiene adentro.',
     });
   } else if (!chars) {
     unknown.push({ kind: 'pva_material_sin_texto', reason: extractorReason(target.extractor) });
@@ -1228,7 +1228,7 @@ function pvaDue({ days, term, now }) {
     data: { horizonDays: days, term: scope.term, items },
     summary: items.length
       ? `${items.length} fecha(s) en ${days} día(s) (${scope.label}), ${pendientes.length} sin entregar.`
-      : `Nada vence en los próximos ${days} día(s) (${scope.label}), según lo último que se leyó del aula. Lo vencido sin entregar no sale acá: está en get_pending.`,
+      : `Nada vence en los próximos ${days} día(s) (${scope.label}), según lo último que se leyó del aula. Lo vencido sin entregar no sale aquí: está en get_pending.`,
     freshness: read.freshnessFor(['pvaCalendar', 'pvaAssignments', 'pvaSubmissions'], { now: now.getTime() }),
     warnings,
     unknown,

@@ -61,7 +61,7 @@ export function AulaEscondidas() {
           Aula
         </Link>
         <h1 className="font-display mt-1 text-2xl leading-tight font-semibold">Escondidas</h1>
-        <p className="text-muted text-sm">Su material sigue acá: se abre, se busca y se baja igual.</p>
+        <p className="text-muted text-sm">Su material sigue aquí: se abre, se busca y se baja igual.</p>
       </header>
 
       {isPending ? (

@@ -7,7 +7,7 @@ import { PartialFailure } from '../../ui/States.tsx';
 import { ListCard, Section } from '../avisos/parts.tsx';
 import { Outcome } from '../pieces.tsx';
 import { LOG_KEY, fetchLog, type ConnectionKey, type LogEntry, type Permissions } from './api.ts';
-import { AgentGlyph, type AgentGlyphName } from './glyphs.tsx';
+import { Icon, type IconName } from '../../ui/Icon.tsx';
 import { CONNECTION_PLACES, askedFor, moment, timesLine, unbroken } from './rules.ts';
 
 // "Lo que hizo": the record of the agents, in the sentences the server wrote.
@@ -29,7 +29,7 @@ export function useAgentLog() {
 
 const WRITES = new Set<string>(AREAS.filter((area) => area.kind === 'write').map((area) => area.key));
 
-function glyphOf(entry: LogEntry): AgentGlyphName {
+function glyphOf(entry: LogEntry): IconName {
   if (entry.refused || entry.what === 'revoked' || entry.what === 'expired') return 'nunca';
   return entry.what === 'write' || (entry.area && WRITES.has(entry.area)) ? 'editar' : 'leer';
 }
@@ -66,7 +66,7 @@ export function Log({
         <ListCard>
           {entries.map((entry) => (
             <li key={entry.id} className="grid grid-cols-[20px_minmax(0,1fr)] gap-x-3 py-3">
-              <AgentGlyph name={glyphOf(entry)} className="text-pv-body mt-px" />
+              <Icon name={glyphOf(entry)} className="text-pv-body mt-px" />
               <div className="min-w-0">
                 <p className="m-0 text-[15px] leading-[22px] break-words">
                   {entry.refused ? <strong className="font-semibold">{entry.sentence}</strong> : entry.sentence}

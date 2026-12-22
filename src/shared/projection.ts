@@ -65,7 +65,7 @@ export function reconcileGpa(official: OfficialTotals | null, reconstructed: Gpa
       precision: OFFICIAL_PRECISION,
       explanation:
         theirs === null
-          ? 'Todavía no leímos el acumulado que publica PeopleSoft. Actualizá tus notas para poder proyectar.'
+          ? 'Todavía no leímos el acumulado que publica PeopleSoft. Actualiza tus notas para poder proyectar.'
           : 'Todavía no hay materias calificadas suficientes para reconstruir tu acumulado.',
     };
   }

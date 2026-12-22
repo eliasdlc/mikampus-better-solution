@@ -24,7 +24,7 @@ const schemaCache = new Map();
 
 export function openReadOnlyDatabase(file = dataPaths().db) {
   if (!fs.existsSync(file)) {
-    const error = new Error(`No encontré la base de mikampus en ${file}. Arrancá mikampus al menos una vez.`);
+    const error = new Error(`No encontré la base de mikampus en ${file}. Abre mikampus al menos una vez.`);
     error.code = 'MIKAMPUS_DB_MISSING';
     throw error;
   }
@@ -64,7 +64,7 @@ export function assertSchemaReadable() {
   const found = readDb().prepare('PRAGMA user_version').get().user_version;
   if (found > SCHEMA_VERSION) {
     throw new Error(
-      `La base está en esquema ${found} y este mikampus-mcp entiende hasta ${SCHEMA_VERSION}. Actualizá mikampus.`
+      `La base está en esquema ${found} y este mikampus-mcp entiende hasta ${SCHEMA_VERSION}. Actualiza mikampus.`
     );
   }
   return found;

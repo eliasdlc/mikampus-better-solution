@@ -54,7 +54,7 @@ abre con la respuesta.
   </tr>
   <tr>
     <td><b>Carrera.</b> Qué te falta y qué abre cada materia.</td>
-    <td><b>Inscripción.</b> Armas el plan antes de que abra tu turno.</td>
+    <td><b>Inscripción.</b> Armas el plan antes de tu turno; cuando abre, ves qué cambia y confirmas.</td>
   </tr>
 </table>
 

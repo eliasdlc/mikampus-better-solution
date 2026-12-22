@@ -96,7 +96,7 @@ export function Aula() {
           <p className="text-muted mx-auto mt-1 max-w-md text-sm">
             {data.pvaReason === 'misma-clave-rechazada'
               ? 'La PVA rechazó la contraseña con la que entras al portal, así que la suya es distinta. No se reintenta sola para no acercar un bloqueo por intentos: pon la de la PVA en el archivo de credencial, o cámbiala allá para que sean la misma y cierra sesión para que mikampus vuelva a probar.'
-              : 'La próxima vez que inicies sesión, mikampus la vincula con la misma contraseña del portal. Si la PVA la rechaza, te lo dice acá.'}
+              : 'La próxima vez que inicies sesión, mikampus la vincula con la misma contraseña del portal. Si la PVA la rechaza, te lo dice aquí.'}
           </p>
         </div>
       ) : (

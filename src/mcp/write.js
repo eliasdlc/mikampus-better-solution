@@ -40,7 +40,7 @@ function agentToken() {
 export async function callLane(route, body, { connection, method = 'POST', fetchImpl = fetch } = {}) {
   const state = agentState();
   if (!state.running || !state.port) {
-    throw new Error('El agente de mikampus no está corriendo, así que no se ejecutó nada. Arrancá mikampus.service.');
+    throw new Error('El agente de mikampus no está corriendo, así que no se ejecutó nada. Abre mikampus.service.');
   }
   const response = await fetchImpl(`http://127.0.0.1:${state.port}/api/agente${route}`, {
     method,

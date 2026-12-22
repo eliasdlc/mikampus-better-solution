@@ -803,7 +803,7 @@ app.get('/api/term-events', (req, res) => {
 app.put('/api/term-events', (req, res) => {
   try {
     const term = req.body?.term ? String(req.body.term) : null;
-    if (!term) throw new Error('Elegí el ciclo al que pertenece el calendario');
+    if (!term) throw new Error('Elige el ciclo al que pertenece el calendario');
     if (!Array.isArray(req.body?.events)) throw new Error('El calendario viaja como una lista de eventos');
     saveTermEvents(req.userId, term, req.body.events);
     res.json(termPhase(req.userId, { term }));
@@ -1157,7 +1157,7 @@ app.get('/api/profile', (req, res) => {
 // reordenar nada.
 app.patch('/api/profile', (req, res) => {
   try {
-    if (!('homeCampus' in (req.body ?? {}))) throw new Error('Mandá homeCampus para actualizar el perfil');
+    if (!('homeCampus' in (req.body ?? {}))) throw new Error('Manda homeCampus para actualizar el perfil');
     setHomeCampus(req.userId, req.body.homeCampus ?? null);
     res.json({ profile: readProfile(req.userId), syncedAt: lastSync('advisement', { userId: req.userId }) });
   } catch (err) {
