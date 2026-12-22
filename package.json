@@ -62,6 +62,7 @@
     "dev": "vite",
     "build": "vite build",
     "panel:shots": "vite build --logLevel error && node scripts/panel-shots.mjs",
+    "docs:images": "vite build --logLevel error && node scripts/docs-images.mjs",
     "preview": "vite preview",
     "start": "node src/launcher.js",
     "mikampus": "node src/launcher.js cli",
