@@ -1,29 +1,39 @@
 import { Routes, Route, Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Layout } from './components/Layout.tsx';
-import { Dashboard } from './routes/Dashboard.tsx';
-import { Horario } from './routes/Horario.tsx';
-import { Aula } from './routes/Aula.tsx';
-import { AulaEscondidas } from './routes/AulaEscondidas.tsx';
-import { AulaMateria } from './routes/AulaMateria.tsx';
-import { Inscripcion } from './routes/Inscripcion.tsx';
-import { Ciclo } from './routes/Ciclo.tsx';
-import { Academico } from './routes/Academico.tsx';
-import { Trayectoria } from './routes/Trayectoria.tsx';
-import { Ajustes } from './routes/Ajustes.tsx';
 import { Landing } from './routes/Landing.tsx';
 import { Login } from './routes/Login.tsx';
 import { Docs } from './routes/Docs.tsx';
 import { Onboarding } from './routes/Onboarding.tsx';
 import { useAuth } from './lib/auth.tsx';
 import { fetchOnboarding } from './lib/api.ts';
-import { legacyPlanTarget } from './lib/legacyRoutes.ts';
+import { legacyPlanTarget, legacyRouteTarget } from './lib/legacyRoutes.ts';
+import { Ahora } from './panel/routes/Ahora.tsx';
+import { Hoy, HoyAula, HoyAulaEscondidas } from './panel/routes/Hoy.tsx';
+import { Notas } from './panel/routes/Notas.tsx';
+import { NotasCurso } from './panel/routes/NotasCurso.tsx';
+import { Carrera } from './panel/routes/Carrera.tsx';
+import { Dinero } from './panel/routes/Dinero.tsx';
+import { Inscripcion, InscripcionCiclo } from './panel/routes/Inscripcion.tsx';
+import { Tramites } from './panel/routes/Tramites.tsx';
+import { Cambios } from './panel/routes/Cambios.tsx';
+import { Ajustes } from './panel/routes/Ajustes.tsx';
+import { Piezas } from './panel/routes/Piezas.tsx';
 
 // El mapeo vive en lib/legacyRoutes.ts para poder probarlo sin montar router.
 function LegacyPlanRedirect() {
   const { pathname } = useLocation();
   const [params] = useSearchParams();
   return <Navigate to={legacyPlanTarget(pathname, params)} replace />;
+}
+
+// Lo que no es una dirección del Panel: si era una pantalla vieja (/horario,
+// /aula/12, /academico...) se manda a su casa nueva con su query; si no, al
+// inicio. Un bookmark viejo no puede caer en un 404.
+function LegacyOrHome() {
+  const { pathname } = useLocation();
+  const [params] = useSearchParams();
+  return <Navigate to={legacyRouteTarget(pathname, params) ?? '/'} replace />;
 }
 
 export function App() {
@@ -36,7 +46,7 @@ export function App() {
     !authenticated && onboarding.data != null && ['mode', 'prerequisites', 'browser'].includes(onboarding.data.step);
 
   if (loading || (!authenticated && onboarding.isLoading)) {
-    return <main className="text-muted flex min-h-full items-center justify-center text-sm">Abriendo mikampus…</main>;
+    return <main className="text-pv-mute flex min-h-full items-center justify-center text-sm">Abriendo mikampus…</main>;
   }
 
   if (needsSetup) {
@@ -69,7 +79,29 @@ export function App() {
         element={
           <Layout>
             <Routes>
-              <Route path="/" element={<Dashboard />} />
+              {/* El mapa del Panel (DESIGN.md): cuatro destinos y páginas
+                  empujadas. Cada ruta es un archivo en panel/routes/ que por
+                  ahora pinta la pantalla vieja que la cubre, o dice que no
+                  está lista. */}
+              <Route path="/" element={<Ahora />} />
+              <Route path="/hoy" element={<Hoy />} />
+              {/* El Aula dejó de ser un destino: es una página empujada de Hoy.
+                  "escondidas" va antes de cualquier :id. */}
+              <Route path="/hoy/aula" element={<HoyAula />} />
+              <Route path="/hoy/aula/escondidas" element={<HoyAulaEscondidas />} />
+              <Route path="/notas" element={<Notas />} />
+              <Route path="/notas/:courseId" element={<NotasCurso />} />
+              <Route path="/carrera" element={<Carrera />} />
+              <Route path="/dinero" element={<Dinero />} />
+              <Route path="/inscripcion" element={<Inscripcion />} />
+              <Route path="/inscripcion/ciclo" element={<InscripcionCiclo />} />
+              <Route path="/tramites" element={<Tramites />} />
+              <Route path="/cambios" element={<Cambios />} />
+              <Route path="/ajustes/*" element={<Ajustes />} />
+              {/* Todas las piezas del Panel en una página, para mirarlas. No
+                  está en la navegación. */}
+              <Route path="/piezas" element={<Piezas />} />
+
               {/* Planear se fusionó dentro del workspace de Inscripción (P2).
                   Los redirects conservan el plan abierto y mandan a la etapa
                   equivalente: un bookmark viejo no puede caer en un 404. */}
@@ -82,19 +114,9 @@ export function App() {
                   modificación, "Armar el ciclo" te llevaba a un ciclo con cinco
                   materias publicadas. */}
               <Route path="/mesa" element={<LegacyPlanRedirect />} />
-              <Route path="/buscar" element={<Navigate to="/" replace />} />
-              <Route path="/horario" element={<Horario />} />
-              <Route path="/aula" element={<Aula />} />
-              {/* Antes que la de :courseId, o "escondidas" se lee como un id. */}
-              <Route path="/aula/escondidas" element={<AulaEscondidas />} />
-              <Route path="/aula/:courseId" element={<AulaMateria />} />
-              <Route path="/inscripcion" element={<Inscripcion />} />
-              <Route path="/ciclo" element={<Ciclo />} />
-              <Route path="/trayectoria" element={<Trayectoria />} />
-              <Route path="/academico" element={<Academico />} />
-              <Route path="/holds" element={<Navigate to="/" replace />} />
-              <Route path="/ajustes" element={<Ajustes />} />
-              <Route path="*" element={<Navigate to="/" replace />} />
+              {/* /horario, /aula, /academico, /trayectoria, /ciclo y /holds
+                  tienen casa nueva (lib/legacyRoutes.ts); el resto, al inicio. */}
+              <Route path="*" element={<LegacyOrHome />} />
             </Routes>
           </Layout>
         }
