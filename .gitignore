@@ -1,7 +1,24 @@
 node_modules/
 .env
 .env.hosted
+.env.*
+!.env.example
+credenciales.env
+# Bases locales, sesiones del navegador, llaves y capturas de red: datos de
+# una persona real que nunca son fixture.
+*.db
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+storageState*.json
+teams-state.json
+*.pem
+*.key
+*.har
 *.log
 screenshots/
 data/
 public/dist/
+/build/
+/dist/
+/release/

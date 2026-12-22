@@ -1,132 +1,176 @@
-# mikampus
+<h1 align="center">mikampus</h1>
 
-Plataforma local que reemplaza el día a día de micampus.pucmm.edu.do: buscar materias, armar horario, planificar ciclos, inscribirse y ver notas/avance, desde una interfaz propia rápida. PeopleSoft queda como backend invisible al que se le hace scraping vía Playwright. El plan completo está en [`PLAN.md`](./PLAN.md).
+<p align="center">
+  Tu semestre en un solo lugar, en tu propia computadora.<br/>
+  Junta MiCampus y la PVA de la PUCMM en un panel claro, y se lo presta a tu agente de IA.
+</p>
 
-Hoy funciona:
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/portada-oscuro.webp">
+    <img src="docs/images/portada-claro.webp" width="100%" alt="La pantalla Ahora de mikampus en la computadora y en el teléfono: la tarea que toca, cuánto falta para que venza y un botón para empezar">
+  </picture>
+</p>
 
-1. **Buscar materias** — un input, resultados instantáneos del catálogo cacheado (índice MiniSearch en el cliente, insensible a acentos).
-2. **Carrito e inscripción** — carrito en vivo, hora fija de pre-matrícula, watcher de cupos e inscripción manual.
-3. **Actividad en vivo** — cada operación Playwright reporta su progreso por SSE.
+<p align="center">
+  <a href="#instalar">Instalar</a>,
+  <a href="#qué-resuelve">qué resuelve</a>,
+  <a href="#tu-agente-de-ia">tu agente de IA</a>,
+  <a href="#privacidad-y-límites">privacidad y límites</a>,
+  <a href="#documentación">documentación</a>
+</p>
 
-Todo corre sobre una única sesión de Playwright (headless) que el backend mantiene y re-loguea sola si expira. Los datos estables (catálogo) viven en SQLite y se sirven desde disco; solo lo volátil (cupos, carrito) va en vivo.
+mikampus es gratis y de código abierto. Corre en tu equipo, con tu cuenta, y no le
+manda tus datos a nadie. **No está afiliado a la PUCMM ni respaldado por ella.**
 
-## Setup
+> Las capturas son de una estudiante inventada. En este repo no hay datos de nadie.
 
-```bash
-npm install
-npm run install-browsers   # descarga Chromium para Playwright
-cp .env.example .env       # completa PUCMM_USERNAME y PUCMM_PASSWORD
-npm run build              # compila la SPA (web/ → public/dist)
-npm start                  # levanta mikampus en http://localhost:4173
-```
+## Qué resuelve
 
-## Piloto hosted
+Las plataformas de la universidad guardan todo, pero te toca a ti buscarlo. mikampus
+abre con la respuesta.
 
-El despliegue hosted usa Docker Compose: Caddy termina HTTPS y mikampus maneja
-el login de cada estudiante; la app y SQLite quedan detrás de él en un volumen
-Docker. Copiá `.env.hosted.example` a `.env.hosted`, configurá el dominio,
-allowlist, credenciales operativas y luego corré `docker compose up -d --build`.
-Litestream se activa solo después de crear un bucket privado y sus credenciales;
-la configuración cifra la réplica y retiene 72 horas. El procedimiento operativo
-vive en `docs/deploy-digitalocean.md`; el gate y ensayo previos a invitar
-compañeros están en [`docs/launch.md`](./docs/launch.md).
+| Pregunta | Dónde | Qué te da |
+| --- | --- | --- |
+| ¿Qué hago ya? | **Ahora** | Una sola cosa: la tarea que toca, cuánto falta y un botón para empezar |
+| ¿Qué me queda hoy? | **Hoy** | Tus clases con su aula, lo que vence y las tarjetas que tú eliges |
+| ¿Voy bien? | **Notas** | Lo que llevas en cada materia y cuánto necesitas en lo que falta |
+| ¿Cuánto me falta? | **Carrera** | Tu avance oficial y qué materia abre a cuáles |
+| ¿Cuándo me toca y qué tomo? | **Inscripción** | Materia por materia, la sección que cabe en tu horario y qué cambió desde ayer |
+| ¿Qué movió la universidad? | **Cambios** | El aula, la fecha o la nota que cambió, con el antes y el después |
 
-Abrí `http://localhost:4173`. Para desarrollar el frontend con hot-reload: `npm run dev` (Vite en :5173 con proxy de `/api` al backend en :4173, que debe estar corriendo con `npm start`).
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/hoy.webp" alt="Hoy: las clases del día, lo que vence y las tarjetas"></td>
+    <td width="50%"><img src="docs/images/notas.webp" alt="Notas: lo que llevas en cada materia"></td>
+  </tr>
+  <tr>
+    <td><b>Hoy.</b> El día completo en una página.</td>
+    <td><b>Notas.</b> Lo ganado, lo perdido y lo que falta.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/carrera.webp" alt="Carrera: el avance del pénsum"></td>
+    <td><img src="docs/images/inscripcion.webp" alt="Inscripción: las secciones que caben en tu horario"></td>
+  </tr>
+  <tr>
+    <td><b>Carrera.</b> Qué te falta y qué abre cada materia.</td>
+    <td><b>Inscripción.</b> Armas el plan antes de tu turno; cuando abre, ves qué cambia y confirmas.</td>
+  </tr>
+</table>
 
-### Desde el teléfono
+Está pensado para quien se pierde con diez pestañas abiertas: una acción principal por
+pantalla, un resumen al día en vez de una notificación por cada cosa, y nada en rojo
+salvo lo que no se puede deshacer.
 
-`HOST=0.0.0.0 npm start` lo abre a tu red local e imprime la URL a tipear en el teléfono (`http://192.168.x.x:4173`). Tus credenciales no salen de tu máquina — el `.env` y la sesión de Playwright siguen acá— **pero la app queda al alcance de todo el WiFi y no tiene login**: quien la abra usa tu sesión del portal y puede inscribir o dar de baja en tu nombre. En tu casa es razonable; en el WiFi de la universidad, no. Por eso el default es solo `localhost`.
+## Instalar
 
-En localhost, mikampus se instala como PWA (manifest + service worker: abre standalone y el shell sobrevive sin red). Por LAN plana no: `http://192.168.x.x` no es contexto seguro y el navegador no registra service workers ahí, así que desde el teléfono es una web normal — funciona igual, pero sin instalar. El service worker cachea el shell y **nunca** `/api`: los datos vienen con su `syncedAt` y un cache invisible sin fecha te mostraría el horario de ayer diciendo "actualizado hace instantes".
-
-Para que la búsqueda tenga contra qué buscar, llená el catálogo desde el portal: `node scripts/sync-catalog.mjs ICC` (ver [De dónde sale el nombre de cada materia](#de-dónde-sale-el-nombre-de-cada-materia)). Tarda unos minutos por subject y solo hace falta una vez por término. `scripts/seed-catalog.mjs` siembra 4 materias **inventadas** y es solo para probar la UI sin portal — no lo corras contra la base real.
-
-## Stack
-
-- **Backend** — Node + Express, Playwright para el scraping, `node:sqlite` (built-in, sin compilación nativa) para el catálogo y los planes en `data/mikampus.db`.
-- **Frontend** — Vite + React + TypeScript + Tailwind v4, TanStack Query (stale-while-revalidate), React Router, MiniSearch. SPA en `web/`, build servido por el mismo Express.
-- **Contratos** — Zod en `src/shared/schemas.ts`, importado tal cual por backend (TS nativo de Node) y frontend: todo output de scraper se valida en el borde.
-
-## Verificación (gate de cada fase)
-
-```bash
-npm test                                         # parsers + DB + grid + ICS, sin tocar el portal
-npm run build && node scripts/check-budget.mjs   # bundle inicial < 250KB gz
-node scripts/bench-search.mjs                    # keystroke → resultados < 16ms
-npm run smoke                                    # screenshots a 390/768/1440px + falla si hay desborde horizontal
-```
-
-La validación que precede al deploy hosted está documentada en
-[`docs/phase-0-validation.md`](./docs/phase-0-validation.md). El comando
-`npm run validate:hosted-portal` hace un dry-run; la prueba real de logins
-desde el Droplet de DigitalOcean requiere la confirmación explícita indicada en
-ese documento.
-
-`npm test` corre los parsers contra HTML real volcado del portal y guardado en
-`fixtures/` (sin tokens ni datos personales — ver `scripts/make-fixture.mjs`).
-Es la red de los selectores: PeopleSoft cambia IDs entre parches y esto falla
-antes que un barrido en vivo. Para regenerar un fixture:
-
-```bash
-npm run recon:catalog                            # RECON_PREFIX=ICC3 acota la búsqueda
-npm run recon:schedule
-node scripts/make-fixture.mjs screenshots/recon-schedule-list.html
-```
-
-## Cómo funciona por dentro
-
-- `src/login.js` — login contra el signon real de PUCMM.
-- `src/session.js` — una sola sesión compartida, en fila (nunca dos acciones de Playwright en paralelo), con reintento de login si expira.
-- `src/peoplesoft/cart.js` — lee el carrito y el estado (Open/Closed/Wait List) de cada materia.
-- `src/peoplesoft/enroll.js` — corre el asistente de inscripción (Step 1→2→3) sobre todo el carrito y reporta éxito/error por materia.
-- `src/peoplesoft/classSearch.js` — busca clases por término/carrera/código y las agrega al carrito, incluyendo los pasos intermedios que PeopleSoft pida (sección relacionada, preferencias de inscripción).
-- `src/scheduler.js` — programación a hora fija + watcher periódico, con notificaciones de escritorio (`notify-send`).
-- `src/peoplesoft/catalog.js` — lee/escribe el catálogo en SQLite y barre el class search de un término. `GET /api/catalog` lo sirve cacheado con ETag. El portal corta en 50 secciones por búsqueda y no pagina, así que el barrido trocea por prefijo de `catalog_nbr` y subdivide cuando un trozo excede.
-- `src/peoplesoft/mySchedule.js` — horario inscrito. `GET /api/my-schedule` lo sirve desde SQLite (no dispara scraping); el refresh en vivo es `POST /api/my-schedule/sync`. Ojo: `/api/schedule` es otra cosa, el scheduler de inscripción.
-- `src/db.js` — SQLite (`node:sqlite`): catálogo, secciones, snapshots de cupo, inscripciones, planes, notas, holds y `sync_log`.
-- `src/server.js` — API REST, SSE de actividad en vivo, y sirve la SPA compilada (`public/dist`) con fallback de ruteo.
-- `web/` — la SPA React (rutas, componentes transversales `CourseChip`/`SeatBadge`/`StalenessTag`/`LiveOpBanner`/`WeeklyGrid`, sistema de diseño).
-
-### De dónde sale el nombre de cada materia
-
-El catálogo son **dos pantallas del portal**, y ninguna alcanza sola:
-
-- **Class Search** da secciones, horarios y cupos, pero no el título: su header
-  viene como `ICC     ICC321 - ` con el título vacío.
-- **Browse Course Catalog** (`SSS_BROWSE_CATLG`, la pestaña hermana en la misma
-  carpeta) da lo contrario: la lista de subjects y el título de cada materia
-  (`ICC223` → "Bases de Datos"), sin secciones. No tiene el límite de 50 porque
-  lista materias, no secciones.
-
-Las dos escriben en `courses` y se unen por el **código canónico** (`ICC-223`).
-Que ese código salga idéntico de las dos es lo único que hace que el join
-funcione, así que la regla vive en un solo lugar, `src/shared/courseCode.ts`, y
-no dentro de cada parser. No es trivial, porque el catálogo real de PUCMM trae:
-
-| Código    | Qué es                          | Trampa                                              |
-|-----------|---------------------------------|-----------------------------------------------------|
-| `ICC223`  | Bases de Datos                  | el caso normal: el subject va pegado al número      |
-| `ICCE01`  | Electiva de ICC                 | el "número" lleva letras                            |
-| `ITE326`  | Introducción Sistemas Digitales | aparece listado bajo ICC, pero es de ITE            |
-| `1ITE326` | Lab. ITE-326                    | el dígito de delante es **otra materia**, no una variante |
-
-De ahí que el subject se derive del código y nunca del grupo donde apareció, y
-que el dígito de prefijo se conserve: quitarlo fusionaba el lab con su teoría.
-
-La otra regla que sostiene esto: **un barrido de catálogo nunca puede pisar un
-título real con un placeholder** (`scripts/test-catalog-db.mjs`). Si el título
-todavía no llegó, el código hace de título y la materia igual es buscable.
-
-Para llenar el catálogo:
+Necesitas [Node 24 o superior](https://nodejs.org) y tu cuenta de la PUCMM. Hoy está
+probado en **Linux x64**; [Windows y macOS todavía no](docs/platform-support.md).
 
 ```bash
-node scripts/sync-catalog.mjs --subjects    # la lista de subjects (~3 min)
-node scripts/sync-catalog.mjs ICC MAT       # títulos + secciones de un subject
+git clone https://github.com/eliasdlc/mikampus-better-solution.git mikampus
+cd mikampus
+npm ci
+npm run build
+npm start
 ```
 
-## Riesgos a tener en cuenta
+Abre `http://localhost:4173`. La app te guía: revisa tu equipo, descarga un navegador
+aislado si no tienes Chrome, y al final te pide la cuenta.
 
-- **Credenciales**: quedan solo en tu `.env` local (gitignored). Nunca las compartas ni las subas a un repo — así fue como le robaron los cupos a un estudiante de Stevens Institute en 2019 al compartir su script con las credenciales adentro.
-- **Política institucional**: varias universidades consideran estos bots una forma de saltarse el proceso de inscripción frente a otros estudiantes y han introducido límites de intentos de login o monitoreo tras detectarlos. Vale la pena revisar el reglamento de PUCMM antes de dejarlo corriendo en producción.
-- **No sumar carga en el pico**: el intervalo de polling del watcher no debe bajar de los ~30-45s durante la ventana de alta demanda.
-- **Selección de sección relacionada**: si una materia tiene varias secciones de práctico disponibles, `addClassToCart` elige la primera que encuentra — no hay todavía forma de elegir manualmente cuál.
+Para que quede corriendo aunque cierres la terminal (Linux con systemd):
+
+```bash
+node bin/mikampus.mjs install-service
+```
+
+El resto de los comandos, las copias de seguridad y cómo quitarlo todo están en
+[Usar mikampus en tu equipo](docs/uso.md).
+
+## Tu agente de IA
+
+mikampus trae un servidor [MCP](https://modelcontextprotocol.io), el estándar con el
+que un asistente usa otras herramientas. Conéctalo a Claude Code con una línea:
+
+```bash
+claude mcp add -s user mikampus -- node "$PWD/src/mcp/stdio.js"
+```
+
+Y pregúntale lo que quieras saber:
+
+- "¿Qué entrego esta semana y qué se me venció?"
+- "¿Qué necesito en el final de Redes para llegar a B?"
+- "¿En cuál presentación habla el profesor de la tercera forma normal?"
+- "¿Qué secciones de Métodos caben con mi trabajo de 8 a 12?"
+
+**De fábrica solo lee.** Tú decides qué puede ver cada agente, área por área, en
+Ajustes, Agentes de IA. Escribir está apagado; si lo enciendes, el permiso vence a los
+7 días y cada acción te muestra primero qué va a mandar. Ningún agente te inscribe por
+su cuenta.
+
+<p align="center">
+  <img src="docs/images/agentes.webp" width="820" alt="Ajustes, Agentes de IA: qué puede leer y qué puede cambiar cada agente">
+</p>
+
+Las herramientas, una por una, y cómo conectarlo desde otra máquina están en
+[Conectar tu agente de IA](docs/mcp.md).
+
+## Privacidad y límites
+
+- **Todo vive en tu equipo.** No hay servidor central, ni cuenta de mikampus, ni
+  telemetría. El programa solo habla con la universidad.
+- **Tus contraseñas van al llavero del sistema.** Si tu equipo no tiene uno, quedan en un
+  archivo que solo tu usuario puede leer.
+- **mikampus prepara, tú confirmas.** Nada se inscribe, se entrega ni se da de baja sin
+  que lo apruebes en ese momento.
+- **Solo trabaja mientras tu equipo está encendido** y con internet.
+
+Antes de usarlo, ten claro el riesgo: entra a las plataformas de la universidad de forma
+automática con tu cuenta. Eso puede ir contra sus términos de uso y traerte consecuencias
+académicas. Lee el reglamento, usa solo tu propia cuenta y no compartas credenciales. La
+licencia MIT no te cubre de eso.
+
+El detalle de qué sale de tu equipo, qué se guarda y contra qué protege está en
+[Seguridad, privacidad y red](docs/local-security.md).
+
+## Documentación
+
+| Quiero | Página |
+| --- | --- |
+| Usarlo todos los días | [Usar mikampus en tu equipo](docs/uso.md) |
+| Conectar Claude u otro agente | [Conectar tu agente de IA](docs/mcp.md) |
+| Dejarlo en un equipo siempre encendido | [Home Server](deploy/home-server/README.md) |
+| Saber qué protege y qué no | [Seguridad, privacidad y red](docs/local-security.md) |
+| Entender el código | [Cómo funciona por dentro](docs/arquitectura.md) |
+| Cambiar los permisos del MCP | [Permisos de los agentes](docs/permisos-de-agentes.md) |
+| Proponer un cambio | [Contribuir](CONTRIBUTING.md) |
+| Ver qué cambió en cada versión | [Cambios](CHANGELOG.md) |
+| Reportar una falla de seguridad | [Security policy](SECURITY.md) |
+
+## Desarrollo
+
+```bash
+npm run dev                        # la web con recarga al guardar, en :5173
+npm run panel:shots -- --serve     # el Panel con datos inventados, sin cuenta
+npm test                           # las pruebas, sin tocar la universidad
+npm run typecheck && npm run lint && npm run audit:public
+```
+
+Node y Express, Playwright para MiCampus, REST para la PVA, SQLite, y React con
+TypeScript y Tailwind. [AGENTS.md](AGENTS.md) tiene las reglas del repo, para personas y
+para agentes.
+
+¿Estudias en otra universidad con PeopleSoft o Moodle?
+[Esto es lo que habría que cambiar](docs/arquitectura.md#llevarlo-a-otra-universidad).
+
+## Licencia
+
+[MIT](LICENSE). Los paquetes de terceros están en
+[THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
+
+---
+
+**In English:** mikampus is a free, local, single-user dashboard for students at PUCMM
+(Dominican Republic). It reads the university's PeopleSoft and Moodle with your own
+account, keeps everything on your machine, and exposes it to AI agents through a
+read-only-by-default MCP server. It is not affiliated with the university.

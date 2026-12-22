@@ -3,21 +3,20 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-import '@fontsource-variable/bricolage-grotesque';
-import '@fontsource/inter/400.css';
-import '@fontsource/inter/500.css';
-import '@fontsource/inter/600.css';
-import '@fontsource/jetbrains-mono/400.css';
-import '@fontsource/jetbrains-mono/500.css';
+// Las fuentes (Archivo y Martian Mono) son variables y viven en
+// web/public/fonts; el @font-face está en index.css. Un archivo cubre todos los
+// pesos, incluido el 700 de la hoja que se lleva a la oficina.
 import './index.css';
 
-import { App } from './App.tsx';
+import { App, loadFirstPage } from './App.tsx';
 import { SSEProvider } from './lib/sse.tsx';
 import { applyTheme, resolveTheme } from './lib/theme.ts';
 import { AuthProvider } from './lib/auth.tsx';
+import { reloadOnMissingChunk } from './lib/lazyPage.ts';
 
 // Aplicar el tema antes del primer render evita el flash de tema claro.
 applyTheme(resolveTheme());
+reloadOnMissingChunk();
 
 // El service worker (shell offline, requisito para instalar la PWA) solo existe
 // en contexto seguro: localhost lo es, http://192.168.x.x NO. Abierta desde el
@@ -37,6 +36,8 @@ if ('serviceWorker' in navigator && window.isSecureContext && import.meta.env.PR
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false } },
 });
+
+await loadFirstPage(window.location.pathname);
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

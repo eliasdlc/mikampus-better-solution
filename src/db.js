@@ -1,22 +1,40 @@
 import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { dataPaths, isDefaultDatabase, isLinkedWorktree } from './paths.js';
+import { assertNotWorktreeMigration, runMigrations } from './migrations.js';
 // MIKAMPUS_DB deja que los tests corran contra una DB desechable en vez de la
 // real (scripts/test-catalog-db.mjs). En uso normal no se define.
-export const DB_PATH = process.env.MIKAMPUS_DB ?? path.join(__dirname, '..', 'data', 'mikampus.db');
+export const DB_PATH = dataPaths().db;
+fs.mkdirSync(path.dirname(DB_PATH), { recursive: true, mode: 0o700 });
 
 // node:sqlite (built-in de Node) en vez de better-sqlite3: API síncrona, un
 // solo archivo, sin compilación nativa. Un server local monousuario no gana
 // nada con async aquí; la simplicidad de leer/escribir sin `await` sí.
 export const db = new DatabaseSync(DB_PATH);
 
+// Antes de la primera escritura: el worktree de una rama no migra la base real.
+if (isLinkedWorktree() && isDefaultDatabase(DB_PATH)) assertNotWorktreeMigration(db);
+
 // WAL mejora la concurrencia lectura/escritura (el server sirve endpoints
 // mientras un scraper de fondo escribe). foreign_keys va OFF por defecto en
 // SQLite; lo prendemos para que las FK de plan_items/sections se respeten.
+// The MCP adds a row per call to agent_log: a write here waits for that instant
+// instead of failing with "database is locked".
+db.exec('PRAGMA busy_timeout = 2000');
 db.exec('PRAGMA journal_mode = WAL');
+// In WAL mode NORMAL cannot corrupt the file: a power cut loses at most the
+// last instant, which the next sync reads again. FULL made every small write
+// wait for the disk with the whole server stopped behind it.
+db.exec('PRAGMA synchronous = NORMAL');
 db.exec('PRAGMA foreign_keys = ON');
+
+// Antes de crear nada: ¿esta base ya existía? El esquema baseline de abajo es
+// idempotente y deja tablas creadas siempre, así que después de correrlo es
+// imposible distinguir una instalación nueva de una con datos. La diferencia
+// importa: solo una base con datos previos merece copia pre-upgrade.
+const databaseExistedBefore =
+  db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").get().n > 0;
 
 // El esquema es idempotente (IF NOT EXISTS): correrlo en cada arranque hace de
 // "migración" barata para una app local. Modelo:
@@ -28,7 +46,7 @@ db.exec(`
   -- no hay contraseña propia acá — la identidad es el username de micampus, y
   -- verificarla es loguearse contra PeopleSoft. La fila 1 nace en la migración
   -- adoptando los datos pre-multi-usuario; portal_username puede ser NULL hasta
-  -- que se conozca (el modo local lo adopta del .env/account.json al arrancar).
+  -- que se conozca (la sesión local la adopta después de verificar el portal).
   CREATE TABLE IF NOT EXISTS users (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     portal_username TEXT UNIQUE COLLATE NOCASE,
@@ -251,6 +269,10 @@ db.exec(`
     plan_id     INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
     course_id   INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
     section_id  INTEGER REFERENCES sections(id) ON DELETE SET NULL,
+    -- La práctica que acompaña a la teórica de section_id. Es un par y no una
+    -- lista porque el portal solo ofrece eso: una clase más su componente
+    -- relacionado elegido con un radio (ver peoplesoft/classSearch.js).
+    related_section_id INTEGER REFERENCES sections(id) ON DELETE SET NULL,
     status      TEXT NOT NULL DEFAULT 'desired', -- desired / planned
     note        TEXT,
     locked      INTEGER NOT NULL DEFAULT 0,
@@ -358,10 +380,9 @@ db.exec(`
     finished_at  TEXT
   );
 
-  -- El disparo programado y el watcher de cada usuario, PERSISTIDOS: si el
-  -- server se reinicia a las 5:59am, el disparo de las 6:00 tiene que
-  -- sobrevivir (§0). Antes vivían en memoria (scheduler.js); ahora la memoria
-  -- solo tiene los setTimeout, que se rearman desde acá al arrancar.
+  -- What an old version scheduled to enroll by itself. Nothing writes here
+  -- any more: scheduler.js retires a pending row at start and reconciles one
+  -- that was cut in the middle of a submit.
   CREATE TABLE IF NOT EXISTS schedules (
     user_id     INTEGER PRIMARY KEY,
     at_iso      TEXT NOT NULL,
@@ -426,6 +447,34 @@ db.exec(`
   );
 
   CREATE INDEX IF NOT EXISTS idx_push_subs_user ON push_subscriptions(user_id);
+`);
+
+// Las instalaciones locales se actualizan in-place. Estas columnas se agregan
+// de forma compatible a DBs creadas antes del runtime durable; SQLite no
+// admite ADD COLUMN IF NOT EXISTS.
+function ensureColumn(table, column, definition) {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all();
+  if (!columns.some((entry) => entry.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+}
+ensureColumn('watchers', 'status', "TEXT NOT NULL DEFAULT 'running'");
+ensureColumn('watchers', 'next_check_at', 'TEXT');
+ensureColumn('watchers', 'consecutive_failures', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('watchers', 'pause_reason', 'TEXT');
+ensureColumn('watchers', 'last_state', 'TEXT');
+ensureColumn('watchers', 'last_started_at', 'TEXT');
+ensureColumn('schedules', 'state', "TEXT NOT NULL DEFAULT 'pending'");
+ensureColumn('schedules', 'last_error', 'TEXT');
+ensureColumn('schedules', 'updated_at', 'TEXT');
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS runtime_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    detail TEXT,
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
 `);
 
 // CREATE TABLE IF NOT EXISTS no reforma una tabla que ya existe: una columna
@@ -697,6 +746,26 @@ if (!hasColumn('requirement_groups', 'plan_id')) {
   }
 }
 
+// Todo lo de arriba es la baseline histórica: idempotente y ya presente en las
+// bases existentes. De acá en adelante los cambios de esquema son migraciones
+// numeradas y transaccionales, con copia pre-upgrade y compatibilidad declarada
+// (src/migrations.js). El resultado se expone para `status`/`doctor`.
+//
+// La baseline está CERRADA: ninguna tabla ni columna nueva se agrega arriba,
+// aunque el CREATE TABLE de acá sea más cómodo. Dos mecanismos de esquema
+// escribiendo el mismo cambio hacen que ninguno sea la verdad, y el de arriba
+// no tiene versión, ni transacción común, ni copia previa. Una base recién
+// creada llega al esquema actual por el mismo camino que una vieja: la baseline
+// crea las tablas históricas y las migraciones aplican todo lo posterior.
+export const schemaState = runMigrations(db, {
+  backupDir: dataPaths().backups,
+  preexisting: databaseExistedBefore,
+  onBackup: (file) => console.log(`[schema] copia pre-upgrade: ${file}`),
+});
+if (schemaState.applied.length > 0) {
+  console.log(`[schema] esquema ${schemaState.from} → ${schemaState.to}`);
+}
+
 db.exec('CREATE INDEX IF NOT EXISTS idx_grades_user ON grades(user_id)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_enrollments_user ON enrollments(user_id, term)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_plans_user ON plans(user_id)');
@@ -711,13 +780,45 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_sync_log_kind ON sync_log(kind, user_id,
 // sí los incluye — esa es otra operación (deleteAllUserData). El árbol
 // compartido (pensum_plans/requirement_groups/requirement_courses) no se toca
 // jamás: es de la carrera, no de la persona.
+// term_events entra acá porque el calendario académico que el estudiante carga
+// a mano es tan suyo como sus notas: cambiar de cuenta no puede dejar las
+// fechas del anterior sobre el ciclo del nuevo.
 const PERSONAL_TABLES = [
   'grades', 'enrollments', 'progress_items', 'holds', 'cart_rows',
-  'profile', 'enrollment_windows', 'pensum', 'requirement_progress',
+  'profile', 'enrollment_windows', 'term_events', 'pensum', 'requirement_progress',
+  // Lo de la PVA es tan personal como lo de micampus: cambiar de cuenta o
+  // borrar los datos se lo lleva igual. Solo van las tablas con user_id; sus
+  // hijas (fechas de módulo, config de tarea, valor de nota, retroalimentación,
+  // bitácora de cambios) caen por FK con ON DELETE CASCADE.
+  'pva_calendar_event', 'pva_notification', 'pva_forum', 'pva_grade_item',
+  'pva_course_total', 'pva_gradebook_access', 'pva_submission',
+  'pva_assignment_inaccessible', 'pva_assignment', 'pva_module',
+  'pva_course_section', 'pva_course_sync', 'pva_course', 'pva_functions', 'pva_identity',
+  'pva_file', 'pva_link', 'pva_alert',
+  // Lo que la persona escondió es una preferencia SOBRE SUS materias: cambiar
+  // de cuenta no puede dejar la lista de otro decidiendo qué se ve.
+  'pva_course_pref',
+  // The Panel: which cards are hidden, the last reading it compares against,
+  // the changes found and which ones were seen.
+  'panel_card_pref', 'panel_snapshot', 'panel_change', 'panel_change_seen', 'panel_focus',
+  'panel_enrollment_review',
+  // The account and the professor evaluation of MiCampus: the amounts are the
+  // most private rows of the app.
+  'account_charges', 'account_payments', 'account_balance', 'professor_evaluations',
+  // What each AI agent may do. A new account starts with no grant at all: an
+  // agent the previous person allowed is refused until the new one decides.
+  'agent_grant',
+  // And what each one did, or wanted and could not do.
+  'agent_log',
 ];
 // Los `kind` de sync_log de esos mismos datos: hay que borrarlos también, o el
 // StalenessTag seguiría diciendo "actualizado hace 2h" sobre tablas ya vacías.
-const PERSONAL_SYNC_KINDS = ['grades', 'mySchedule', 'advisement', 'holds', 'cart', 'enrollmentWindows'];
+const PERSONAL_SYNC_KINDS = [
+  'grades', 'mySchedule', 'advisement', 'holds', 'cart', 'enrollmentWindows',
+  'pvaIdentity', 'pvaCourses', 'pvaContents', 'pvaAssignments', 'pvaSubmissions',
+  'pvaGrades', 'pvaCalendar', 'pvaForums', 'pvaNotifications', 'pvaFiles', 'pvaAlerts',
+  'account', 'evaluations',
+];
 
 // Borra todo lo que es de UNA persona: sus filas, nunca las de otro usuario ni
 // lo compartido. Lo usa el cambio de cuenta local y el "Borrar mis datos" (§8).
@@ -733,11 +834,19 @@ export function clearPersonalData(userId) {
       userId,
       ...PERSONAL_SYNC_KINDS
     );
+    // El índice de texto de los materiales es una tabla FTS5 de contenido
+    // externo: borrar pva_file_text por cascada NO lo vacía, y sus términos
+    // seguirían apareciendo en una búsqueda de la cuenta siguiente.
+    db.exec("INSERT INTO pva_file_text_fts (pva_file_text_fts) VALUES ('delete-all')");
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
     throw err;
   }
+
+  // Los materiales del aula viven en disco, fuera de la base. Cambiar de cuenta
+  // sin borrarlos dejaría los PDF de la persona anterior en el equipo.
+  fs.rmSync(dataPaths().pvaFiles, { recursive: true, force: true });
 }
 
 // El "Borrar todos mis datos" del §8: lo de clearPersonalData MÁS el trabajo
@@ -747,7 +856,13 @@ export function deleteAllUserData(userId) {
   clearPersonalData(userId);
   db.exec('BEGIN');
   try {
-    for (const table of ['plans', 'goals', 'schedules', 'watchers', 'action_log', 'sessions', 'push_subscriptions']) {
+    // sync_sources va acá y no en PERSONAL_TABLES porque no es un dato del
+    // portal: es el bookkeeping de cuándo se consultó. Dejarlo vivo después de
+    // un borrado haría que el control de sincronización siguiera diciendo
+    // "actualizado hace 2h" sobre tablas ya vacías.
+    // pva_write va con action_log y no con las tablas personales: es el recibo
+    // de lo que mikampus escribió, no un dato del aula.
+    for (const table of ['plans', 'goals', 'schedules', 'watchers', 'action_log', 'pva_write', 'sessions', 'push_subscriptions', 'sync_sources']) {
       db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(userId);
     }
     db.prepare('DELETE FROM sync_log WHERE user_id = ?').run(userId);

@@ -4,6 +4,7 @@
 // las filas "atadas" (prácticos sin link propio) no se pierdan, y que el
 // título venga del diccionario local cuando existe.
 import { chromium } from 'playwright';
+import { browserLaunchOptions } from '../src/browser.js';
 import { readFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -23,7 +24,7 @@ db.exec(`
     ('ICC-321', 'ICC', '321', 'Análisis y Diseño de Algoritmos');
 `);
 
-const browser = await chromium.launch();
+const browser = await chromium.launch(await browserLaunchOptions());
 const page = await browser.newPage();
 await page.setContent(await readFile('fixtures/recon-cart.html', 'utf8'));
 const raw = await page.evaluate(extractCartRows);
@@ -36,7 +37,7 @@ try {
 
   assert.equal(raw[0].classLabel, 'FIS FIS139-101 (3656)');
   assert.equal(raw[0].dayTime, 'MoWe 8:00AM - 10:00AM');
-  assert.equal(raw[0].instructor, 'A. Rivero');
+  assert.equal(raw[0].instructor, 'D. Ocho');
   assert.equal(raw[0].units, '4.00');
   assert.equal(raw[0].campus, 'Campus Santiago');
   assert.equal(raw[0].status, 'CLOSED', 'el estado sale del src del icono, no del alt');

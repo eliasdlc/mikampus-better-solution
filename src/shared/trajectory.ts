@@ -26,7 +26,7 @@ export function cycleOrdinal(sortKey: string | null): number | null {
 }
 
 // Cuántos ciclos llevás cursando entre dos etiquetas de término, inclusive: de
-// "Septiembre de 2023" a "Abril de 2026" son 9 ciclos (contando ambos extremos).
+// "Enero de 2030" a "Septiembre de 2032" son 9 ciclos (contando ambos extremos).
 // null si alguna etiqueta no ubica en el calendario.
 export function cyclesBetween(fromLabel: string | null, toLabel: string | null): number | null {
   const from = cycleOrdinal(termSortKey(fromLabel ?? ''));

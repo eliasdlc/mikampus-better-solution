@@ -1,0 +1,25 @@
+// The WRITE connector: the same gateway code deployed a second time under its own
+// name, URL, OAuth store and GitHub OAuth app. Its ORIGIN_TOKEN secret equals the
+// origin's MIKAMPUS_MCP_WRITE_TOKEN, so only this connector sees the write tools; the
+// read-only connector (wrangler.example.jsonc) keeps working as before.
+// Copy to wrangler.write.jsonc (gitignored) and deploy with
+//   npx wrangler deploy -c wrangler.write.jsonc
+// deploy/duet/README.md walks through every step.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "mikampus-mcp-write",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "vars": {
+    "ALLOWED_GITHUB_ID": "<github user id>",
+    "PUBLIC_URL": "https://mikampus-mcp-write.<your subdomain>.workers.dev",
+    "LANE": "write"
+  },
+  // Its own namespace: a grant on the read connector is not a grant here.
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "<write kv namespace id>" }],
+  // The same VPC service as the read connector: one origin, two tokens.
+  "vpc_services": [{ "binding": "MIKAMPUS", "service_id": "<vpc service id>", "remote": true }]
+}

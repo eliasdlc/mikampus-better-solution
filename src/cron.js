@@ -1,5 +1,6 @@
 import { db } from './db.js';
-import { withPage, SERVICE_USER_ID } from './session.js';
+import { withPage } from './session.js';
+import { LOCAL_USER_ID } from './users.js';
 import { syncCatalogSubject } from './peoplesoft/catalog.js';
 import { syncSubjectTitles } from './peoplesoft/browseCatalog.js';
 import * as scheduler from './scheduler.js';
@@ -20,7 +21,7 @@ import { readTerms } from './terms.js';
 //      ninguna noche se coma una hora de portal.
 //   4. Jamás mientras haya inscripción en juego. Es la regla dura: la sesión de
 //      Playwright es UNA y está en fila (ver session.js), así que un barrido de
-//      20 minutos por delante del disparo de las 7am te deja fuera de la
+//      20 minutos por delante de la que confirmas te deja fuera de la
 //      materia. Un catálogo desactualizado se arregla; una inscripción perdida
 //      espera al otro cuatrimestre.
 
@@ -88,18 +89,11 @@ export function stalestSubject(subjects, term = syncTerm()) {
     .sort((a, b) => (a.at ?? '') .localeCompare(b.at ?? ''))[0]?.subject ?? null;
 }
 
-// La guarda dura, reescrita para multi-usuario (§5.7): con N usuarios siempre
-// hay ALGÚN watcher, así que los watchers ya no bloquean — cada usuario tiene
-// su propio context y la cola de servicio es aparte. Lo único sagrado es el
-// disparo (principio 5): si CUALQUIER usuario tiene una inscripción programada
-// dentro de la ventana (pre-warm de §5.6 incluido), el barrido cede el paso.
-const FIRE_WINDOW_MS = 20 * 60_000;
-
-export function blockedBecause(now = Date.now()) {
-  const horizon = new Date(now + FIRE_WINDOW_MS).toISOString();
-  const inminentes = db.prepare('SELECT COUNT(*) AS n FROM schedules WHERE at_iso <= ?').get(horizon).n;
-  if (inminentes > 0) return 'hay un disparo de inscripción inminente: el portal queda para los que inscriben';
-  return null;
+// An enrollment the student confirmed goes first: the sweep gives up the only
+// portal session. Nothing enrolls at a fixed time, so a row an old version left
+// in `schedules` holds nothing once it is retired.
+export function blockedBecause() {
+  return scheduler.portalPriorityHold(LOCAL_USER_ID);
 }
 
 async function run() {
@@ -125,8 +119,8 @@ async function run() {
     // Un subject son dos pantallas: los títulos (una carga) y el barrido de
     // secciones (muchas, troceadas). syncCatalogSubject deja su rastro en
     // sync_log, que es de donde sale el StalenessTag y el orden de la rotación.
-    const { saved: titulos } = await withPage(SERVICE_USER_ID, (page) => syncSubjectTitles(page, { subject }));
-    const { saved, skipped } = await withPage(SERVICE_USER_ID, (page) => syncCatalogSubject(page, { term, career: CAREER, subject }));
+    const { saved: titulos } = await withPage(LOCAL_USER_ID, (page) => syncSubjectTitles(page, { subject }));
+    const { saved, skipped } = await withPage(LOCAL_USER_ID, (page) => syncCatalogSubject(page, { term, career: CAREER, subject }));
 
     scheduler.emitEvent({
       type: 'log',

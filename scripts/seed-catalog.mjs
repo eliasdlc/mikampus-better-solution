@@ -11,7 +11,7 @@
 if (!process.env.MIKAMPUS_DB) {
   console.error(
     'seed-catalog siembra materias INVENTADAS y solo corre contra una base desechable.\n' +
-      'Usá:  MIKAMPUS_DB=/tmp/ui.db node scripts/seed-catalog.mjs\n' +
+      'Usa:  MIKAMPUS_DB=/tmp/ui.db node scripts/seed-catalog.mjs\n' +
       'Para el catálogo real:  node scripts/sync-catalog.mjs ICC'
   );
   process.exit(1);
@@ -26,17 +26,17 @@ const { scrapedSectionSchema } = await import('../src/shared/schemas.ts');
 const TERM = '2470';
 const seed = [
   { code: 'ICC-303', subject: 'ICC', nbr: '303', title: 'Estructuras de Datos', credits: 4, secs: [
-    { nbr: '4567', section: '101', component: 'LEC', instr: 'Pérez, Juan', days: ['Mo', 'We'], start: '09:00', end: '10:30', room: 'A-201', status: 'open', open: 5, cap: 30 },
-    { nbr: '4568', section: '102', component: 'LEC', instr: 'Gómez, Ana', days: ['Tu', 'Th'], start: '11:00', end: '12:30', room: 'A-203', status: 'closed', open: 0, cap: 30 },
+    { nbr: '4567', section: '101', component: 'LEC', instr: 'Docente Prueba Uno', days: ['Mo', 'We'], start: '09:00', end: '10:30', room: 'A-201', status: 'open', open: 5, cap: 30 },
+    { nbr: '4568', section: '102', component: 'LEC', instr: 'Docente Prueba Dos', days: ['Tu', 'Th'], start: '11:00', end: '12:30', room: 'A-203', status: 'closed', open: 0, cap: 30 },
   ] },
   { code: 'ICC-411', subject: 'ICC', nbr: '411', title: 'Bases de Datos', credits: 4, secs: [
-    { nbr: '5001', section: '101', component: 'LEC', instr: 'Reyes, Carla', days: ['Mo', 'We'], start: '14:00', end: '15:30', room: 'B-105', status: 'waitlist', open: 0, cap: 25, wait: 3 },
+    { nbr: '5001', section: '101', component: 'LEC', instr: 'Docente Prueba Tres', days: ['Mo', 'We'], start: '14:00', end: '15:30', room: 'B-105', status: 'waitlist', open: 0, cap: 25, wait: 3 },
   ] },
   { code: 'MAT-241', subject: 'MAT', nbr: '241', title: 'Cálculo Vectorial', credits: 5, secs: [
-    { nbr: '6100', section: '101', component: 'LEC', instr: 'Santos, Luis', days: ['Tu', 'Th', 'Fr'], start: '07:00', end: '08:30', room: 'C-010', status: 'open', open: 12, cap: 40 },
+    { nbr: '6100', section: '101', component: 'LEC', instr: 'Docente Prueba Cuatro', days: ['Tu', 'Th', 'Fr'], start: '07:00', end: '08:30', room: 'C-010', status: 'open', open: 12, cap: 40 },
   ] },
   { code: 'FIS-201', subject: 'FIS', nbr: '201', title: 'Física Mecánica', credits: 4, secs: [
-    { nbr: '6200', section: '101', component: 'LEC', instr: 'Núñez, María', days: ['Mo', 'We'], start: '10:00', end: '11:30', room: 'C-110', status: 'open', open: 8, cap: 35 },
+    { nbr: '6200', section: '101', component: 'LEC', instr: 'Docente Prueba Dieciséis', days: ['Mo', 'We'], start: '10:00', end: '11:30', room: 'C-110', status: 'open', open: 8, cap: 35 },
   ] },
 ];
 

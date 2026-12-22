@@ -53,6 +53,52 @@ export function parseDays(raw: string): DayCode[] {
   return days;
 }
 
+// View My Classes (Fluid) escribe los días con el nombre completo en inglés y
+// separados por espacio ("Monday", "Tuesday Thursday"), no concatenados como el
+// class search. Este mapeo los lleva al mismo código de dos letras del portal.
+const FULL_DAY_CODES: Record<string, DayCode> = {
+  monday: 'Mo',
+  tuesday: 'Tu',
+  wednesday: 'We',
+  thursday: 'Th',
+  friday: 'Fr',
+  saturday: 'Sa',
+  sunday: 'Su',
+};
+
+// "Days: Tuesday Thursday" → ["Tu", "Th"]. Tolera el prefijo "Days:" y los
+// nombres en cualquier caja; ignora lo que no sea un día conocido.
+export function parseFullDays(raw: string | null | undefined): DayCode[] {
+  const days: DayCode[] = [];
+  for (const word of (raw ?? '').replace(/^\s*Days:\s*/i, '').trim().split(/\s+/)) {
+    const code = FULL_DAY_CODES[word.toLowerCase()];
+    if (code) days.push(code);
+  }
+  return days;
+}
+
+// Construye las reuniones de View My Classes a partir de sus campos separados:
+// días ("Days: Monday"), horas ("Times: 10:00AM to 1:00PM") y aula. El aula
+// "To be Announced"/"TBA" se guarda como null (igual que parseMeetings). Devuelve
+// [] si el bloque no tiene día u hora parseable (ej. una sección sin horario).
+export function parseFluidMeeting(
+  daysRaw: string,
+  timesRaw: string,
+  room: string | null = null
+): Meeting[] {
+  const days = parseFullDays(daysRaw);
+  const t = (timesRaw ?? '')
+    .replace(/^\s*Times:\s*/i, '')
+    .trim()
+    .match(/^(\d{1,2}:\d{2}\s*[AP]M)\s*to\s*(\d{1,2}:\d{2}\s*[AP]M)$/i);
+  if (!days.length || !t) return [];
+  const start = parseTime(t[1]);
+  const end = parseTime(t[2]);
+  if (!start || !end) return [];
+  const cleanRoom = room && !/^(TBA|To be Announced)$/i.test(room.trim()) ? room.trim() : null;
+  return [{ days, start, end, room: cleanRoom }];
+}
+
 // Parsea una celda "Days & Times" completa. El portal puede meter varios
 // patrones en una misma celda separados por salto de línea (una sección que se
 // reúne en horarios distintos según el día).
@@ -109,6 +155,41 @@ export function parseDateRange(raw: string | null | undefined): { start: string 
 export function toMinutes(hhmm: string): number {
   const [h, m] = hhmm.split(':').map(Number);
   return h * 60 + m;
+}
+
+// La hora como se lee en República Dominicana: 12 horas con a.m./p.m.
+//
+// El portal entrega 24 horas y así se guarda —comparar "14:00" con "09:00" como
+// texto solo funciona con dos dígitos—, pero nadie dice "mi clase es a las
+// catorce". La conversión es de presentación y vive acá para que el horario, la
+// agenda y la ficha de clase no terminen con tres formatos distintos.
+//
+// Los minutos se omiten cuando son cero, que es el caso de casi todas las
+// reuniones del catálogo: "8 a.m." se lee de un golpe y "8:00 a.m." hace ruido.
+export function formatTime12(hhmm: string | null | undefined): string {
+  if (!hhmm) return 'TBA';
+  const m = hhmm.match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return hhmm;
+  const hour24 = Number(m[1]);
+  const minutes = Number(m[2]);
+  if (!Number.isFinite(hour24) || !Number.isFinite(minutes)) return hhmm;
+  // Medianoche es 12 a.m. y mediodía 12 p.m.: el resto del rango es el módulo.
+  const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+  const sufijo = hour24 < 12 ? 'a.m.' : 'p.m.';
+  return minutes === 0 ? `${hour12} ${sufijo}` : `${hour12}:${String(minutes).padStart(2, '0')} ${sufijo}`;
+}
+
+/**
+ * Un rango de horas. Cuando las dos puntas caen en la misma mitad del día el
+ * sufijo se dice una sola vez ("8 a 10 a.m."): repetirlo en un rango corto es
+ * ruido y quitarlo no crea ambigüedad, porque el fin nunca precede al inicio.
+ */
+export function formatRange12(start: string | null | undefined, end: string | null | undefined): string {
+  if (!start || !end) return formatTime12(start ?? end);
+  const desde = formatTime12(start);
+  const hasta = formatTime12(end);
+  const mismoSufijo = desde.slice(-4) === hasta.slice(-4);
+  return mismoSufijo ? `${desde.slice(0, -5)} a ${hasta}` : `${desde} a ${hasta}`;
 }
 
 // Dos reuniones chocan si comparten día y se solapan en el tiempo. Bordes

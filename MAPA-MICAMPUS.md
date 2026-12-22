@@ -199,7 +199,7 @@ Payment History usa filas `SSF_SS_POST_PAY$0_row_N`:
 | Dato | ID |
 |---|---|
 | fecha | `SSF_POSTED_DATE$N` |
-| detalle/acción | `TAPROW$N` |
+| concepto (y acción) | `TAPROW$N` |
 | business unit | `DESCR$N` |
 | monto | `PMT_AMT$N` |
 | moneda | `SSF_SS_POST_PAY_CURRENCY_CD$N` |
@@ -207,6 +207,23 @@ Payment History usa filas `SSF_SS_POST_PAY$0_row_N`:
 `TAPROW$N` es una acción POST. Payment, Direct Deposit y Payment Plan son flujos que
 pueden modificar estado o mover dinero; el scraper debe limitarse a sus páginas de
 resumen salvo autorización explícita.
+
+Lector: `src/peoplesoft/account.js` (fuente `account`). Abre Account Balance, Charges
+Due y Payment History con `psc` y lee texto; nunca hace clic. Ids vistos en vivo el 22
+dic 2026:
+
+| Dato | ID |
+|---|---|
+| Charges Due: vencimiento (texto del enlace), quién cobra, monto, moneda | `TAPROW$N`, `BUS_UNIT_TBL_SF_DESCR$N`, `DUE$N`, `SSF_DUE_CHRG_VW_CURRENCY_CD$N` |
+| Account Balance: ciclo, monto y moneda de cada fila; total | `TAPROW$N`, `DUE$N`, `SSF_SS_DERIVED_CURRENCY_CD$N`; `TOTAL_DUE$0` |
+
+Charges Due suma por fecha y no dice concepto ni ciclo: el ciclo sale de Account Balance
+cuando uno solo debe todo. El texto de vacío de Account Balance no se ha visto.
+
+Sin filas, "no debes nada" solo vale con el mensaje de vacío en
+`DERIVED_SSF_MSG_SSF_MSG_LONG`; cualquier otra cosa es un error que nombra los ids que
+faltan. Las fechas siguen el formato que la página declara, o el que sus propios valores
+prueban (un 13 o más), o el de su idioma (mes/día en inglés); si nada lo dice, es un error.
 
 ## Financial Aid
 
@@ -525,6 +542,16 @@ El detalle tiene 17 grupos `PUC_EV_DO_D_WRK_PUC_RESP_QUESTION$N`, con valores 1�
 `PUC_EV_DO_H_WRK_PUC_RSN_INSTR`, comentario `PUC_EV_DO_H_WRK_PUC_COMNT_EVAL`.
 `PUC_EV_DO_H_WRK_SUBMIT_PB` envía y `PUC_EV_DO_H_WRK_PUC_NO_EVAL_PB` rechaza evaluar:
 ambos son acciones irreversibles y quedan fuera de un scraper.
+
+Lector: `src/peoplesoft/evaluations.js` (fuente `evaluations`). Lee solo el texto de la
+lista: no sigue `VINCULO$N`, no lee su enlace (la ruta con el id del estudiante nunca se
+arma, se guarda ni se registra) y no lee el nombre del docente. Ids vistos en vivo el 22
+dic 2026: `PUC_EVAL_DOCENT_CLASS_NBR$N`, `CRSE_CATALOG_COURSE_TITLE_LONG$N`,
+`CLASS_TBL_VW_SSR_COMPONENT$N`, `TERM_VAL_TBL_DESCR$N`, `PUC_EVAL_DOCENT_START_DT$N`,
+`PUC_EVAL_DOCENT_END_DT$N`; el estado es el texto de `VINCULO$N`. Sin nada que evaluar
+MiCampus dibuja una fila con todo en blanco que dice "Pendiente": no es una evaluación.
+Una fila llena y el texto de una completada no se han visto; un estado que no dice
+pendiente ni completada queda como desconocido, nunca como hecho.
 
 ### Historia Académica Estudiante
 

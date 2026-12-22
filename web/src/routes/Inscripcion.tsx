@@ -1,31 +1,64 @@
 import { useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import {
-  fetchCart,
-  syncCart,
-  fetchState,
-  scheduleAt,
-  cancelSchedule,
-  setWatcher,
-  enrollNow,
-  validateCart,
-  fetchEnrollmentWindows,
-  syncEnrollmentWindows,
-  fetchTermContext,
-  fetchCatalog,
-  fetchPensum,
-} from '../lib/api.ts';
-import type { CartRow, CatalogCourse } from '../../../src/shared/schemas.ts';
-import { AlertTriangle, CheckCircle2, CircleDot, Clock3, Radio, Zap } from 'lucide-react';
-import { sectionToBlocks, type Block } from '../lib/grid.ts';
+import { CircleDot, ClipboardList, LayoutGrid, Printer, ShoppingCart, Trash2, X, type LucideIcon } from 'lucide-react';
+import { fetchCart, syncCart, fetchTermContext, fetchCatalog, fetchPensum, fetchSeatTrends, fetchMesa, removeCartRow } from '../lib/api.ts';
+import type { CartRow, CatalogCourse, TermInfo } from '../../../src/shared/schemas.ts';
+import { formatRange12 } from '../../../src/shared/meetings.ts';
+import { sectionToBlocks, hasCollisions, type Block } from '../lib/grid.ts';
+import { ClassDetail } from '../components/ClassDetail.tsx';
 import { WeeklyGrid } from '../components/WeeklyGrid.tsx';
 import { CourseChip } from '../components/CourseChip.tsx';
 import { SeatBadge } from '../components/SeatBadge.tsx';
 import { LiveOpBanner } from '../components/LiveOpBanner.tsx';
-import { Countdown } from '../components/Countdown.tsx';
 import { StalenessTag } from '../components/StalenessTag.tsx';
 import { ActivityFeed } from '../components/ActivityFeed.tsx';
 import { CourseSearchBox } from '../components/CourseSearchBox.tsx';
+import { EnrollmentContext, useTermDiscovery } from '../components/EnrollmentContext.tsx';
+import { HojaSecretaria } from '../components/HojaSecretaria.tsx';
+import { Planner } from './Planner.tsx';
+import { Builder } from './Builder.tsx';
+
+// Inscripción es UN recorrido, no tres pantallas (P2). Antes "Planear" y
+// "Inscripción" partían el mismo trabajo en dos secciones primarias, cada una
+// con su propio contexto de ciclo: se podía estar planeando Septiembre y
+// mirando el carrito de Abril sin que nada lo dijera.
+//
+// Ahora el ciclo se elige una vez, arriba, vive en la URL, y las tres etapas
+// (qué cursar, qué grupo y el carrito) se derivan de esa elección.
+//
+// Aquí no se inscribe ni se da de baja: eso sale solo de una revisión
+// (`/inscripcion/revisar`) y de la página de la baja (`/inscripcion/baja/...`).
+
+type Stage = 'plan' | 'grupos' | 'carrito';
+
+// `short` es para el teléfono: con los tres nombres largos, la tercera etapa
+// quedaba cortada a media palabra y el recorrido dejaba de leerse como tres
+// pasos. El nombre completo sigue en desktop y en el title.
+const STAGES: { id: Stage; label: string; short: string; icon: LucideIcon; hint: string }[] = [
+  { id: 'plan', label: 'Plan', short: 'Plan', icon: ClipboardList, hint: 'Qué materias quieres cursar' },
+  { id: 'grupos', label: 'Grupos y horario', short: 'Grupos', icon: LayoutGrid, hint: 'Qué grupo de cada una' },
+  { id: 'carrito', label: 'Carrito', short: 'Carrito', icon: ShoppingCart, hint: 'Lo que está en tu carrito de MiCampus' },
+];
+
+function isStage(value: string | null): value is Stage {
+  return value === 'plan' || value === 'grupos' || value === 'carrito';
+}
+
+// Salida lateral desde el recorrido: mismo peso visual que el botón secundario
+// del header, nunca el del acento, que acá lo lleva la etapa activa.
+function SideTrip({ to, icon: Icon, label, hint }: { to: string; icon: LucideIcon; label: string; hint: string }) {
+  return (
+    <Link
+      to={to}
+      title={hint}
+      className="border-line hover:bg-surface-2 text-muted hover:text-fg tap flex min-h-9 items-center gap-2 rounded-[var(--radius)] border px-2.5 py-1.5 text-xs font-medium"
+    >
+      <Icon className="size-4" aria-hidden />
+      {label}
+    </Link>
+  );
+}
 
 // El carrito enriquecido trae horario por fila: se proyecta en el WeeklyGrid
 // para ver el horario que estás a punto de inscribir — imposible en micampus.
@@ -46,408 +79,412 @@ function cartBlocks(rows: CartRow[]): Block[] {
 
 export function Inscripcion() {
   const qc = useQueryClient();
-  const cart = useQuery({ queryKey: ['cart'], queryFn: fetchCart });
-  const state = useQuery({ queryKey: ['state'], queryFn: fetchState });
+  const [params, setParams] = useSearchParams();
+  // El detalle de un bloque del horario. Sin esto la grilla de esta pantalla
+  // era un div mudo: sin rol, sin teclado, y el profesor y el aula no estaban
+  // en ningún lado.
+  const [detalleClase, setDetalleClase] = useState<Block | null>(null);
+
+  const stage: Stage = isStage(params.get('etapa')) ? (params.get('etapa') as Stage) : 'plan';
+  const parsedPlanId = Number(params.get('plan'));
+  const activePlanId = Number.isSafeInteger(parsedPlanId) && parsedPlanId > 0 ? parsedPlanId : null;
+
   const terms = useQuery({ queryKey: ['term-context'], queryFn: fetchTermContext });
-  const nextTerm = terms.data?.next?.code ?? undefined;
-  const windows = useQuery({
-    queryKey: ['enrollment-windows', nextTerm],
-    queryFn: () => fetchEnrollmentWindows(nextTerm),
-    enabled: terms.isSuccess,
-  });
+  const cart = useQuery({ queryKey: ['cart'], queryFn: fetchCart });
   const catalog = useQuery({ queryKey: ['catalog'], queryFn: fetchCatalog });
+
+  // El ciclo elegido manda sobre todo lo demás. Sin elección explícita, el
+  // próximo; sin próximo, el actual. Nunca "el último que se sincronizó".
+  const termList = terms.data?.terms ?? [];
+  const requested = params.get('ciclo');
+  const selectedTerm: TermInfo | null =
+    termList.find((item) => item.term === requested) ?? terms.data?.next ?? terms.data?.current ?? null;
+  const termId = selectedTerm?.term;
+
   const pensum = useQuery({
-    queryKey: ['pensum', nextTerm],
-    queryFn: () => fetchPensum(nextTerm),
-    enabled: !!nextTerm,
+    queryKey: ['pensum', termId],
+    queryFn: () => fetchPensum(termId),
+    enabled: Boolean(termId),
   });
 
-  const [at, setAt] = useState('');
-
-  const enroll = useMutation({ mutationFn: enrollNow });
-  const validation = useMutation({ mutationFn: validateCart });
-  const refreshWindow = useMutation({
-    mutationFn: () => syncEnrollmentWindows(nextTerm),
-    onSuccess: (fresh) => qc.setQueryData(['enrollment-windows', nextTerm], fresh),
-  });
-  // El carrito se muestra desde cache; traerlo del portal es explícito y tarda.
+  const discovery = useTermDiscovery();
   const refresh = useMutation({
     mutationFn: syncCart,
     onSuccess: (fresh) => qc.setQueryData(['cart'], fresh),
   });
-  const schedule = useMutation({
-    mutationFn: () => {
-      const expiresAt = windows.data?.windows[0]?.endsAt ?? 'el cierre de inscripción';
-      if (!window.confirm(`Para ejecutar el disparo aunque cierres la app, mikampus guardará tu credencial cifrada hasta ${expiresAt}. ¿Aceptás?`)) {
-        return Promise.reject(new Error('No autorizaste el disparo programado.'));
-      }
-      return scheduleAt({ atISO: new Date(at).toISOString(), term: nextTerm, consent: true });
-    },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['state'] }),
+
+  // Qué fila se está quitando: se apaga SU botón, no la lista entera. Antes
+  // esto alimentaba un ícono que latía; el estado deshabilitado ya dice lo
+  // mismo y no repinta.
+  const [removing, setRemoving] = useState<string | null>(null);
+  const [hoja, setHoja] = useState(false);
+  // La hoja para secretaría se arma sobre /api/mesa, que ya sabe de campus y del
+  // par teórica+práctica. Solo se pide cuando se abre: es una consulta de
+  // pantalla, no algo que el carrito necesite para dibujarse.
+  const mesa = useQuery({
+    queryKey: ['mesa', termId, activePlanId],
+    queryFn: () => fetchMesa(termId ?? undefined, activePlanId),
+    enabled: hoja,
   });
-  const unschedule = useMutation({
-    mutationFn: cancelSchedule,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['state'] }),
-  });
-  const watch = useMutation({
-    mutationFn: (input: { enabled: boolean; autoEnroll?: boolean }) => {
-      const expiresAt = windows.data?.windows[0]?.endsAt ?? 'el cierre de inscripción';
-      if (input.autoEnroll && !window.confirm(`Auto-inscripción puede modificar tu matrícula sin que estés frente a la app. Se guardará tu credencial cifrada hasta ${expiresAt}. ¿Aceptás?`)) {
-        return Promise.reject(new Error('No autorizaste la auto-inscripción.'));
-      }
-      return setWatcher({
-        ...input,
-        term: nextTerm,
-        appointmentAt: scheduledAt ?? null,
-        consent: input.autoEnroll === true,
-      });
-    },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['state'] }),
+  const remove = useMutation({
+    mutationFn: removeCartRow,
+    onSuccess: (fresh) => qc.setQueryData(['cart'], fresh),
+    onSettled: () => setRemoving(null),
   });
 
-  const watcherOn = !!state.data?.watcher;
-  const autoEnrollOn = state.data?.watcher?.autoEnroll ?? false;
-  const scheduledAt = state.data?.schedule?.atISO;
+  const patchParams = (changes: Record<string, string | null>) => {
+    const next = new URLSearchParams(params);
+    for (const [key, value] of Object.entries(changes)) {
+      if (value == null) next.delete(key);
+      else next.set(key, value);
+    }
+    setParams(next, { replace: true });
+  };
+
+  const setStage = (nextStage: Stage) => patchParams({ etapa: nextStage === 'plan' ? null : nextStage });
+
+  // Cambiar de ciclo suelta el plan activo: un plan pertenece a un ciclo y
+  // arrastrarlo al siguiente produciría secciones que no existen ahí. Se
+  // explica antes de hacerlo, y se puede cancelar.
+  const changeTerm = (nextTermId: string) => {
+    if (nextTermId === termId) return;
+    if (activePlanId != null) {
+      const target = termList.find((item) => item.term === nextTermId);
+      const ok = window.confirm(
+        `El plan que tienes abierto pertenece a ${selectedTerm?.label ?? selectedTerm?.term}. ` +
+          `Al cambiar a ${target?.label ?? nextTermId} se cierra ese plan (no se borra: sigue en la lista). ¿Seguir?`
+      );
+      if (!ok) return;
+    }
+    patchParams({ ciclo: nextTermId, plan: null });
+  };
+
   const rows = cart.data?.rows ?? [];
   const blocks = useMemo(() => cartBlocks(rows), [rows]);
-  const enrollmentWindow = windows.data?.windows[0] ?? null;
   const hasClosedSection = rows.some((row) => row.status === 'closed');
-  const hasCollision = blocks.some((block) => block.conflictsWith.length > 0);
-  const isLive = enroll.isPending || validation.isPending || refresh.isPending || refreshWindow.isPending;
-  const stage = enroll.isSuccess
-    ? 'result'
-    : isLive
-      ? 'live'
-      : rows.length === 0 || hasClosedSection || hasCollision
-        ? 'preparing'
-        : scheduledAt || watcherOn
-          ? 'armed'
-          : 'ready';
+  const hasCollision = hasCollisions(blocks);
+  const isLive = refresh.isPending || remove.isPending;
+
+  const removeRow = (row: CartRow) => {
+    const name = row.courseCode ?? row.classLabel;
+    if (!window.confirm(`Quitar ${name}${row.classNbr ? ` (NRC ${row.classNbr})` : ''} del carrito en PeopleSoft?`)) return;
+    setRemoving(String(row.index));
+    remove.mutate({ classNbr: row.classNbr, courseCode: row.courseCode });
+  };
+
+  // El ritmo de cupo de MIS secciones. Sale de la serie que la app ya venía
+  // guardando: el portal dice cuántos asientos hay ahora, esto dice cuántos
+  // había hace dos horas — que durante una inscripción es la decisión entera.
+  const cartClassNbrs = rows.map((row) => row.classNbr).filter((value): value is string => Boolean(value));
+  const trends = useQuery({
+    queryKey: ['seat-trend', termId, cartClassNbrs.join(',')],
+    queryFn: () => fetchSeatTrends(termId!, cartClassNbrs),
+    enabled: Boolean(termId) && cartClassNbrs.length > 0,
+    refetchInterval: 60_000,
+  });
+
   const recommendedCourses = useMemo(() => {
     const byId = new Map((catalog.data?.courses ?? []).map((course) => [course.id, course]));
     return (pensum.data?.courses ?? [])
       .filter((course) => course.status === 'pending' && course.offered && course.courseId != null)
       .map((course) => byId.get(course.courseId!))
-      .filter((course): course is CatalogCourse => !!course)
-      .filter((course) => course.sections.some((section) => !nextTerm || section.term === nextTerm));
-  }, [catalog.data, pensum.data, nextTerm]);
-  const liveMessage = enroll.isPending
-    ? 'Ejecutando inscripción del carrito en PeopleSoft…'
-    : validation.isPending
-      ? 'Buscando Validate en el wizard de PeopleSoft…'
-      : 'Leyendo la ventana de inscripción publicada…';
+      .filter((course): course is CatalogCourse => Boolean(course))
+      .filter((course) => course.sections.some((section) => !termId || section.term === termId));
+  }, [catalog.data, pensum.data, termId]);
 
   return (
-    <div className="space-y-6">
-      <header className="flex items-baseline justify-between">
-        <h1 className="font-display text-2xl font-semibold tracking-tight">Inscripción</h1>
-        <StalenessTag at={cart.data?.syncedAt ?? null} onRefresh={() => refresh.mutate()} refreshing={refresh.isPending} />
-      </header>
+    <div className="space-y-5">
+      <header className="space-y-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-3">
+          <div>
+            <h1 className="font-display text-2xl font-semibold tracking-tight">Inscripción</h1>
+            <p className="text-muted mt-1 text-sm">
+              Elige qué cursar, con qué grupo, y ponlo en tu carrito. Todo para el mismo ciclo.
+            </p>
+          </div>
+          <StalenessTag
+            at={cart.data?.syncedAt ?? null}
+            onRefresh={() => refresh.mutate()}
+            refreshing={refresh.isPending}
+          />
+        </div>
 
-      {refresh.error && (
-        <p className="text-closed text-sm">
-          PeopleSoft no respondió al leer el carrito ({(refresh.error as Error).message}).
-        </p>
-      )}
+        {/* El selector de ciclo vive en el header y en la URL: es el contexto
+            del que cuelgan plan, catálogo, carrito, ventana y watcher. */}
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor="ciclo" className="text-muted text-xs font-medium tracking-wide uppercase">
+            Ciclo
+          </label>
+          <select
+            id="ciclo"
+            value={termId ?? ''}
+            onChange={(event) => changeTerm(event.target.value)}
+            disabled={termList.length === 0}
+            className="border-line bg-bg min-h-9 rounded-[var(--radius)] border px-2 py-1.5 text-sm"
+          >
+            {termList.length === 0 && <option value="">sin ciclos conocidos</option>}
+            {termList.map((item) => (
+              <option key={item.term} value={item.term}>
+                {item.label ?? item.term}
+                {item.isCurrent ? ' · en curso' : item.isNext ? ' · próximo' : ''}
+              </option>
+            ))}
+          </select>
+
+          {/* Un ciclo sin STRM no es un error terminal: es una acción concreta,
+              en el mismo lugar donde estorba. */}
+          {selectedTerm && !selectedTerm.code && (
+            <button
+              type="button"
+              onClick={() => discovery.mutate()}
+              disabled={discovery.isPending}
+              className="border-line hover:bg-surface-2 min-h-9 rounded-[var(--radius)] border px-2.5 py-1.5 text-xs font-medium disabled:opacity-50"
+            >
+              {discovery.isPending ? 'buscando…' : 'Buscar ciclos en PeopleSoft'}
+            </button>
+          )}
+          {selectedTerm && !selectedTerm.code && (
+            <span className="text-muted text-xs">
+              Sin el código interno del ciclo, PeopleSoft no acepta consultas de cupos ni de carrito.
+            </span>
+          )}
+        </div>
+
+        {/* Mesa y El ciclo cuelgan de acá y no del nav principal: no son
+            destinos paralelos sino contexto del mismo ciclo que se eligió
+            arriba. Van fuera de la barra de etapas a propósito, porque no son
+            un cuarto paso del recorrido: se consultan, no se recorren. */}
+        <div className="flex flex-wrap items-center gap-2">
+          <SideTrip to="/ciclo" icon={CircleDot} label="El ciclo" hint="En qué etapa está y qué se puede hacer" />
+        </div>
+
+        <nav className="border-line flex w-full gap-1 overflow-x-auto rounded-[var(--radius)] border p-1 sm:w-fit" aria-label="Etapas de la inscripción">
+          {STAGES.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              aria-current={stage === item.id ? 'step' : undefined}
+              onClick={() => setStage(item.id)}
+              title={item.hint}
+              className={`tap flex flex-1 shrink-0 items-center justify-center gap-2 rounded-[calc(var(--radius)-2px)] px-3 py-1.5 text-sm transition-colors duration-100 sm:flex-none sm:justify-start ${
+                stage === item.id ? 'bg-accent text-accent-fg font-medium' : 'text-muted hover:bg-surface-2 hover:text-fg'
+              }`}
+            >
+              <item.icon className="size-4" aria-hidden />
+              <span className="sm:hidden">{item.short}</span>
+              <span className="hidden sm:inline">{item.label}</span>
+            </button>
+          ))}
+        </nav>
+      </header>
 
       <LiveOpBanner
         active={isLive}
-        message={liveMessage}
+        message={remove.isPending ? 'Quitando la materia del carrito en PeopleSoft…' : 'Leyendo el carrito en PeopleSoft…'}
       />
 
-      <section className="border-line bg-surface overflow-hidden rounded-[var(--radius)] border" aria-live="polite">
-        <div className={`h-1 ${stage === 'preparing' ? 'bg-waitlist' : stage === 'result' ? 'bg-open' : 'bg-accent'}`} aria-hidden />
-        <div className="grid gap-4 p-4 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:items-center">
-          <StageIcon stage={stage} />
-          <div>
-            <p className="text-muted text-xs font-medium tracking-wide uppercase">Estado de inscripción</p>
-            <h2 className="font-display mt-0.5 text-xl font-semibold tracking-tight">{stageCopy(stage).title}</h2>
-            <p className="text-muted mt-1 text-sm">{stageCopy(stage).description}</p>
-          </div>
-          {stage === 'ready' && (
-            <button
-              type="button"
-              disabled={enroll.isPending}
-              onClick={() => enroll.mutate()}
-              className="bg-accent text-accent-fg flex min-h-11 items-center justify-center gap-2 rounded-[var(--radius)] px-4 py-2 text-sm font-medium disabled:opacity-50"
-            >
-              <Zap className="size-4" aria-hidden />Inscribir ahora
-            </button>
-          )}
-        </div>
-      </section>
-
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <div className="min-w-0 space-y-6">
-          {stage === 'preparing' && catalog.data && (
-            <section className="border-line bg-surface rounded-[var(--radius)] border p-4">
-              <div className="mb-3">
-                <h2 className="text-sm font-medium">Completá tu carrito</h2>
-                <p className="text-muted mt-1 text-xs">Primero te mostramos las materias pendientes de tu pénsum que se ofrecen este ciclo.</p>
-              </div>
-              <CourseSearchBox
-                courses={catalog.data.courses.filter((course) => course.sections.some((section) => !nextTerm || section.term === nextTerm))}
-                suggestions={recommendedCourses}
-                placeholder="Buscar una materia para el carrito…"
-              />
-            </section>
+        <div className="min-w-0 space-y-5">
+          {stage === 'plan' && (
+            <Planner activePlanId={activePlanId} onActivePlanChange={(id) => patchParams({ plan: id ? String(id) : null })} termId={termId} embedded />
           )}
 
-          {stage === 'preparing' && (hasCollision || hasClosedSection) && (
-            <section className="border-waitlist/40 bg-waitlist/10 text-waitlist rounded-[var(--radius)] border p-3 text-sm">
-              {hasCollision && <p>Hay secciones que chocan en el horario proyectado. Ajustá el carrito antes de programar el disparo.</p>}
-              {hasClosedSection && <p className={hasCollision ? 'mt-1' : ''}>Hay secciones cerradas. Podés activar el watcher o elegir otro grupo.</p>}
-            </section>
+          {stage === 'grupos' && (
+            <Builder
+              activePlanId={activePlanId}
+              onActivePlanChange={(id) => patchParams({ plan: id ? String(id) : null })}
+              embedded
+              termId={termId ?? null}
+              termCode={selectedTerm?.code ?? null}
+            />
           )}
-          <section className="border-line bg-surface rounded-[var(--radius)] border">
-            <header className="border-line border-b px-4 py-2.5">
-              <h2 className="text-sm font-medium">Carrito</h2>
-            </header>
-            {cart.isPending ? (
-              <p className="text-muted p-4 text-sm">Leyendo el carrito…</p>
-            ) : cart.error ? (
-              <p className="text-closed p-4 text-sm">{(cart.error as Error).message}</p>
-            ) : rows.length === 0 ? (
-              // Un carrito vacío y un carrito nunca leído se ven igual y no son
-              // lo mismo: sin sincronizar, la app no sabe qué hay en el portal.
-              <div className="p-4">
-                {cart.data?.syncedAt ? (
-                  <p className="text-muted text-sm">El carrito está vacío. Agregá materias desde Buscar o mandá un plan.</p>
-                ) : (
-                  <>
-                    <p className="text-sm">Todavía no leíste tu carrito del portal.</p>
+
+          {stage === 'carrito' && (
+            <>
+              {catalog.data && (
+                <section className="border-line bg-surface rounded-[var(--radius)] border p-4">
+                  <div className="mb-3">
+                    <h2 className="text-sm font-medium">Enviar al carrito</h2>
+                    <p className="text-muted mt-1 text-xs">
+                      Primero las materias pendientes de tu pénsum que se ofrecen en este ciclo.
+                    </p>
+                  </div>
+                  <CourseSearchBox
+                    courses={catalog.data.courses.filter((course) =>
+                      course.sections.some((section) => !termId || section.term === termId)
+                    )}
+                    suggestions={recommendedCourses}
+                    placeholder="Buscar una materia para el carrito…"
+                  />
+                </section>
+              )}
+
+              <section className="border-line bg-surface rounded-[var(--radius)] border">
+                <header className="border-line flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5">
+                  <h2 className="text-sm font-medium">Carrito</h2>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {/* La salida presencial vive al lado de la digital porque es
+                        la misma acción por otro canal, y es la que queda cuando
+                        el portal ya cerró. Antes vivía en otra pantalla, así que
+                        el día que más falta hacía había que ir a buscarla. */}
                     <button
                       type="button"
-                      onClick={() => refresh.mutate()}
-                      disabled={refresh.isPending}
-                      className="bg-accent text-accent-fg mt-3 rounded-[var(--radius)] px-3 py-2 text-sm font-medium disabled:opacity-50"
+                      onClick={() => setHoja(true)}
+                      title="La lista para llevar impresa a secretaría"
+                      className="border-line hover:bg-surface-2 flex min-h-9 items-center gap-2 rounded-[var(--radius)] border px-3 py-1.5 text-sm"
                     >
-                      {refresh.isPending ? 'Leyendo PeopleSoft…' : 'Traerlo de PeopleSoft'}
+                      <Printer className="size-4" aria-hidden />
+                      Hoja para secretaría
                     </button>
-                  </>
-                )}
-              </div>
-            ) : (
-              <ul className="divide-line divide-y">
-                {rows.map((row) => (
-                  <li key={row.index} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-3">
-                    <CourseChip
-                      code={row.courseCode ?? row.classLabel}
-                      title={row.title}
-                      classNbr={row.classNbr}
-                      size="sm"
-                    />
-                    <span className="flex items-center gap-3">
-                      <span className="text-muted tabular font-mono text-xs">
-                        {row.meetings
-                          .map((m) => (m.start ? `${m.days.join('')} ${m.start}–${m.end}` : 'TBA'))
-                          .join(' · ') || 'Sin horario'}
-                      </span>
-                      {row.status && <SeatBadge status={row.status} />}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          {/* El horario sube al chequeo maestro: aquí se lee como una prueba,
-              no como decoración al final de la pantalla. */}
-          {blocks.length > 0 && <WeeklyGrid blocks={blocks} />}
-        </div>
-
-        <aside className="space-y-4">
-          <div className="border-line bg-surface overflow-hidden rounded-[var(--radius)] border">
-            <div className="bg-accent h-1" aria-hidden />
-            <div className="space-y-3 p-4">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h2 className="text-sm font-medium">Ventana publicada</h2>
-                  <p className="text-muted text-xs">PeopleSoft · {terms.data?.next?.label ?? 'próximo ciclo'}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => refreshWindow.mutate()}
-                  disabled={refreshWindow.isPending}
-                  className="text-accent text-xs font-medium underline underline-offset-2 disabled:opacity-50"
-                >
-                  {refreshWindow.isPending ? 'leyendo…' : 'actualizar'}
-                </button>
-              </div>
-              {enrollmentWindow ? (
-                <div>
-                  <div className="tabular font-display text-xl font-semibold tracking-tight">
-                    {new Date(`${enrollmentWindow.startsAt}T12:00:00`).toLocaleDateString('es-DO', {
-                      day: 'numeric',
-                      month: 'short',
-                      year: 'numeric',
-                    })}
+                    <Link
+                      to="/inscripcion/revisar"
+                      className="bg-accent text-accent-fg flex min-h-9 items-center gap-2 rounded-[var(--radius)] px-3 py-1.5 text-sm font-medium"
+                    >
+                      Revisar e inscribir
+                    </Link>
                   </div>
-                  <p className="text-muted mt-0.5 text-xs">
-                    hasta el{' '}
-                    {new Date(`${enrollmentWindow.endsAt}T12:00:00`).toLocaleDateString('es-DO', {
-                      day: 'numeric',
-                      month: 'short',
-                    })}
-                  </p>
-                  {enrollmentWindow.precision === 'date' && (
-                    <p className="border-waitlist/40 bg-waitlist/10 text-waitlist mt-3 rounded-[var(--radius)] border px-2.5 py-2 text-xs">
-                      El portal no publica la hora. Escribí abajo la hora comunicada por tu escuela; mikampus no asumirá medianoche.
+                </header>
+
+                {cart.isPending ? (
+                  <p className="text-muted p-4 text-sm">Leyendo el carrito…</p>
+                ) : cart.error ? (
+                  <p className="text-closed p-4 text-sm">{(cart.error as Error).message}</p>
+                ) : rows.length === 0 ? (
+                  // Un carrito vacío y uno nunca leído se ven igual y no son lo
+                  // mismo: sin sincronizar, la app no sabe qué hay en el portal.
+                  <div className="p-4">
+                    {cart.data?.syncedAt ? (
+                      <p className="text-muted text-sm">
+                        El carrito está vacío. Arma un plan en la etapa anterior o busca una materia arriba.
+                      </p>
+                    ) : (
+                      <>
+                        <p className="text-sm">Todavía no se ha leído tu carrito de MiCampus.</p>
+                        <button
+                          type="button"
+                          onClick={() => refresh.mutate()}
+                          disabled={refresh.isPending}
+                          className="bg-accent text-accent-fg mt-3 min-h-11 rounded-[var(--radius)] px-3 py-2 text-sm font-medium disabled:opacity-50"
+                        >
+                          {refresh.isPending ? 'Leyendo PeopleSoft…' : 'Traerlo de PeopleSoft'}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <ul className="divide-line divide-y">
+                    {rows.map((row) => (
+                      <li key={row.index} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-3">
+                        <CourseChip code={row.courseCode ?? row.classLabel} title={row.title} classNbr={row.classNbr} size="sm" />
+                        <span className="flex items-center gap-3">
+                          <span className="text-muted tabular font-mono text-xs">
+                            {row.meetings.map((m) => (m.start ? `${m.days.join('')} ${formatRange12(m.start, m.end)}` : 'TBA')).join(' · ') ||
+                              'Sin horario'}
+                          </span>
+                          {row.status && <SeatBadge status={row.status} />}
+                          {/* Quitar del carrito no es darse de baja: el carrito
+                              es una lista de intenciones, no matrícula. Por eso
+                              alcanza con una confirmación y no con el ritual de
+                              escribir el código que exige soltar un cupo. */}
+                          <button
+                            type="button"
+                            onClick={() => removeRow(row)}
+                            // Solo SU fila se apaga, no la lista entera: quitar
+                            // una materia no es motivo para congelar las otras.
+                            disabled={removing === String(row.index)}
+                            aria-label={`Quitar ${row.courseCode ?? row.classLabel} del carrito`}
+                            title="Quitar del carrito"
+                            className="tap text-muted hover:text-closed disabled:opacity-40"
+                          >
+                            <Trash2
+                              className="size-4"
+                              aria-hidden
+                            />
+                          </button>
+                        </span>
+                        {/* Lo que el portal no puede decirte: cómo venía este
+                            cupo. mikampus lo sabe porque lo viene anotando. */}
+                        {row.classNbr && trends.data?.trends[row.classNbr]?.summary && (
+                          <span
+                            className={`basis-full text-xs ${
+                              trends.data.trends[row.classNbr].direction === 'filling' ? 'text-waitlist' : 'text-muted'
+                            }`}
+                          >
+                            {trends.data.trends[row.classNbr].summary}
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              {(hasCollision || hasClosedSection) && (
+                <section className="border-waitlist/40 bg-waitlist/10 text-waitlist rounded-[var(--radius)] border p-3 text-sm">
+                  {hasCollision && <p>Hay secciones que chocan en el horario proyectado. Ajusta el carrito antes de inscribir.</p>}
+                  {hasClosedSection && (
+                    <p className={hasCollision ? 'mt-1' : ''}>
+                      Hay secciones cerradas. Puedes activar el watcher o elegir otro grupo.
                     </p>
                   )}
-                </div>
-              ) : (
-                <p className="text-muted text-xs">Todavía no has leído Enrollment Dates.</p>
+                </section>
               )}
-              {refreshWindow.error && <p className="text-closed text-xs">{refreshWindow.error.message}</p>}
-            </div>
-          </div>
 
-          <div className="border-line bg-surface space-y-3 rounded-[var(--radius)] border p-4">
-            <h2 className="text-sm font-medium">Hora de inscripción</h2>
-            {scheduledAt ? (
-              <div className="space-y-2">
-                <Countdown toISO={scheduledAt} />
-                <div className="text-muted text-xs">
-                  {new Date(scheduledAt).toLocaleString('es-DO')}
-                  <button
-                    onClick={() => unschedule.mutate()}
-                    className="text-closed ml-2 underline underline-offset-2"
-                  >
-                    cancelar
-                  </button>
-                </div>
-                <p className="text-muted text-xs">
-                  {state.data?.schedule?.prewarmed
-                    ? 'El asistente ya está preparado; a la hora exacta solo se enviará.'
-                    : `Preparación automática desde ${new Date(state.data?.schedule?.prewarmAtISO ?? scheduledAt).toLocaleString('es-DO')}.`}
-                </p>
-              </div>
-            ) : (
-              <div className="flex flex-col gap-2">
-                <input
-                  type="datetime-local"
-                  value={at}
-                  onChange={(e) => setAt(e.target.value)}
-                  className="border-line bg-bg rounded-[var(--radius)] border px-2 py-1.5 text-sm"
-                />
-                <button
-                  disabled={!at || schedule.isPending}
-                  onClick={() => schedule.mutate()}
-                  className="bg-accent text-accent-fg rounded-[var(--radius)] px-3 py-1.5 text-sm font-medium disabled:opacity-50"
-                >
-                  Programar disparo
-                </button>
-              </div>
-            )}
-          </div>
+              {blocks.length > 0 && <WeeklyGrid blocks={blocks} onSelect={setDetalleClase} />}
 
-          <div className="border-line bg-surface space-y-3 rounded-[var(--radius)] border p-4">
-            <div>
-              <h2 className="text-sm font-medium">Validación previa</h2>
-              <p className="text-muted mt-1 text-xs">Comprueba qué pre-chequeos habilitó PUCMM antes de someter.</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => validation.mutate()}
-              disabled={validation.isPending || rows.length === 0}
-              className="border-line hover:bg-surface-2 w-full rounded-[var(--radius)] border px-3 py-2 text-sm font-medium disabled:opacity-50"
-            >
-              Validar carrito ahora
-            </button>
-            {validation.data && !validation.data.validate.supported && (
-              <div className="border-line bg-bg rounded-[var(--radius)] border p-2.5 text-xs">
-                <p className="font-medium">Validate no está habilitado por PUCMM</p>
-                <p className="text-muted mt-1">{validation.data.validate.reason}</p>
-                <p className="text-muted mt-2">
-                  Waitlist: {validation.data.waitlistChoice.reason} {validation.data.waitlistPosition.reason}
-                </p>
-              </div>
-            )}
-            {validation.error && <p className="text-closed text-xs">{validation.error.message}</p>}
-          </div>
-
-          <div className="border-line bg-surface space-y-3 rounded-[var(--radius)] border p-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-medium">Watcher de cupos</h2>
-              <button
-                role="switch"
-                aria-checked={watcherOn}
-                onClick={() => watch.mutate({ enabled: !watcherOn, autoEnroll: false })}
-                className={`h-6 w-10 rounded-full p-0.5 transition-colors duration-100 ${watcherOn ? 'bg-accent' : 'bg-surface-2 border-line border'}`}
-              >
-                <span className={`block size-5 rounded-full bg-white transition-transform duration-100 ${watcherOn ? 'translate-x-4' : ''}`} />
-              </button>
-            </div>
-            <p className="text-muted text-xs">
-              {watcherOn
-                ? `Ciclo efectivo: cada ${Math.round((state.data?.watcher?.intervalMs ?? 45_000) / 1000)}s.`
-                : 'Consulta compartida: una sola cuenta revisa las materias vigiladas de todos.'}
-            </p>
-            <p className="text-muted text-xs">El intervalo se ajusta al presupuesto del servidor durante el pico.</p>
-            {watcherOn && (
-              <label className="border-line flex items-start gap-2 rounded-[var(--radius)] border p-2.5 text-xs">
-                <input
-                  type="checkbox"
-                  checked={autoEnrollOn}
-                  disabled={watch.isPending}
-                  onChange={(event) => watch.mutate({ enabled: true, autoEnroll: event.target.checked })}
-                  className="mt-0.5"
-                />
-                <span>
-                  <span className="block font-medium">Inscribirme al instante si abre cupo</span>
-                  <span className="text-muted">
-                    {autoEnrollOn
-                      ? 'Activo con cola FIFO. Si no conocemos tu hora exacta, solo te avisará hasta que abra.'
-                      : 'Por defecto solo avisa; activarlo pide consentimiento explícito.'}
-                  </span>
-                </span>
-              </label>
-            )}
-            {state.data?.watcher?.queue.map((item) => (
-              <p key={item.courseCode} className="text-muted text-xs">
-                Fila de {item.courseCode}: posición {item.position} de {item.total}.
-              </p>
-            ))}
-            {watch.error && <p className="text-closed text-xs">{watch.error.message}</p>}
-          </div>
-
-          {stage !== 'ready' && stage !== 'live' && (
-            <button
-              disabled={enroll.isPending || rows.length === 0}
-              onClick={() => enroll.mutate()}
-              className="border-line hover:bg-surface-2 w-full rounded-[var(--radius)] border px-3 py-2 text-sm font-medium disabled:opacity-50"
-            >
-              Inscribir ahora de todas formas
-            </button>
+              {remove.error && (
+                <p className="text-closed text-sm">No se pudo quitar del carrito: {(remove.error as Error).message}</p>
+              )}
+            </>
           )}
-        </aside>
+
+          {refresh.error && (
+            <p className="text-closed text-sm">PeopleSoft no respondió al leer el carrito ({(refresh.error as Error).message}).</p>
+          )}
+        </div>
+
+        <EnrollmentContext
+          term={selectedTerm}
+          cartRows={rows.length}
+          hasCollision={hasCollision}
+          hasClosedSection={hasClosedSection}
+          onResolveTerm={() => discovery.mutate()}
+        />
       </div>
 
       <ActivityFeed />
+
+      <ClassDetail block={detalleClase} onClose={() => setDetalleClase(null)} />
+
+      {/* La lista para llevar impresa. Es la salida que queda cuando el portal
+          ya no inscribe, así que vive pegada al enlace de inscribir y no en otra
+          pantalla. */}
+      {hoja && (
+        <div className="bg-bg/80 fixed inset-0 z-50 overflow-auto p-4 print:static print:overflow-visible print:p-0">
+          <div className="border-line bg-surface mx-auto max-w-3xl rounded-[var(--radius)] border p-4 print:border-0">
+            <div className="mb-3 flex items-center justify-between print:hidden">
+              <h2 className="text-sm font-medium">Hoja para secretaría</h2>
+              <button
+                type="button"
+                onClick={() => setHoja(false)}
+                className="text-muted hover:text-fg flex min-h-9 items-center gap-1.5 px-2 text-xs"
+              >
+                <X className="size-4" aria-hidden />
+                Cerrar
+              </button>
+            </div>
+            {mesa.isPending ? (
+              <p className="text-muted text-sm">Armando la hoja…</p>
+            ) : mesa.data ? (
+              <HojaSecretaria mesa={mesa.data} />
+            ) : (
+              <p className="text-closed text-sm">
+                {(mesa.error as Error)?.message ?? 'No se pudo armar la hoja'}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
-}
-
-type EnrollmentStage = 'preparing' | 'ready' | 'armed' | 'live' | 'result';
-
-function stageCopy(stage: EnrollmentStage) {
-  switch (stage) {
-    case 'preparing':
-      return { title: 'Preparando', description: 'Revisá el carrito, los choques y los cupos antes de comprometer el disparo.' };
-    case 'ready':
-      return { title: 'Armado para inscribir', description: 'El carrito no muestra problemas. Podés inscribir ahora o programar tu hora.' };
-    case 'armed':
-      return { title: 'Disparo armado', description: 'Tu horario quedó preparado. mikampus conserva el contexto y te muestra cada paso al ejecutarse.' };
-    case 'live':
-      return { title: 'Operación en vivo', description: 'No cierres esta pantalla: el feed registra la respuesta de PeopleSoft paso a paso.' };
-    case 'result':
-      return { title: 'Resultado recibido', description: 'Revisá el feed para confirmar cada materia y activá el watcher para las que no entraron.' };
-  }
-}
-
-function StageIcon({ stage }: { stage: EnrollmentStage }) {
-  const Icon = stage === 'preparing' ? AlertTriangle : stage === 'ready' ? CircleDot : stage === 'armed' ? Clock3 : stage === 'live' ? Radio : CheckCircle2;
-  const tone = stage === 'preparing' ? 'text-waitlist bg-waitlist/10' : stage === 'result' ? 'text-open bg-open/10' : 'text-accent bg-accent/10';
-  return <span className={`flex size-10 items-center justify-center rounded-full ${tone}`}><Icon className="size-5" aria-hidden /></span>;
 }

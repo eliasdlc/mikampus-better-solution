@@ -1,4 +1,5 @@
 import { chromium } from 'playwright';
+import { browserLaunchOptions } from '../src/browser.js';
 import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {
@@ -8,10 +9,11 @@ import {
   mergeDuplicateCourses,
 } from '../src/peoplesoft/advisement.js';
 
-// Corre el parser del advisement report contra HTML real volcado del portal,
-// sin tocarlo. Misma red que los otros parsers: si PeopleSoft cambia los IDs,
+// Corre el parser del advisement report contra HTML volcado del portal, sin
+// tocarlo. La estructura es la del portal; notas y términos son sintéticos
+// (fixtures/manifest.json). Misma red que los otros parsers: si PeopleSoft cambia los IDs,
 // esto falla antes que un sync en vivo.
-const browser = await chromium.launch();
+const browser = await chromium.launch(await browserLaunchOptions());
 const page = await browser.newPage();
 await page.setContent(await readFile('fixtures/recon-advisement.html', 'utf8'));
 
@@ -43,7 +45,7 @@ assert.equal(lab.title, 'Lab. FIS-139');
 // search) y una fila sin icono es una materia pendiente.
 assert.equal(lab.status, 'taken', 'el lab está cursado');
 assert.equal(lab.grade, 'S');
-assert.equal(lab.takenTerm, 'Enero de 2025');
+assert.equal(lab.takenTerm, 'Enero de 2053');
 assert.equal(teoria.status, 'pending', 'sin icono de estado = pendiente');
 assert.equal(teoria.grade, null, 'una materia pendiente no tiene nota');
 

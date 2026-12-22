@@ -1,15 +1,52 @@
-import { enrollFromCart, finishPreparedEnrollment, prepareEnrollment } from './peoplesoft/enroll.js';
-import { hasLiveCredentials, withPage, SERVICE_USER_ID } from './session.js';
+import { hasLiveCredentials, withPage } from './session.js';
+import { LOCAL_USER_ID } from './users.js';
 import { notifyFromEvent } from './notify.js';
-import { db, logAction } from './db.js';
+import { db } from './db.js';
+import { readMeta, writeMeta } from './appMeta.js';
 import { syncCatalogCourse } from './peoplesoft/catalog.js';
+import { syncSchedule } from './peoplesoft/mySchedule.js';
 import { readTerms } from './terms.js';
 import { reportOperatorFailure, reportOperatorSuccess } from './operatorNotify.js';
+import { enrollmentInFlight, enrollmentPortal } from './enrollments.js';
+import { recoverReviews } from './enrollmentReview.js';
 
-// El scheduler por usuario (Fase 2): cada estudiante tiene SU disparo a hora
-// fija y SU watcher, persistidos en DB (tablas schedules/watchers) — si el
-// server se reinicia a las 5:59am, el disparo de las 6:00 sobrevive. En
-// memoria viven solo los setTimeout, que restoreTimers() rearma al arrancar.
+// The student's manual enrollment lives in enrollments.js. It is re-exported
+// here only for the write lane, which already reaches it through this module.
+// This module never calls it: scripts/test-enroll-guard.mjs fails if it does.
+export { runEnrollNow } from './enrollments.js';
+
+// Nothing enrolls by itself (DESIGN.md, Inscripción ronda 4): no fixed-time
+// schedule, no automatic enrollment from the watcher. What stays is the seat
+// watcher, which only reads and notifies, persisted so it survives a restart.
+// user_id stays in the tables for old local data; the runtime only knows the
+// local identity.
+
+// Qué mira el watcher. La distinción no es cosmética: son dos hechos distintos
+// del portal y le sirven a personas distintas.
+//
+//   seats  — se liberó un asiento en LA sección que ya elegiste en el carrito.
+//            Es lo que te deja entrar sin cambiar nada de tu horario.
+//   groups — apareció un NRC que antes no existía, con cupo. No es tu sección:
+//            es la universidad abriendo un grupo nuevo, y sirve para decidir un
+//            swap.
+//
+// Ninguno de los dos inscribe: avisan, y tú confirmas.
+//
+// Elegir uno no cambia lo que se le pide al portal —el scan de una materia es
+// el mismo y lo comparten todos los watchers—, solo qué te interrumpe. Por eso
+// acotar el alcance no hace el watcher más rápido ni más liviano: lo hace menos
+// ruidoso, que es el problema real.
+export const WATCHER_SCOPES = ['seats', 'groups', 'both'];
+export const DEFAULT_WATCHER_SCOPE = 'both';
+export const WATCHER_SCOPE_LABELS = {
+  seats: 'solo cupos de tus secciones',
+  groups: 'solo grupos nuevos',
+  both: 'cupos y grupos nuevos',
+};
+
+function scopeWatches(scope, what) {
+  return scope === 'both' || scope === what;
+}
 
 const listeners = new Set();
 export function onEvent(fn) {
@@ -37,209 +74,114 @@ function emit(event) {
 // operaciones en vivo (leer el horario, refrescar cupos) también publican acá.
 export const emitEvent = emit;
 
-// userId → { schedule: { atISO, timer } | null }. Los watchers no tienen timer
-// propio: desde L4 hay un solo loop de la cuenta de servicio para todos.
-const perUser = new Map();
-
-function stateFor(userId) {
-  let s = perUser.get(userId);
-  if (!s) {
-    s = { schedule: null };
-    perUser.set(userId, s);
-  }
-  return s;
-}
-
 export function getState(userId) {
-  const s = stateFor(userId);
   const watcher = db
-    .prepare('SELECT last_check_at, auto_enroll, activation_order, appointment_at FROM watchers WHERE user_id = ?')
+    .prepare('SELECT last_check_at, status, next_check_at, consecutive_failures, pause_reason, last_state, scope FROM watchers WHERE user_id = ?')
     .get(userId);
   return {
-    schedule: s.schedule ? { atISO: s.schedule.atISO, prewarmAtISO: s.schedule.prewarmAtISO, prewarmed: s.schedule.prewarmed } : null,
     // Es el ciclo efectivo, no una promesa de que el siguiente tick global le
     // toque a ESTA materia. Con N materias y presupuesto B, una materia se
     // revisa como máximo cada ceil(N / B) ticks.
+    // El ritmo configurado se sirve SIEMPRE, haya watcher o no: la pantalla
+    // tiene que poder mostrarlo y dejarlo cambiar antes de encenderlo, no
+    // solamente mientras corre.
+    watcherSettings: {
+      tickMs: watcherTickMs(),
+      minTickMs: MIN_WATCHER_TICK_MS,
+      maxTickMs: MAX_WATCHER_TICK_MS,
+      watchedCourses: watchedCourses().length,
+      effectiveIntervalMs: effectiveWatcherIntervalMs(),
+    },
     watcher: watcher
       ? {
           intervalMs: effectiveWatcherIntervalMs(),
+          tickMs: watcherTickMs(),
           lastCheckAt: watcher.last_check_at ?? null,
-          autoEnroll: watcher.auto_enroll === 1,
-          activationOrder: watcher.activation_order,
-          appointmentAt: watcher.appointment_at ?? null,
-          queue: queuePositionsForUser(userId),
+          scope: watcher.scope ?? DEFAULT_WATCHER_SCOPE,
+          status: watcher.status,
+          nextCheckAt: watcher.next_check_at ?? null,
+          consecutiveFailures: watcher.consecutive_failures ?? 0,
+          pauseReason: watcher.pause_reason ?? null,
+          lastState: watcher.last_state ?? null,
         }
       : null,
   };
 }
 
-export async function runEnrollNow(userId, reason) {
-  emit({ type: 'log', userId, message: `Ejecutando inscripción (${reason})...` });
-  let result;
-  try {
-    result = await withPage(userId, (page) => enrollFromCart(page), { retry: false });
-  } catch (err) {
-    // No se sabe si el submit llegó: el audit log lo dice tal cual (ok NULL).
-    logAction({ userId, action: 'enroll', detail: reason, response: err.message, ok: null });
-    emit({
-      type: 'notice',
-      userId,
-      level: 'error',
-      title: 'La inscripción falló',
-      body: err.message,
-      key: 'enroll-error',
-    });
-    throw err;
-  }
+// ── Prioridad sobre la única sesión del portal (P1) ─────────────────────────
+//
+// `withPage` es una fila FIFO: encolar un refresh de carrito delante de un
+// submit lo retrasa de verdad, y ese retraso se mide en cupos perdidos. El
+// orquestador de sincronización consulta este gate ANTES de encolar nada.
+//
+// The critical operation is an enrollment the student confirmed
+// (enrollments.js counts it while it runs), or a submit a persisted row says
+// is still on its way. A pending fixed-time row no longer holds anything: it
+// never fires.
 
-  return recordEnrollResult(userId, result, reason);
+/**
+ * Por qué una operación no crítica no debe tocar el portal ahora. null = libre.
+ */
+export function portalPriorityHold(userId) {
+  if (enrollmentInFlight()) return 'hay una inscripción en curso: el portal queda para esa operación';
+  const busy = db
+    .prepare("SELECT 1 FROM schedules WHERE user_id = ? AND state IN ('preparing', 'submitting') LIMIT 1")
+    .get(userId);
+  if (busy) return 'hay una inscripción en curso: el portal queda para esa operación';
+  return null;
 }
 
-function recordEnrollResult(userId, result, reason) {
-  if (!result.ok) {
-    logAction({ userId, action: 'enroll', detail: reason, response: result.reason, ok: false });
-    emit({
-      type: 'notice',
-      userId,
-      level: 'error',
-      title: 'No se pudo procesar el carrito',
-      body: result.reason,
-      key: `enroll-not-ok:${result.reason}`,
-    });
-    return result;
-  }
-
-  // Una fila del audit log por materia, con la respuesta literal del portal
-  // ("Success: ..." / "Error: Class 4521 is full"): la feature de confianza
-  // del §8 se escribe acá, en el momento.
-  for (const r of result.results) {
-    logAction({ userId, action: 'enroll', detail: r.classLabel, response: r.message, ok: r.success });
-  }
-
-  const failures = result.results.filter((r) => !r.success);
-  emit({ type: 'enroll-result', userId, results: result.results, reason });
-
-  if (failures.length > 0) {
-    emit({
-      type: 'log',
-      userId,
-      message: `Sin cupo todavía: ${failures.map((f) => f.classLabel).join(', ')}`,
-    });
-  }
-  return result;
-}
-
-// ── Disparo a hora fija (persistido) ───────────────────────────────────────
-
-const PREWARM_LEAD_MS = 8 * 60_000;
-const PREWARM_RETRY_MS = 60_000;
-// Los logins de una misma escuela llegan concentrados a la misma hora. Si
-// todos los pre-warms arrancan exactamente en T-8, solo movimos el pico de
-// las 6:00 a las 5:52. El offset es estable por usuario+disparo: reparte CPU
-// y tráfico, y un reinicio no reordena ni vuelve a concentrar los logins.
-const PREWARM_JITTER_MS = positiveEnv('PREWARM_JITTER_MS', 3 * 60_000, 0);
-
-function stableJitter(userId, atISO, maximum) {
-  if (!maximum) return 0;
-  let hash = 2166136261;
-  for (const char of `${userId}:${atISO}`) {
-    hash ^= char.charCodeAt(0);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0) % (maximum + 1);
-}
-
-// Se exporta para que el ensayo del día-D pueda comprobar la distribución sin
-// esperar timers reales ni abrir una sesión de PeopleSoft.
-export function prewarmAtFor(userId, atISO, now = Date.now()) {
-  const at = new Date(atISO).getTime();
-  if (Number.isNaN(at)) throw new Error('Fecha/hora inválida');
-  // Reservamos al menos un minuto antes de T0 para que un fallo de pre-warm
-  // tenga una oportunidad de reintento. Un disparo creado con menos margen
-  // empieza a preparar de inmediato, que es mejor que esperar al jitter.
-  const latest = at - PREWARM_RETRY_MS;
-  const jitter = Math.min(PREWARM_JITTER_MS, Math.max(0, PREWARM_LEAD_MS - PREWARM_RETRY_MS));
-  const staggered = at - PREWARM_LEAD_MS + stableJitter(userId, atISO, jitter);
-  return new Date(Math.max(now, Math.min(staggered, latest))).toISOString();
-}
-
-async function prewarmSchedule(userId, schedule) {
-  if (schedule.prewarmed || Date.now() >= new Date(schedule.atISO).getTime()) return;
-  emit({ type: 'log', userId, message: 'Preparando sesión y asistente de inscripción…' });
-  try {
-    const result = await withPage(userId, (page) => prepareEnrollment(page), { retry: true });
-    if (!result.ok) throw new Error(`PeopleSoft no dejó listo el asistente (${result.reason})`);
-    schedule.prewarmed = true;
-    emit({ type: 'log', userId, message: 'Disparo preparado: a la hora exacta solo se enviará la inscripción.' });
-    reportOperatorSuccess(`prewarm:user:${userId}`);
-  } catch (err) {
-    emit({ type: 'notice', userId, level: 'error', title: 'No se pudo preparar tu inscripción', body: err.message, key: 'schedule-prewarm-error' });
-    reportOperatorFailure(`prewarm:user:${userId}`, err.message).catch(() => {});
-    const remaining = new Date(schedule.atISO).getTime() - Date.now();
-    if (remaining > PREWARM_RETRY_MS) {
-      schedule.prewarmTimer = setTimeout(() => prewarmSchedule(userId, schedule), PREWARM_RETRY_MS);
-    }
-  }
-}
-
-async function fireSchedule(userId, schedule) {
-  db.prepare('DELETE FROM schedules WHERE user_id = ?').run(userId);
-  const s = stateFor(userId);
-  if (s.schedule === schedule) s.schedule = null;
-  clearTimeout(schedule.prewarmTimer);
-  try {
-    // Si el pre-warm sobrevivió hasta T0, no hay navegación ni Step 1 aquí.
-    // Si no, el fallback completo es más lento pero todavía intenta inscribir.
-    if (schedule.prewarmed) {
-      const prepared = await withPage(userId, (page) => finishPreparedEnrollment(page), { retry: false });
-      if (prepared.ok) return await recordEnrollResult(userId, prepared, 'hora programada');
-    }
-    return await runEnrollNow(userId, 'hora programada (sin pre-warm)');
-  } catch (err) {
-    emit({ type: 'notice', userId, level: 'error', title: 'El disparo programado falló', body: err.message, key: 'schedule-fire-error' });
-    reportOperatorFailure(`schedule:user:${userId}`, err.message).catch(() => {});
-    throw err;
-  }
-}
-
-function armSchedule(userId, atISO) {
-  const s = stateFor(userId);
-  clearTimeout(s.schedule?.timer);
-  clearTimeout(s.schedule?.prewarmTimer);
-  const ms = new Date(atISO).getTime() - Date.now();
-  const prewarmAtISO = prewarmAtFor(userId, atISO);
-  const prewarmAt = Math.max(0, new Date(prewarmAtISO).getTime() - Date.now());
-  const schedule = { atISO, prewarmAtISO, prewarmed: false, prewarmTimer: null, timer: null };
-  schedule.prewarmTimer = setTimeout(() => prewarmSchedule(userId, schedule), prewarmAt);
-  schedule.timer = setTimeout(() => fireSchedule(userId, schedule).catch(() => {}), Math.max(ms, 0));
-  s.schedule = schedule;
-}
-
-export function scheduleFixedTime(userId, atISO) {
-  cancelSchedule(userId);
-  const at = new Date(atISO).getTime();
-  if (Number.isNaN(at)) throw new Error('Fecha/hora inválida');
-  if (at - Date.now() <= 0) throw new Error('La hora debe ser en el futuro');
-
-  db.prepare(
-    `INSERT INTO schedules (user_id, at_iso) VALUES (?, ?)
-     ON CONFLICT(user_id) DO UPDATE SET at_iso = excluded.at_iso, created_at = datetime('now')`
-  ).run(userId, new Date(at).toISOString());
-  armSchedule(userId, new Date(at).toISOString());
-  emit({ type: 'schedule-set', userId, atISO });
-  emit({ type: 'log', userId, message: `Inscripción programada para ${new Date(at).toLocaleString('es-DO')}` });
-}
+// ── Lo que dejó la inscripción programada ─────────────────────────────────
+//
+// Fixed-time enrollment no longer exists. Its rows stay in `schedules` (a
+// retired row can be read back and the change undone) and DELETE /api/schedule
+// still clears them.
+export const SCHEDULE_RETIRED_NOTICE =
+  'La inscripción programada ya no existe. Te aviso cuando abra tu cita y la confirmas tú.';
 
 export function cancelSchedule(userId) {
-  const s = stateFor(userId);
-  db.prepare('DELETE FROM schedules WHERE user_id = ?').run(userId);
-  if (s.schedule) {
-    clearTimeout(s.schedule.timer);
-    clearTimeout(s.schedule.prewarmTimer);
-    s.schedule = null;
+  const { changes } = db.prepare('DELETE FROM schedules WHERE user_id = ?').run(userId);
+  if (changes) {
     emit({ type: 'schedule-set', userId, atISO: null });
-    emit({ type: 'log', userId, message: 'Programación cancelada' });
+    emit({ type: 'log', userId, message: 'Programación borrada' });
   }
+}
+
+/**
+ * Turns off what the previous version could fire by itself: a pending
+ * fixed-time schedule and a watcher with automatic enrollment. Nothing is
+ * deleted. A schedule caught mid-submit by a crash becomes 'uncertain', so
+ * reconcileUncertainSchedules reads Mi Horario instead of guessing. Each
+ * affected student gets one notice; a start that finds nothing says nothing.
+ */
+function retireSelfEnrollment() {
+  const users = new Set();
+  const retire = db.prepare(
+    "UPDATE schedules SET state = ?, updated_at = datetime('now'), last_error = ? WHERE user_id = ?"
+  );
+  for (const row of db.prepare("SELECT user_id, state FROM schedules WHERE state IN ('pending', 'preparing', 'submitting')").all()) {
+    if (row.state === 'submitting') {
+      retire.run('uncertain', 'El agente se detuvo durante el envío', row.user_id);
+    } else {
+      retire.run('retired', SCHEDULE_RETIRED_NOTICE, row.user_id);
+      users.add(row.user_id);
+    }
+  }
+  for (const row of db.prepare('SELECT user_id FROM watchers WHERE auto_enroll = 1').all()) {
+    db.prepare('UPDATE watchers SET auto_enroll = 0 WHERE user_id = ?').run(row.user_id);
+    users.add(row.user_id);
+  }
+  for (const userId of users) {
+    emit({
+      type: 'notice',
+      userId,
+      level: 'info',
+      title: 'Ya no hay inscripción automática',
+      body: SCHEDULE_RETIRED_NOTICE,
+      key: 'schedule-retired',
+    });
+  }
+  return users.size;
 }
 
 // ── Watcher compartido (persistido) ───────────────────────────────────────
@@ -254,9 +196,70 @@ function positiveEnv(name, fallback, minimum = 1) {
   return Number.isFinite(value) && value >= minimum ? Math.floor(value) : fallback;
 }
 
-const WATCHER_TICK_MS = positiveEnv('WATCHER_INTERVAL_MS', 45_000, 30_000);
+// El ritmo del watcher es una decisión de quien lo enciende, no del despliegue.
+// Antes solo se podía cambiar con WATCHER_INTERVAL_MS antes de arrancar el
+// agente: para vigilar más agresivamente durante tu hora de inscripción había
+// que reiniciar todo. Ahora la variable de entorno solo fija el DEFAULT y la
+// preferencia vive en app_meta, donde backup/restore/erase ya la cubren.
+//
+// El piso de 30s no es negociable desde la UI: por debajo de eso se le pega al
+// portal más rápido de lo que una página de PeopleSoft termina de cargar, y lo
+// único que se consigue es que la cuenta llame la atención. El techo de una
+// hora es donde "vigilar" deja de significar algo durante una inscripción.
+const WATCHER_TICK_DEFAULT_MS = positiveEnv('WATCHER_INTERVAL_MS', 45_000, 30_000);
+export const MIN_WATCHER_TICK_MS = 30_000;
+export const MAX_WATCHER_TICK_MS = 60 * 60_000;
+const WATCHER_TICK_KEY = 'watcher.tickMs';
+
 const WATCHER_SCRAPE_BUDGET = positiveEnv('WATCHER_SCRAPE_BUDGET', 1);
 const WATCHER_CAREER = process.env.SYNC_CAREER || 'GRDO';
+
+export function watcherTickMs() {
+  // El valor ausente se compara contra null y no se pasa por Number():
+  // Number(null) es 0, que es finito, y sin este cuidado "nunca lo configuré"
+  // se leía como "cero milisegundos" y terminaba pegado al piso de 30s.
+  const raw = readMeta(WATCHER_TICK_KEY);
+  if (raw == null || raw === '') return WATCHER_TICK_DEFAULT_MS;
+  const stored = Number(raw);
+  if (!Number.isFinite(stored)) return WATCHER_TICK_DEFAULT_MS;
+  return Math.min(Math.max(Math.floor(stored), MIN_WATCHER_TICK_MS), MAX_WATCHER_TICK_MS);
+}
+
+/**
+ * Cambia el ritmo y lo aplica ya: si el watcher está corriendo, el timer se
+ * rearma con el valor nuevo en vez de esperar a que alguien lo apague y lo
+ * vuelva a encender. `next_check_at` se recalcula sobre el último check real
+ * para que la cuenta regresiva de la UI no quede mintiendo.
+ */
+export function setWatcherTickMs(ms) {
+  const value = Number(ms);
+  if (!Number.isFinite(value) || value < MIN_WATCHER_TICK_MS || value > MAX_WATCHER_TICK_MS) {
+    throw new Error(
+      `El intervalo tiene que estar entre ${MIN_WATCHER_TICK_MS / 1000}s y ${MAX_WATCHER_TICK_MS / 60_000} min`
+    );
+  }
+  writeMeta(WATCHER_TICK_KEY, String(Math.floor(value)));
+  const tick = watcherTickMs();
+  db.prepare('UPDATE watchers SET interval_ms = ?').run(tick);
+  if (sharedTimer) {
+    clearInterval(sharedTimer);
+    sharedTimer = setInterval(() => runSharedWatcherTick().catch(() => {}), tick);
+  }
+  // La próxima consulta se recalcula en JS y no con datetime() de SQLite: la
+  // columna guarda ISO-8601 con zona, y dejar que SQLite escriba su propio
+  // formato produciría dos formatos distintos en la misma columna.
+  const step = effectiveWatcherIntervalMs();
+  for (const row of db.prepare("SELECT user_id, last_check_at AS lastCheckAt FROM watchers WHERE status = 'running'").all()) {
+    const base = row.lastCheckAt ? new Date(row.lastCheckAt).getTime() : Date.now();
+    db.prepare('UPDATE watchers SET next_check_at = ? WHERE user_id = ?').run(
+      new Date(base + step).toISOString(),
+      row.user_id
+    );
+  }
+  publishWatcherState();
+  emit({ type: 'log', message: `Ritmo del watcher: cada ${Math.round(tick / 1000)}s` });
+  return tick;
+}
 
 let sharedTimer = null;
 let sharedRunning = false;
@@ -265,7 +268,7 @@ let lastCourseKey = null;
 // Es una costura de transporte, no una alternativa de producto: permite que
 // el test ejercite el diff y la persistencia sin abrir Chromium ni tocar PUCMM.
 let scanWatchedCourse = (target) =>
-  withPage(SERVICE_USER_ID, (page) =>
+  withPage(LOCAL_USER_ID, (page) =>
     syncCatalogCourse(page, { term: target.term, career: target.career, courseCode: target.courseCode })
   );
 
@@ -274,17 +277,6 @@ export function setSharedWatcherScanner(scanner) {
   scanWatchedCourse = scanner;
   return () => {
     scanWatchedCourse = previous;
-  };
-}
-
-// Igual que el scanner inyectable: permite probar la política FIFO sin abrir
-// Chromium ni ejecutar una matrícula real.
-let enrollWatcherCandidate = runEnrollNow;
-export function setWatcherEnrollmentRunner(runner) {
-  const previous = enrollWatcherCandidate;
-  enrollWatcherCandidate = runner;
-  return () => {
-    enrollWatcherCandidate = previous;
   };
 }
 
@@ -302,7 +294,7 @@ function watchedCourses() {
        FROM watchers w
        JOIN cart_rows c ON c.user_id = w.user_id
        LEFT JOIN courses k ON k.code = c.course_code
-       WHERE c.course_code IS NOT NULL
+       WHERE c.course_code IS NOT NULL AND w.status = 'running'
        ORDER BY c.course_code, career`
     )
     .all(WATCHER_CAREER)
@@ -310,62 +302,18 @@ function watchedCourses() {
 }
 
 function effectiveWatcherIntervalMs() {
-  return Math.ceil(Math.max(watchedCourses().length, 1) / WATCHER_SCRAPE_BUDGET) * WATCHER_TICK_MS;
+  return Math.ceil(Math.max(watchedCourses().length, 1) / WATCHER_SCRAPE_BUDGET) * watcherTickMs();
 }
 
 function watchersForCourse(courseCode) {
   return db
     .prepare(
-      `SELECT w.user_id AS user_id, c.class_nbr AS class_nbr,
-              w.auto_enroll AS auto_enroll, w.activation_order AS activation_order,
-              w.appointment_at AS appointment_at
+      `SELECT w.user_id AS user_id, c.class_nbr AS class_nbr, w.scope AS scope
        FROM watchers w JOIN cart_rows c ON c.user_id = w.user_id
-       WHERE c.course_code = ?
+       WHERE c.course_code = ? AND w.status = 'running'
        ORDER BY w.activation_order, w.user_id`
     )
     .all(courseCode);
-}
-
-function queuePositionsForUser(userId) {
-  const mine = db.prepare('SELECT activation_order FROM watchers WHERE user_id = ?').get(userId);
-  if (!mine?.activation_order) return [];
-  return db
-    .prepare(
-      `SELECT c.course_code AS courseCode,
-              1 + (SELECT COUNT(*) FROM watchers earlier
-                   JOIN cart_rows earlier_cart ON earlier_cart.user_id = earlier.user_id
-                   WHERE earlier_cart.course_code = c.course_code
-                     AND earlier.auto_enroll = 1
-                     AND earlier.activation_order < ?) AS position,
-              (SELECT COUNT(*) FROM watchers queued
-                   JOIN cart_rows queued_cart ON queued_cart.user_id = queued.user_id
-                   WHERE queued_cart.course_code = c.course_code
-                     AND queued.auto_enroll = 1) AS total
-       FROM cart_rows c
-       WHERE c.user_id = ?
-       GROUP BY c.course_code
-       HAVING total > 1
-       ORDER BY c.course_code`
-    )
-    .all(mine.activation_order, userId);
-}
-
-// Una fecha sin hora no autoriza una matrícula automática: antes de que el
-// usuario llegue a su appointment exacto, PeopleSoft la rechazaría. El watcher
-// sigue avisando; auto-enroll se habilita cuando se conoce una hora concreta
-// (el disparo programado sirve como fuente) o cuando el portal la publique.
-function autoEnrollEligibility(owner, now = Date.now()) {
-  if (owner.auto_enroll !== 1) return { ok: false, reason: 'solo-notificar' };
-  if (owner.appointment_at && now < new Date(owner.appointment_at).getTime()) return { ok: false, reason: 'antes-de-appointment' };
-  if (!owner.appointment_at) {
-    const window = db
-      .prepare('SELECT starts_at, precision FROM enrollment_windows WHERE user_id = ? ORDER BY starts_at LIMIT 1')
-      .get(owner.user_id);
-    if (window?.precision !== 'datetime') return { ok: false, reason: 'appointment-sin-hora' };
-    if (now < new Date(window.starts_at).getTime()) return { ok: false, reason: 'antes-de-appointment' };
-  }
-  if (!hasLiveCredentials(owner.user_id)) return { ok: false, reason: 'sin-credencial' };
-  return { ok: true };
 }
 
 function seatState(courseCode, term) {
@@ -386,9 +334,19 @@ function seatState(courseCode, term) {
 }
 
 function publishWatcherState() {
-  for (const row of db.prepare('SELECT user_id FROM watchers').all()) {
-    emit({ type: 'watcher-set', userId: row.user_id, enabled: true, intervalMs: effectiveWatcherIntervalMs() });
+  for (const row of db.prepare('SELECT user_id, status, pause_reason FROM watchers').all()) {
+    emit({ type: 'watcher-set', userId: row.user_id, enabled: row.status === 'running', status: row.status, reason: row.pause_reason ?? null, intervalMs: effectiveWatcherIntervalMs() });
   }
+}
+
+function activeWatcherCount() {
+  return db.prepare("SELECT COUNT(*) AS n FROM watchers WHERE status = 'running'").get().n;
+}
+
+function pauseWatcher(userId, status, reason) {
+  db.prepare('UPDATE watchers SET status = ?, pause_reason = ?, next_check_at = NULL WHERE user_id = ?').run(status, reason, userId);
+  disarmSharedWatcherIfIdle();
+  emit({ type: 'watcher-set', userId, enabled: false, status, reason });
 }
 
 function nextWatchedCourses(courses) {
@@ -407,27 +365,65 @@ function nextWatchedCourses(courses) {
 function markChecked(courseCode, at) {
   const owners = watchersForCourse(courseCode);
   for (const owner of owners) {
-    db.prepare('UPDATE watchers SET last_check_at = ? WHERE user_id = ?').run(at, owner.user_id);
+    db.prepare("UPDATE watchers SET last_check_at = ?, next_check_at = ?, status = 'running', consecutive_failures = 0, pause_reason = NULL, last_state = 'checked' WHERE user_id = ?")
+      .run(at, new Date(new Date(at).getTime() + effectiveWatcherIntervalMs()).toISOString(), owner.user_id);
   }
   return owners;
 }
 
-async function handleCourseScan(target) {
+async function handleCourseScan(target, progress = {}) {
   const before = seatState(target.courseCode, target.term);
   const hadBaseline = [...before.values()].some((section) => section.status != null);
   const owners = watchersForCourse(target.courseCode);
+  for (const owner of owners) {
+    if (!hasLiveCredentials(owner.user_id)) {
+      pauseWatcher(owner.user_id, 'credentials-required', 'No hay credencial guardada');
+      emit({ type: 'notice', userId: owner.user_id, level: 'error', title: 'Watcher detenido: no hay credencial guardada', body: 'Inicia sesión de nuevo para volver a consultar el portal.', key: 'watcher-credentials-required' });
+    }
+  }
+  const credentialedOwners = watchersForCourse(target.courseCode);
+  if (!credentialedOwners.length) return;
+
+  // El watcher tarda segundos por materia y hasta ahora era una caja negra: la
+  // UI solo veía el resultado. Estos eventos existen para que la pantalla pueda
+  // mostrar QUÉ se está consultando mientras pasa, no solo qué pasó.
+  emit({
+    type: 'watcher-tick',
+    phase: 'course',
+    courseCode: target.courseCode,
+    term: target.term,
+    index: progress.index ?? 0,
+    total: progress.total ?? 1,
+  });
 
   try {
     await scanWatchedCourse(target);
     reportOperatorSuccess(`watcher:${target.courseCode}`);
   } catch (err) {
-    for (const owner of owners) {
+    emit({
+      type: 'watcher-tick',
+      phase: 'course-error',
+      courseCode: target.courseCode,
+      index: progress.index ?? 0,
+      total: progress.total ?? 1,
+      error: err.message,
+    });
+    for (const owner of credentialedOwners) {
+      if (err?.needsCredentials || err?.credentialRejected) {
+        // Un rechazo de password, MFA o CAPTCHA no se reintenta en bucle. Se
+        // corta el watcher y se elimina la excepción persistida; la persona
+        // deberá iniciar sesión y consentir de nuevo desde la UI.
+        pauseWatcher(owner.user_id, 'credentials-required', 'PeopleSoft pidió volver a iniciar sesión o rechazó la credencial');
+      } else {
+        db.prepare("UPDATE watchers SET status = 'backing-off', consecutive_failures = consecutive_failures + 1, pause_reason = ?, next_check_at = ? WHERE user_id = ?")
+          .run(err.message, new Date(Date.now() + effectiveWatcherIntervalMs()).toISOString(), owner.user_id);
+      }
       emit({
         type: 'notice',
         userId: owner.user_id,
         level: 'error',
-        title: `El watcher no pudo consultar ${target.courseCode}`,
-        body: err.message,
+        title: err?.needsCredentials ? 'Watcher detenido: se requiere iniciar sesión' : `El watcher no pudo consultar ${target.courseCode}`,
+        body: err?.needsCredentials ? 'El portal rechazó, pidió un paso adicional o venció la credencial. No se harán más intentos automáticos.' : err.message,
         key: `watcher-course-error:${target.courseCode}`,
       });
     }
@@ -439,6 +435,24 @@ async function handleCourseScan(target) {
   const activeOwners = markChecked(target.courseCode, checkedAt);
   const after = seatState(target.courseCode, target.term);
 
+  // El resultado de ESTA materia, con números: cuántas secciones se miraron y
+  // cuántas quedaron abiertas. Es lo que hace que la pantalla pueda decir "3 de
+  // 7 secciones abiertas" en vez de un spinner sin contenido.
+  const sections = [...after.values()];
+  emit({
+    type: 'watcher-tick',
+    phase: 'course-done',
+    courseCode: target.courseCode,
+    index: progress.index ?? 0,
+    total: progress.total ?? 1,
+    at: checkedAt,
+    sections: sections.length,
+    open: sections.filter((section) => section.status === 'open').length,
+    // Un cambio de estado respecto del snapshot anterior es lo único que
+    // justifica que alguien mire la pantalla: el resto es rutina.
+    changed: sections.filter((section) => before.get(section.class_nbr)?.status !== section.status).length,
+  });
+
   // Una primera observación llena el baseline, no anuncia como "nuevo" todo
   // el catálogo que todavía no estaba cacheado. A partir de ahí, cada NRC que
   // aparezca con cupo sí es una oportunidad distinta para elegir en el carrito.
@@ -446,25 +460,27 @@ async function handleCourseScan(target) {
     const newOpen = [...after.values()].filter((section) => !before.has(section.class_nbr) && section.status === 'open');
     if (newOpen.length) {
       const labels = newOpen.map((section) => `NRC ${section.class_nbr}${section.section ? ` (${section.section})` : ''}`).join(', ');
-      for (const userId of new Set(activeOwners.map((owner) => owner.user_id))) {
+      const audience = new Set(
+        activeOwners.filter((owner) => scopeWatches(owner.scope, 'groups')).map((owner) => owner.user_id)
+      );
+      for (const userId of audience) {
         emit({
           type: 'notice',
           userId,
           level: 'info',
           title: `Abrieron grupo nuevo de ${target.courseCode}`,
-          body: `${labels} tiene cupo. Entrá al carrito para cambiar de sección.`,
+          body: `${labels} tiene cupo. Entra al carrito para cambiar de sección.`,
           key: `watcher-new-section:${target.courseCode}:${newOpen.map((section) => section.class_nbr).join('|')}`,
         });
       }
     }
   }
 
-  // Solo la sección que el usuario eligió puede disparar inscripción. Otra
-  // sección abierta es una sugerencia de swap, no permiso para cambiarle el
-  // horario a alguien. Todos reciben la push de oportunidad; solo quienes
-  // aceptaron auto-enroll con credencial viva entran en la cola FIFO.
+  // A seat opening in the section the student chose is announced, never
+  // taken: the student confirms the enrollment in the app.
   const openedByUser = new Map();
   for (const owner of activeOwners) {
+    if (!scopeWatches(owner.scope, 'seats')) continue;
     const previous = before.get(owner.class_nbr);
     const current = after.get(owner.class_nbr);
     if (!previous || previous.status === 'open' || current?.status !== 'open') continue;
@@ -472,34 +488,15 @@ async function handleCourseScan(target) {
     classNbrs.push(owner.class_nbr);
     openedByUser.set(owner.user_id, classNbrs);
   }
-  const candidates = [];
   for (const [userId, classNbrs] of openedByUser) {
-    const owner = activeOwners.find((entry) => entry.user_id === userId);
-    const eligible = autoEnrollEligibility(owner);
     emit({
       type: 'notice',
       userId,
       level: 'info',
       title: `Apareció cupo en ${target.courseCode}`,
-      body: eligible.ok
-        ? `Tu sección (NRC ${classNbrs.join(', ')}) tiene cupo; quedaste en la fila de inscripción.`
-        : `Tu sección (NRC ${classNbrs.join(', ')}) tiene cupo; entrá a confirmar.`,
+      body: `Tu sección (NRC ${classNbrs.join(', ')}) tiene cupo; entra a confirmar tu inscripción.`,
       key: `watcher-seat-open:${target.courseCode}:${classNbrs.join('|')}`,
     });
-    if (eligible.ok) candidates.push({ ...owner, classNbrs });
-    else if (eligible.reason === 'antes-de-appointment' || eligible.reason === 'appointment-sin-hora') {
-      emit({ type: 'log', userId, message: 'Hay cupo, pero tu ventana de inscripción todavía no permite auto-inscribir.' });
-    }
-  }
-
-  for (const candidate of candidates.sort((a, b) => a.activation_order - b.activation_order || a.user_id - b.user_id)) {
-    const position = candidates.findIndex((entry) => entry.user_id === candidate.user_id) + 1;
-    emit({ type: 'log', userId: candidate.user_id, message: `Se detectó cupo nuevo — posición ${position} en la fila FIFO; inscribiendo...` });
-    const result = await enrollWatcherCandidate(candidate.user_id, 'cupo detectado').catch(() => null);
-    // Un resultado exitoso consume el asiento observado. Seguir enviando
-    // asistentes después de eso solo castiga al portal y a quienes ya perdieron
-    // el cupo; en el siguiente snapshot se abre una nueva ronda si reaparece.
-    if (result?.ok && result.results.some((entry) => entry.success)) break;
   }
 }
 
@@ -510,11 +507,32 @@ export async function runSharedWatcherTick() {
   if (!courses.length || !term) return false;
 
   sharedRunning = true;
+  const startedAt = new Date().toISOString();
+  const batch = nextWatchedCourses(courses);
   try {
-    for (const course of nextWatchedCourses(courses)) {
-      await handleCourseScan({ ...course, term });
+    emit({
+      type: 'watcher-tick',
+      phase: 'start',
+      at: startedAt,
+      total: batch.length,
+      // El universo completo, no solo el lote: el watcher rota entre materias
+      // para no pedirle todo al portal de una vez, y esconder eso hacía parecer
+      // que solo vigilaba una.
+      watching: courses.map((course) => course.courseCode),
+      courses: batch.map((course) => course.courseCode),
+    });
+    for (const [index, course] of batch.entries()) {
+      await handleCourseScan({ ...course, term }, { index, total: batch.length });
     }
     publishWatcherState();
+    emit({
+      type: 'watcher-tick',
+      phase: 'done',
+      at: new Date().toISOString(),
+      total: batch.length,
+      elapsedMs: Date.now() - new Date(startedAt).getTime(),
+      nextCheckAt: new Date(Date.now() + effectiveWatcherIntervalMs()).toISOString(),
+    });
     return true;
   } finally {
     sharedRunning = false;
@@ -522,34 +540,54 @@ export async function runSharedWatcherTick() {
 }
 
 function armSharedWatcher() {
-  if (sharedTimer || db.prepare('SELECT COUNT(*) AS n FROM watchers').get().n === 0) return;
+  if (sharedTimer || activeWatcherCount() === 0) return;
   runSharedWatcherTick().catch(() => {});
-  sharedTimer = setInterval(() => runSharedWatcherTick().catch(() => {}), WATCHER_TICK_MS);
+  sharedTimer = setInterval(() => runSharedWatcherTick().catch(() => {}), watcherTickMs());
 }
 
 function disarmSharedWatcherIfIdle() {
-  if (db.prepare('SELECT COUNT(*) AS n FROM watchers').get().n > 0) return;
+  if (activeWatcherCount() > 0) return;
   clearInterval(sharedTimer);
   sharedTimer = null;
   lastCourseKey = null;
 }
 
-export function startWatcher(userId, { autoEnroll = false, appointmentAt = null } = {}) {
+export const WATCHER_ENROLLS_NOTHING = 'El vigía solo avisa: la inscripción la confirmas tú.';
+
+/**
+ * The body of POST /api/watch. A client that still sends autoEnroll or
+ * appointmentAt (even false or null) gets a 400 that says why, so an old
+ * screen cannot believe it armed something.
+ */
+export function parseWatchRequest(body) {
+  const value = body ?? {};
+  if (Object.hasOwn(value, 'autoEnroll') || Object.hasOwn(value, 'appointmentAt')) {
+    throw new Error(`${WATCHER_ENROLLS_NOTHING} Quita autoEnroll y appointmentAt de la petición.`);
+  }
+  return { enabled: value.enabled, scope: value.scope ?? DEFAULT_WATCHER_SCOPE, intervalMs: value.intervalMs };
+}
+
+export function startWatcher(userId, { autoEnroll = false, appointmentAt = null, scope = DEFAULT_WATCHER_SCOPE } = {}) {
+  if (!WATCHER_SCOPES.includes(scope)) throw new Error(`Alcance de watcher desconocido: ${scope}`);
+  // The write lane still passes autoEnroll: false and appointmentAt: null.
+  // Anything else asks for what no longer exists, and is refused out loud.
+  if (autoEnroll || appointmentAt != null) throw new Error(WATCHER_ENROLLS_NOTHING);
   stopWatcher(userId);
   const activationOrder = db.prepare('SELECT COALESCE(MAX(activation_order), 0) + 1 AS next FROM watchers').get().next;
   db.prepare(
-    `INSERT INTO watchers (user_id, interval_ms, auto_enroll, activation_order, appointment_at)
-     VALUES (?, ?, ?, ?, ?)
+    `INSERT INTO watchers (user_id, interval_ms, auto_enroll, activation_order, appointment_at, scope)
+     VALUES (?, ?, 0, ?, NULL, ?)
      ON CONFLICT(user_id) DO UPDATE SET interval_ms = excluded.interval_ms,
-       auto_enroll = excluded.auto_enroll, activation_order = excluded.activation_order,
-       appointment_at = excluded.appointment_at, created_at = datetime('now')`
-  ).run(userId, WATCHER_TICK_MS, autoEnroll ? 1 : 0, activationOrder, appointmentAt);
+       auto_enroll = 0, activation_order = excluded.activation_order,
+       appointment_at = NULL, scope = excluded.scope, status = 'running', pause_reason = NULL,
+       consecutive_failures = 0, last_started_at = datetime('now'), created_at = datetime('now')`
+  ).run(userId, watcherTickMs(), activationOrder, scope);
   armSharedWatcher();
   publishWatcherState();
   emit({
     type: 'log',
     userId,
-    message: `Watcher compartido activado (${autoEnroll ? `auto-inscripción FIFO #${activationOrder}` : 'solo notificar'} · ciclo efectivo: ${Math.round(effectiveWatcherIntervalMs() / 1000)}s)`,
+    message: `Watcher compartido activado (${WATCHER_SCOPE_LABELS[scope]}, solo avisa, ciclo efectivo: ${Math.round(effectiveWatcherIntervalMs() / 1000)}s)`,
   });
 }
 
@@ -565,36 +603,37 @@ export function stopWatcher(userId) {
 }
 
 // ── Restauración al arrancar ───────────────────────────────────────────────
-// Un disparo cuya hora pasó mientras el server estaba caído se ejecuta igual
-// si el atraso es corto (el reboot de las 5:59 no puede costar el cupo de las
-// 6:00); si ya pasó hace rato, avisar es más honesto que someter un carrito
-// viejo sin que nadie lo pida.
-const LATE_FIRE_GRACE_MS = 30 * 60_000;
+// Only the seat watcher comes back. Whatever the previous version left armed
+// to enroll by itself is turned off first (retireSelfEnrollment).
+export function restoreTimers() {
+  const retired = retireSelfEnrollment();
+  const watchers = activeWatcherCount();
+  if (watchers) armSharedWatcher();
+  return { watchers, retired };
+}
 
-export function restoreTimers(now = Date.now()) {
-  const restored = { schedules: 0, watchers: 0, dropped: 0 };
-
-  for (const row of db.prepare('SELECT user_id, at_iso FROM schedules').all()) {
-    const at = new Date(row.at_iso).getTime();
-    if (at <= now - LATE_FIRE_GRACE_MS) {
-      db.prepare('DELETE FROM schedules WHERE user_id = ?').run(row.user_id);
-      emit({
-        type: 'notice',
-        userId: row.user_id,
-        level: 'error',
-        title: 'Tu inscripción programada no se ejecutó',
-        body: `El server estuvo caído a las ${new Date(at).toLocaleString('es-DO')}. Programala de nuevo o inscribí ahora.`,
-        key: `schedule-missed:${row.at_iso}`,
-      });
-      restored.dropped++;
+// Un timeout durante submit no autoriza otro submit. Al iniciar, si la
+// autorización sigue disponible, refrescamos Mi Horario contra el portal y
+// dejamos evidencia de la reconciliación; la UI puede mostrar el resultado y
+// la persona decide cualquier acción posterior. Two kinds of rows: the reviews
+// the student confirmed (src/enrollmentReview.js) and the fixed-time schedules
+// only old versions made. Neither one ever sends again.
+export async function reconcileUncertainSchedules() {
+  const reviews = recoverReviews({ portal: enrollmentPortal, clock: () => Date.now(), emit });
+  reviews.catch((error) => console.warn(`[scheduler] no se pudo leer qué pasó con un envío: ${error.message}`));
+  const rows = db.prepare("SELECT user_id, at_iso FROM schedules WHERE state = 'uncertain'").all();
+  for (const row of rows) {
+    if (!hasLiveCredentials(row.user_id)) {
+      emit({ type: 'notice', userId: row.user_id, level: 'error', title: 'Inscripción incierta requiere revisión', body: 'El agente se detuvo durante el envío y no hay credencial vigente para reconciliar. Revisa Mi Horario antes de reintentar.', key: `schedule-uncertain:${row.at_iso}` });
       continue;
     }
-    armSchedule(row.user_id, row.at_iso);
-    restored.schedules++;
+    try {
+      await withPage(row.user_id, (page) => syncSchedule(page, { userId: row.user_id }), { retry: true });
+      db.prepare("UPDATE schedules SET state = 'reconciled', updated_at = datetime('now'), last_error = 'Mi Horario fue actualizado tras un envío incierto; verifica el resultado antes de volver a inscribirte.' WHERE user_id = ?").run(row.user_id);
+      emit({ type: 'notice', userId: row.user_id, level: 'info', title: 'Inscripción reconciliada', body: 'Actualizamos Mi Horario tras un submit incierto. No se envió ningún segundo submit.', key: `schedule-reconciled:${row.at_iso}` });
+    } catch (error) {
+      emit({ type: 'notice', userId: row.user_id, level: 'error', title: 'No se pudo reconciliar la inscripción incierta', body: error.message, key: `schedule-reconcile-error:${row.at_iso}` });
+    }
   }
-
-  const watcherCount = db.prepare('SELECT COUNT(*) AS n FROM watchers').get().n;
-  if (watcherCount) armSharedWatcher();
-  restored.watchers = watcherCount;
-  return restored;
+  return rows.length;
 }

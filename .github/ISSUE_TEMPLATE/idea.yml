@@ -1,0 +1,20 @@
+name: Una idea, u otra universidad
+description: Algo que te ahorraría tiempo, o llevar mikampus a donde tú estudias
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problema
+    attributes:
+      label: Qué te cuesta hoy
+      description: Cuenta la tarea, no la pantalla. "Nunca sé si puedo retirar una materia sin perder la beca".
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Cómo te lo imaginas
+  - type: input
+    id: universidad
+    attributes:
+      label: Tu universidad, si no es la PUCMM
+      description: Dinos qué usa (PeopleSoft, Moodle, Banner, Canvas)

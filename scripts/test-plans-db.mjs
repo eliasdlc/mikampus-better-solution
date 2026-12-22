@@ -20,8 +20,8 @@ db.exec(`
     (1, 'ICC-303', 'ICC', '303', 'Estructuras de Datos', 'GRDO', 4),
     (2, 'MAT-241', 'MAT', '241', 'Cálculo Vectorial', 'GRDO', 4);
   INSERT INTO sections (id, course_id, term, class_nbr, section, component, instructor, meetings) VALUES
-    (10, 1, '1930', '4567', '101', 'LEC', 'M. Pérez', '[{"days":["Mo","We"],"start":"10:00","end":"13:00","room":"A-201"}]'),
-    (11, 1, '1930', '4568', '102', 'LEC', 'J. Núñez', '[]'),
+    (10, 1, '1930', '4567', '101', 'LEC', 'D. Uno', '[{"days":["Mo","We"],"start":"10:00","end":"13:00","room":"A-201"}]'),
+    (11, 1, '1930', '4568', '102', 'LEC', 'D. Dieciséis', '[]'),
     (12, 2, '1930', '6100', '101', 'LEC', null, '[]'),
     (13, 1, '1931', '9001', '101', 'LEC', null, '[]');
   INSERT INTO seats_snapshot (section_id, status, seats_open, seats_cap) VALUES (10, 'open', 5, 40);
@@ -35,11 +35,11 @@ try {
   assert.throws(() => plans.createPlan(1, { term: '', name: 'x' }), /término y nombre/);
 
   // Materia sin grupo: entra como 'desired'.
-  let detail = plans.addPlanItem(1, plan.id, { courseId: 1, note: 'con Pérez si abre' });
+  let detail = plans.addPlanItem(1, plan.id, { courseId: 1, note: 'con D. Uno si abre' });
   planDetailSchema.parse(detail);
   assert.equal(detail.items[0].status, 'desired');
   assert.equal(detail.items[0].section, null);
-  assert.equal(detail.items[0].note, 'con Pérez si abre');
+  assert.equal(detail.items[0].note, 'con D. Uno si abre');
 
   // La misma materia no entra dos veces.
   assert.throws(() => plans.addPlanItem(1, plan.id, { courseId: 1 }), /ya está en el plan/);

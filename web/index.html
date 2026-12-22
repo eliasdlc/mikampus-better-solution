@@ -10,8 +10,11 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <!-- Dos theme-color: la barra del sistema sigue al tema en vez de quedarse
          clara sobre una app oscura (o al revés). -->
-    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f7f5" />
-    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#16181d" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ecebe7" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#121211" />
+    <!-- Las dos fuentes del primer render, para que el título no salte al cargar. -->
+    <link rel="preload" href="/fonts/archivo.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/martian.woff2" as="font" type="font/woff2" crossorigin />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="mikampus" />
   </head>

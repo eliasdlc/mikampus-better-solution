@@ -1,6 +1,6 @@
-// Contrato de las piezas que completan L4: prioridad FIFO persistida, respeto
-// por el appointment y alerta independiente al operador. No abre Chromium ni
-// toca el portal real.
+// Contrato de las piezas que completan L4: un cupo abierto se avisa a cada
+// dueño y no inscribe a nadie, y la alerta independiente al operador. No abre
+// Chromium ni toca el portal real.
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -8,16 +8,16 @@ import assert from 'node:assert/strict';
 
 const dir = await mkdtemp(path.join(tmpdir(), 'mikampus-phase4-'));
 process.env.MIKAMPUS_DB = path.join(dir, 'test.db');
-process.env.MIKAMPUS_CRED_DB = path.join(dir, 'credentials.db');
-process.env.MIKAMPUS_CRED_KEY = 'a'.repeat(64);
+process.env.MIKAMPUS_CREDENTIALS_FILE = path.join(dir, 'credenciales.env');
 process.env.MIKAMPUS_SILENT = '1';
 process.env.SYNC_TERM = '1930';
 
 const { db } = await import('../src/db.js');
 const { saveSection } = await import('../src/peoplesoft/catalog.js');
 const { scrapedSectionSchema } = await import('../src/shared/schemas.ts');
-const { storeCredential } = await import('../src/credentialVault.js');
+const { writeCredential } = await import('../src/credentialStore.js');
 const scheduler = await import('../src/scheduler.js');
+const enrollments = await import('../src/enrollments.js');
 const operator = await import('../src/operatorNotify.js');
 
 const section = (status) =>
@@ -31,34 +31,32 @@ try {
   for (const userId of [1, 2]) {
     db.prepare(`INSERT INTO cart_rows (user_id, idx, class_label, course_code, title, class_nbr, status)
                 VALUES (?, 0, 'ICC-321', 'ICC-321', 'ICC-321', '1000', 'closed')`).run(userId);
-    storeCredential(userId, { username: `u${userId}`, password: 'secret' }, {
-      expiresAt: new Date(Date.now() + 86_400_000).toISOString(), reason: 'test',
-    });
   }
-  const past = new Date(Date.now() - 60_000).toISOString();
-  // Usuario 2 se activó primero: debe recibir el único intento aunque el rowid
-  // y el orden de inserción favorezcan al usuario 1.
-  db.prepare(`INSERT INTO watchers (user_id, interval_ms, auto_enroll, activation_order, appointment_at)
-              VALUES (1, 45000, 1, 20, ?), (2, 45000, 1, 10, ?)`).run(past, past);
+  writeCredential({ username: 'operator', password: 'secret' });
+  // Two watchers on the same section, in the old FIFO order.
+  db.prepare(`INSERT INTO watchers (user_id, interval_ms, activation_order)
+              VALUES (1, 45000, 20), (2, 45000, 10)`).run();
 
   const calls = [];
-  const restoreRunner = scheduler.setWatcherEnrollmentRunner(async (userId) => {
-    calls.push(userId);
-    return { ok: true, results: [{ success: true, classLabel: 'ICC-321', message: 'Success' }] };
-  });
+  const events = [];
+  const unsubscribe = scheduler.onEvent((event) => events.push(event));
+  enrollments.sealEnrollmentPortal((name, userId) => calls.push(`${name} ${userId}`));
   const restoreScanner = scheduler.setSharedWatcherScanner(async () => saveSection(section('open')));
   try {
     await scheduler.runSharedWatcherTick();
   } finally {
-    restoreRunner();
     restoreScanner();
+    unsubscribe();
   }
-  assert.deepEqual(calls, [2], 'un asiento se intenta una vez, para el primer watcher FIFO');
+  assert.deepEqual(calls, [], 'un asiento abierto no inscribe a nadie');
+  await assert.rejects(enrollments.enrollmentPortal.submit(1, {}));
+  assert.deepEqual(calls, ['submit 1'], 'la lista vacía de arriba prueba algo: un envío sí se habría anotado');
   assert.deepEqual(
-    scheduler.getState(1).watcher.queue.map((item) => ({ ...item })),
-    [{ courseCode: 'ICC-321', position: 2, total: 2 }],
-    'la posición visible sale del orden persistido, no de memoria'
+    events.filter((event) => event.type === 'notice' && /Apareció cupo/.test(event.title)).map((event) => event.userId).sort(),
+    [1, 2],
+    'cada dueño recibe el aviso para confirmar'
   );
+  assert.equal('queue' in scheduler.getState(1).watcher, false, 'no hay fila de inscripción que mostrar');
 
   let alerts = 0;
   const restoreTransport = operator.setOperatorTransport(async () => {
@@ -80,4 +78,4 @@ try {
   await rm(dir, { recursive: true, force: true });
 }
 
-console.log('✓ fase 4: watcher FIFO, cola persistida y fallback del operador');
+console.log('✓ fase 4: el cupo abierto se avisa sin inscribir, y fallback del operador');
