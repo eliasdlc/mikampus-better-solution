@@ -4,12 +4,14 @@
 // in-memory transport, and an Express app of its own. Every row is checked for
 // what it must never carry: an argument, a result or a text.
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dir = await mkdtemp(path.join(tmpdir(), 'mikampus-agent-log-'));
@@ -308,6 +310,27 @@ try {
     } finally {
       db.exec('ROLLBACK');
     }
+  });
+  await check('several MCP processes write next to the agent and lose no row', async () => {
+    const source = `
+      const { recordCall } = await import(${JSON.stringify(path.join(root, 'src', 'mcp', 'recorder.js'))});
+      let kept = 0;
+      for (let index = 0; index < 200; index += 1) {
+        kept += recordCall({ at: Date.now(), connection: 'connector', tool: 'get_schedule', area: 'schedule', outcome: 'allowed' }) ? 1 : 0;
+      }
+      process.stdout.write(String(kept));`;
+    const children = [1, 2, 3].map(() => promisify(execFile)(process.execPath, ['--input-type=module', '-e', source], { env: process.env }));
+    let running = true;
+    const all = Promise.all(children).finally(() => (running = false));
+    let own = 0;
+    while (running) {
+      grantPermission(USER, 'connector', 'schedule');
+      own += 1;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.deepEqual((await all).map((child) => child.stdout), ['200', '200', '200']);
+    assert.equal(rows("what = 'call'").length, 600);
+    assert.equal(rows("what = 'granted'").length, own);
   });
   await check('the connection of the record only inserts in its table', () => {
     assert.equal(recorder.recordCall({ at: Date.now(), connection: 'laptop', tool: 'get_schedule', area: 'schedule', outcome: 'allowed' }), true);
