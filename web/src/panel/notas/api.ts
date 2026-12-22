@@ -11,9 +11,22 @@ export type SourceRead = {
   lastSuccessAt: string | null;
 } | null;
 
-export type CourseSummary = { courseId: number; name: string; shortname: string; standing: Standing };
+export type CourseSummary = {
+  courseId: number;
+  name: string;
+  shortname: string;
+  standing: Standing;
+  /** A grade the student has not opened yet (only the list says it). */
+  hasNewGrade?: boolean;
+};
 
-export type NotasResponse = { generatedAt: string; source: SourceRead; courses: CourseSummary[] };
+export type NotasResponse = {
+  generatedAt: string;
+  source: SourceRead;
+  /** The current term, for the cycle in the hint. */
+  term?: { label: string | null; startDate: string | null } | null;
+  courses: CourseSummary[];
+};
 
 export type GradedItem = {
   id: number;

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { MapCourse, MapTerm } from '../../../../src/shared/panel/career.ts';
 import { Icon } from '../ui/Icon.tsx';
 import { Tag } from '../ui/Tag.tsx';
+import { joinNames } from './copy.ts';
 
 const STATE_WORD = { aprobado: 'aprobado', en_curso: 'en curso', estimado: 'estimado' } as const;
 
@@ -23,8 +24,8 @@ const credits = (value: number | null) => (value === null ? 'sin dato' : `${valu
 // meaning never rides on color: a check, a half circle or an empty ring.
 function StateGlyph({ status }: { status: MapCourse['status'] }) {
   if (status === 'taken') return <Icon name="ok" className="text-pv-body size-4" />;
-  if (status === 'in_progress') return <Icon name="leyendo" className="text-pv-body size-4" />;
-  return <span aria-hidden className="border-pv-mute inline-block size-4 shrink-0 rounded-full border-[1.5px] align-middle" />;
+  if (status === 'in_progress') return <Icon name="curso" className="text-pv-body size-4" />;
+  return <Icon name="pend" className="text-pv-body size-4" />;
 }
 
 function CourseName({ course }: { course: MapCourse }) {
@@ -74,11 +75,14 @@ function TermCard({ term }: { term: MapTerm }) {
                 <StateGlyph status={course.status} />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block text-[15px] leading-[22px] font-medium">
+                <span className={`block text-[15px] leading-[22px] ${course.status === 'in_progress' ? 'font-semibold' : ''}`}>
                   <CourseName course={course} />
                 </span>
-                {course.unlocks != null && course.unlocks > 0 && (
-                  <span className="text-pv-body block text-[13px] leading-5">destraba {course.unlocks}</span>
+                {course.opens && (
+                  <span className="text-pv-body flex items-start gap-1 text-[13px] leading-5">
+                    <Icon name="destraba" className="mt-0.5 size-3.5" />
+                    <span>destraba {joinNames(course.opens.direct)}</span>
+                  </span>
                 )}
               </span>
               <span className="text-pv-body font-mono text-[13px] leading-[22px]">{credits(course.credits)}</span>

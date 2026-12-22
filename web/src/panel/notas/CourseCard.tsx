@@ -36,13 +36,16 @@ export function CourseCard({
       }`}
     >
       <span className="flex min-h-6 items-center gap-2">
-        <span className="min-w-0 text-base leading-5 font-semibold">{course.name}</span>
+        <span className="flex min-w-0 flex-wrap items-center gap-2 text-base leading-5 font-semibold">
+          {course.name}
+          {course.hasNewGrade && <Tag tone="ink">nota nueva</Tag>}
+        </span>
         <span className="ml-auto shrink-0 text-sm leading-5">
           {asks ? <Tag tone="ink">{VERDICT_WORD[standing.verdict]}</Tag> : <span className="text-pv-body">{VERDICT_WORD[standing.verdict]}</span>}
         </span>
       </span>
       <CourseBar standing={standing} label={lineText(line)} />
-      <span className="text-pv-body text-[15px] leading-[22px] [&_strong]:text-pv-ink [&_strong]:font-mono [&_strong]:text-[17px]">
+      <span className="text-pv-body text-[15px] leading-[22px] [&_strong]:text-pv-ink [&_strong]:font-mono [&_strong]:text-[17px] [&_strong]:[font-stretch:75%]">
         {line.map((part, i) => (part.strong ? <strong key={i}>{part.text}</strong> : <span key={i}>{part.text}</span>))}
       </span>
     </Link>

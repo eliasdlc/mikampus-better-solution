@@ -75,9 +75,19 @@ export function CareerCard({
           <ReadLine text={readLine} />
           {parts && projected !== null && (
             <div className="flex flex-col gap-2">
-              {/* The caption ends where the dashed line is, so it names the line it labels. */}
-              <p className="text-pv-body m-0 text-right text-sm leading-5" style={{ paddingRight: `calc(${100 - projected}% + 4px)` }}>
+              {/* Wide: the caption ends where the dashed line is, so it names the line it labels.
+                  Phone: there is no room beside the line, so the caption carries a dashed key. */}
+              <p
+                className="text-pv-body m-0 hidden text-right text-sm leading-5 sm:block"
+                style={{ paddingRight: `calc(${100 - projected}% + 4px)` }}
+              >
                 si apruebas lo que llevas, proyectado <strong className="text-pv-ink font-bold">{pct(projected)}</strong>
+              </p>
+              <p className="text-pv-body m-0 flex items-center gap-2 text-sm leading-5 sm:hidden">
+                <span aria-hidden className="border-pv-ink w-5 shrink-0 border-t-[1.5px] border-dashed" />
+                <span>
+                  si apruebas lo que llevas, proyectado <strong className="text-pv-ink font-bold">{pct(projected)}</strong>
+                </span>
               </p>
               <div className="relative">
                 <div
