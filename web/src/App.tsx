@@ -34,10 +34,9 @@ const Tramites = lazyPage(() => import('./panel/routes/Tramites.tsx'), 'Tramites
 const RetencionPage = lazyPage(() => import('./panel/tramites/RetencionPage.tsx'), 'RetencionPage');
 const Cambios = lazyPage(() => import('./panel/routes/Cambios.tsx'), 'Cambios');
 const Ajustes = lazyPage(() => import('./panel/routes/Ajustes.tsx'), 'Ajustes');
-const Landing = lazyPage(() => import('./routes/Landing.tsx'), 'Landing');
-const Login = lazyPage(() => import('./routes/Login.tsx'), 'Login');
-const Docs = lazyPage(() => import('./routes/Docs.tsx'), 'Docs');
-const Onboarding = lazyPage(() => import('./routes/Onboarding.tsx'), 'Onboarding');
+const empezar = () => import('./panel/routes/Empezar.tsx');
+const Empezar = lazyPage(empezar, 'Empezar');
+const Entrar = lazyPage(empezar, 'Entrar');
 // Development only: the build does not carry it.
 const Piezas = import.meta.env.DEV ? lazyPage(() => import('./panel/routes/Piezas.tsx'), 'Piezas') : null;
 
@@ -68,9 +67,8 @@ export function App() {
 
 function Pages() {
   const { loading, authenticated } = useAuth();
-  // El onboarding es lo primero que se resuelve, incluso antes del landing: sin
-  // modo elegido ni browser instalado no hay nada que mikampus pueda hacer, y
-  // mandarlo a una terminal sería fallar el objetivo de la fase.
+  // El primer uso se resuelve antes que la cuenta: sin modo elegido ni navegador
+  // no hay nada que mikampus pueda hacer con una contraseña.
   const onboarding = useQuery({ queryKey: ['onboarding'], queryFn: fetchOnboarding, enabled: !authenticated });
   const needsSetup =
     !authenticated && onboarding.data != null && ['mode', 'prerequisites', 'browser'].includes(onboarding.data.step);
@@ -79,31 +77,12 @@ function Pages() {
     return <main className="text-pv-mute flex min-h-full items-center justify-center text-sm">Abriendo mikampus…</main>;
   }
 
-  if (needsSetup) {
-    return (
-      <Routes>
-        <Route path="/docs" element={<Docs />} />
-        <Route path="*" element={<Onboarding />} />
-      </Routes>
-    );
-  }
+  if (needsSetup) return <Empezar />;
+  // La dirección no cambia al entrar: un enlace a /notas abre Notas después.
+  if (!authenticated) return <Entrar />;
 
-  if (!authenticated) {
-    return (
-      <Routes>
-        <Route path="/" element={<Landing />} />
-        <Route path="/entrar" element={<Login />} />
-        <Route path="/docs" element={<Docs />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-    );
-  }
-
-  // /docs es pública y vive fuera del shell de la app: con sesión también se
-  // lee a pantalla completa, sin el sidebar de navegación.
   return (
     <Routes>
-      <Route path="/docs" element={<Docs />} />
       <Route
         path="*"
         element={
