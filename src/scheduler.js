@@ -7,12 +7,12 @@ import { syncCatalogCourse } from './peoplesoft/catalog.js';
 import { syncSchedule } from './peoplesoft/mySchedule.js';
 import { readTerms } from './terms.js';
 import { reportOperatorFailure, reportOperatorSuccess } from './operatorNotify.js';
-import { enrollmentInFlight } from './enrollments.js';
+import { enrollmentInFlight, enrollmentPortal } from './enrollments.js';
+import { recoverReviews } from './enrollmentReview.js';
 
 // The student's manual enrollment lives in enrollments.js. It is re-exported
-// here only for the callers that already reach it through this module (the
-// confirmed route POST /api/enroll and the write lane). This module never
-// calls it: scripts/test-enroll-guard.mjs fails if it does.
+// here only for the write lane, which already reaches it through this module.
+// This module never calls it: scripts/test-enroll-guard.mjs fails if it does.
 export { runEnrollNow } from './enrollments.js';
 
 // Nothing enrolls by itself (DESIGN.md, Inscripción ronda 4): no fixed-time
@@ -615,10 +615,12 @@ export function restoreTimers() {
 // Un timeout durante submit no autoriza otro submit. Al iniciar, si la
 // autorización sigue disponible, refrescamos Mi Horario contra el portal y
 // dejamos evidencia de la reconciliación; la UI puede mostrar el resultado y
-// la persona decide cualquier acción posterior. Only old schedules produced
-// these rows; reading Mi Horario after an unknown submit is kept for them and
-// for the confirmed enrollment that comes next.
+// la persona decide cualquier acción posterior. Two kinds of rows: the reviews
+// the student confirmed (src/enrollmentReview.js) and the fixed-time schedules
+// only old versions made. Neither one ever sends again.
 export async function reconcileUncertainSchedules() {
+  const reviews = recoverReviews({ portal: enrollmentPortal, clock: () => Date.now(), emit });
+  reviews.catch((error) => console.warn(`[scheduler] no se pudo leer qué pasó con un envío: ${error.message}`));
   const rows = db.prepare("SELECT user_id, at_iso FROM schedules WHERE state = 'uncertain'").all();
   for (const row of rows) {
     if (!hasLiveCredentials(row.user_id)) {

@@ -323,6 +323,14 @@ export const MIGRATIONS = [
     minCompatibleVersion: 1,
     up: createPanelFocusTable,
   },
+  {
+    version: 30,
+    name: 'panel-revision-de-inscripcion',
+    // Tabla nueva y nada más: una app de esquema anterior no la conoce. Su ruta
+    // vieja de inscribir no pedía revisión, así que volver atrás pierde esa parada.
+    minCompatibleVersion: 1,
+    up: createEnrollmentReviewTable,
+  },
 ];
 
 
@@ -1862,4 +1870,42 @@ export function createAgentGrantTable(db, { now = Date.now() } = {}) {
   for (const connection of CONNECTIONS) {
     for (const area of DEFAULT_GRANTED_AREAS) insert.run(connection, area, now);
   }
+}
+
+/**
+ * The review of what changes in MiCampus before an enroll or a drop
+ * (src/enrollmentReview.js). Times in ms.
+ *
+ * `items` is the exact list and `digest` its fingerprint. `sent_at` is written
+ * right before the final click, so after a crash a row that is still 'sending'
+ * says by itself whether the click went out. The partial unique index is the
+ * rule "one submit at a time, and none while the last one has no answer": it
+ * holds for every route and after a restart, not only for the code that looks.
+ */
+export function createEnrollmentReviewTable(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS panel_enrollment_review (
+      id          TEXT PRIMARY KEY,
+      user_id     INTEGER NOT NULL,
+      kind        TEXT    NOT NULL CHECK (kind IN ('enroll','drop')),
+      origin      TEXT    NOT NULL CHECK (origin IN ('student','agent')),
+      state       TEXT    NOT NULL CHECK (state IN ('prepared','open','sending','done','stopped','uncertain','reconciled','discarded')),
+      term        TEXT    NOT NULL,
+      term_label  TEXT,
+      items       TEXT    NOT NULL,
+      digest      TEXT    NOT NULL,
+      created_at  INTEGER NOT NULL,
+      expires_at  INTEGER NOT NULL,
+      sent_at     INTEGER,
+      finished_at INTEGER,
+      checked_at  INTEGER,
+      seen_at     INTEGER,
+      results     TEXT,
+      note        TEXT
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_panel_enrollment_review_one_submit
+      ON panel_enrollment_review (user_id) WHERE state IN ('sending','uncertain');
+    CREATE INDEX IF NOT EXISTS idx_panel_enrollment_review_recent
+      ON panel_enrollment_review (user_id, kind, created_at DESC);
+  `);
 }

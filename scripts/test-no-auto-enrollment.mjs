@@ -4,7 +4,7 @@
 // moving the clock past the hour calls nothing.
 //
 // Everything here is invented and nothing opens Chromium: the seat scan and
-// the portal submit are both replaced.
+// the enrollment portal are both replaced.
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -40,10 +40,7 @@ const appointment = new Date(start - 60_000).toISOString();
 const events = [];
 const unsubscribe = scheduler.onEvent((event) => events.push(event));
 const submitted = [];
-const restoreSubmitter = enrollments.setEnrollmentSubmitter(async (userId) => {
-  submitted.push(userId);
-  return { ok: true, results: [{ success: true, classLabel: 'ICC-321', message: 'Success' }] };
-});
+enrollments.sealEnrollmentPortal((name) => submitted.push(name));
 let open = false;
 // setImmediate is not mocked: it lets every pending scan and notice finish.
 const settle = async () => {
@@ -86,7 +83,7 @@ try {
   await scheduler.runSharedWatcherTick();
   await settle();
 
-  assert.deepEqual(submitted, [], 'nothing reached the enrollment runner');
+  assert.deepEqual(submitted, [], 'nothing reached MiCampus through the enrollment portal');
   assert.ok(
     events.some((event) => event.type === 'notice' && /Apareció cupo/.test(event.title) && /confirm/.test(event.body)),
     'the open seat is still announced, for the student to confirm'
@@ -98,7 +95,6 @@ try {
 } finally {
   mock.timers.reset();
   restoreScanner();
-  restoreSubmitter();
   unsubscribe();
   scheduler.stopWatcher(1);
   await rm(dir, { recursive: true, force: true });

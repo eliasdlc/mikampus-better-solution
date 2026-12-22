@@ -68,7 +68,7 @@ function seatsOf(sectionId, now) {
   return seatReading(rows, now);
 }
 
-function sectionView(section, now) {
+export function sectionView(section, now) {
   return {
     id: section.id,
     section: section.section ?? null,
