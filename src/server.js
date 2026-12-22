@@ -1943,12 +1943,11 @@ const runtimeStart = recordRuntimeStart();
 // crea vacío si no existe, para que la persona sepa dónde va.
 auth.purgeExpiredSessions();
 console.log(`[agent] credencial del portal: ${ensureCredentialFile()}`);
-// Los disparos y watchers persistidos se rearman: el reboot de las 5:59 no
-// puede costar el cupo de las 6:00.
+// The seat watcher comes back; what an old version left to enroll by itself is
+// turned off, with one notice.
 const timers = scheduler.restoreTimers();
-if (timers.schedules || timers.watchers) {
-  console.log(`[scheduler] restaurado: ${timers.schedules} disparo(s), ${timers.watchers} watcher(s)`);
-}
+if (timers.watchers) console.log(`[scheduler] restaurado: ${timers.watchers} watcher(s)`);
+if (timers.retired) console.log('[scheduler] inscripción automática de una versión anterior: apagada');
 if (runtimeStart.hadGap) console.warn('[agent] se registró un intervalo no vigilado; el watcher hará una consulta fresca');
 // Nunca reintenta un submit incierto: solo refresca el estado real del portal.
 scheduler.reconcileUncertainSchedules().catch((error) => console.warn(`[scheduler] no se pudo reconciliar un submit incierto: ${error.message}`));
