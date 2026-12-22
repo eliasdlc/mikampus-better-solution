@@ -30,6 +30,22 @@ try {
   assert.equal(first.to, SCHEMA_VERSION, 'una base nueva queda en la versión actual');
   assert.equal(first.backup, null, 'una base sin datos previos no necesita copia pre-upgrade');
   assert.ok(nueva.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'app_meta'").get().n === 1);
+  // El panel guarda solo lo suyo: qué tarjetas se ven, qué cambios ya se
+  // abrieron y la foto con la que detecta fechas movidas. Nunca el orden.
+  for (const table of ['panel_card_pref', 'panel_snapshot', 'panel_change', 'panel_change_seen']) {
+    assert.equal(
+      nueva.prepare('SELECT COUNT(*) AS n FROM sqlite_master WHERE type = ? AND name = ?').get('table', table).n,
+      1,
+      `la migración del panel crea ${table}`
+    );
+  }
+  const prefColumns = nueva.prepare('PRAGMA table_info(panel_card_pref)').all().map((row) => row.name);
+  assert.ok(!prefColumns.some((name) => /order|position|sort/.test(name)), 'el orden de las tarjetas no se guarda: lo pone la fecha');
+  assert.throws(
+    () => nueva.prepare("INSERT INTO panel_card_pref (user_id, card_key, hidden, updated_at) VALUES (1, 'otra', 1, 0)").run(),
+    /CHECK/,
+    'solo las cuatro tarjetas del Tablero'
+  );
 
   // Idempotente: correrla de nuevo no aplica nada.
   const again = runMigrations(nueva, { backupDir, preexisting: true });
