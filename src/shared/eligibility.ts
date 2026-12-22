@@ -168,6 +168,41 @@ export function missingCoreqs(plan: PensumPlan | null, code: string, have: Itera
   );
 }
 
+export type UnlockChain = {
+  /** Courses that list this one as a prerequisite, by code. */
+  direct: string[];
+  /** Courses that follow from those, each once, nearest first. */
+  chain: string[];
+};
+
+/**
+ * Qué abre aprobar una materia, con nombres y toda la cadena: lo que la pide
+ * directo y, por ellas, lo que viene detrás. `relevant` deja fuera lo que ya
+ * está aprobado, que no hay nada que abrir. Sin plan no hay prerrequisitos
+ * conocidos y no dice nada (vacío), en vez de adivinar.
+ */
+export function unlockChain(plan: PensumPlan | null, code: string, relevant: ReadonlySet<string>): UnlockChain {
+  if (!plan) return { direct: [], chain: [] };
+  const dependents = (of: string): string[] =>
+    Object.values(plan.courses)
+      .filter((rule) => relevant.has(rule.code) && rule.prereqs.includes(of))
+      .map((rule) => rule.code)
+      .sort();
+  const direct = dependents(code);
+  const seen = new Set([code, ...direct]);
+  const chain: string[] = [];
+  const queue = [...direct];
+  while (queue.length) {
+    for (const next of dependents(queue.shift()!)) {
+      if (seen.has(next)) continue;
+      seen.add(next);
+      chain.push(next);
+      queue.push(next);
+    }
+  }
+  return { direct, chain };
+}
+
 /**
  * Cuántas materias se desbloquean al aprobar ésta. Sirve para priorizar: en
  * ICC-2020, ICC-104 abre seis materias y FIL-363 ninguna. Atrasarse en la

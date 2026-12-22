@@ -404,6 +404,11 @@ export type RecommendationOptionsResponse = z.infer<typeof recommendationOptions
 // restricciones —la cadena de prerrequisitos o el techo de créditos— fija esa
 // fecha. Es cálculo local sobre el árbol de requisitos y el plan oficial; el
 // contrato existe porque es el borde entre backend y frontend.
+// Qué abre aprobar una materia, con nombre: lo que la pide directo y, por ellas,
+// lo que viene detrás. Vacío cuando el plan no trae prerrequisitos.
+const degreePathOpensSchema = z.object({ direct: z.array(z.string()), chain: z.array(z.string()) });
+const noOpens = { direct: [], chain: [] };
+
 const degreePathCourseSchema = z.object({
   code: z.string(),
   title: z.string(),
@@ -411,6 +416,7 @@ const degreePathCourseSchema = z.object({
   kind: z.enum(['obligatoria', 'electiva']),
   blockLabel: z.string(),
   unlocks: z.number().int(),
+  opens: degreePathOpensSchema.default(noOpens),
   chainLength: z.number().int(),
   critical: z.boolean(),
   requiredBy: z.string().nullable(),
@@ -446,8 +452,12 @@ export const degreePathResponseSchema = z.object({
       unlocks: z.number().int(),
       chainLength: z.number().int(),
       termIndex: z.number().int(),
+      opens: degreePathOpensSchema.default(noOpens),
     })
   ),
+  inProgress: z
+    .array(z.object({ code: z.string(), title: z.string(), credits: z.number().nullable(), opens: degreePathOpensSchema }))
+    .default([]),
   unscheduled: z.array(
     z.object({ code: z.string(), title: z.string(), reason: z.string(), missing: z.array(z.string()) })
   ),
