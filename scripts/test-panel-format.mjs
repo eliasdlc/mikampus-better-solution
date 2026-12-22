@@ -70,4 +70,66 @@ assert.equal(f.careerPercent({ taken: 120, required: null }), null);
 assert.equal(f.careerPercent({ taken: 120, required: 0 }), null, 'no divide by zero');
 assert.equal(f.careerPercent(null), null);
 
-console.log('✓ panel format: money, short and long date, relative then exact, time, cycle and career percent');
+// ── Panel rules (web/src/panel/rules.ts): navigation, keys, typed word ─────
+const r = await import('../web/src/panel/rules.ts');
+
+// The four destinations, in order, with the keys 1 to 4.
+assert.deepEqual(
+  r.DESTINATIONS.map((d) => [d.id, d.to, d.key]),
+  [
+    ['ahora', '/', '1'],
+    ['hoy', '/hoy', '2'],
+    ['notas', '/notas', '3'],
+    ['carrera', '/carrera', '4'],
+  ]
+);
+assert.equal(r.destinationForKey('1')?.id, 'ahora');
+assert.equal(r.destinationForKey('4')?.id, 'carrera');
+assert.equal(r.destinationForKey('5'), null, 'there is no fifth destination');
+assert.equal(r.destinationForKey('a'), null);
+
+// A pushed page keeps its parent active (DESIGN.md, Estructura).
+assert.equal(r.activeDestination('/'), 'ahora');
+assert.equal(r.activeDestination('/hoy'), 'hoy');
+assert.equal(r.activeDestination('/hoy/aula'), 'hoy');
+assert.equal(r.activeDestination('/dinero'), 'hoy', 'Dinero is a card of Hoy');
+assert.equal(r.activeDestination('/inscripcion'), 'hoy');
+assert.equal(r.activeDestination('/inscripcion/ciclo'), 'hoy');
+assert.equal(r.activeDestination('/tramites'), 'hoy');
+assert.equal(r.activeDestination('/cambios'), 'ahora', 'the history opens from "Desde ayer" in Ahora');
+assert.equal(r.activeDestination('/notas/42'), 'notas');
+assert.equal(r.activeDestination('/carrera'), 'carrera');
+assert.equal(r.activeDestination('/ajustes'), null, 'Ajustes is not one of the four');
+assert.equal(r.activeDestination('/ajustes/agentes'), null);
+assert.equal(r.activeDestination('/notasfalsas'), null, 'a prefix is not a parent unless it ends at a slash');
+
+// Only pushed pages carry "Atrás"; the four destinations do not.
+assert.equal(r.isPushedPage('/'), false);
+assert.equal(r.isPushedPage('/hoy'), false);
+assert.equal(r.isPushedPage('/notas'), false);
+assert.equal(r.isPushedPage('/notas/42'), true);
+assert.equal(r.isPushedPage('/dinero'), true);
+assert.equal(r.isPushedPage('/ajustes/agentes'), true);
+assert.equal(r.isPushedPage('/hoy/aula'), true);
+
+// Number keys must not steal typing or a browser shortcut.
+const typing = { target: { tagName: 'INPUT', isContentEditable: false }, key: '1', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false };
+assert.equal(r.shouldHandleDestinationKey(typing), false, 'typing in a field is not navigation');
+assert.equal(r.shouldHandleDestinationKey({ ...typing, target: { tagName: 'DIV', isContentEditable: true } }), false);
+assert.equal(r.shouldHandleDestinationKey({ ...typing, target: { tagName: 'TEXTAREA' } }), false);
+assert.equal(r.shouldHandleDestinationKey({ ...typing, target: { tagName: 'BODY' }, ctrlKey: true }), false, 'Ctrl+1 is the browser tab');
+assert.equal(r.shouldHandleDestinationKey({ ...typing, target: { tagName: 'BODY' }, metaKey: true }), false);
+assert.equal(r.shouldHandleDestinationKey({ ...typing, target: { tagName: 'BODY' } }), true);
+assert.equal(r.shouldHandleDestinationKey({ ...typing, target: { tagName: 'BODY' }, key: '7' }), false);
+
+// The red key stays disabled until the exact word is typed.
+assert.equal(r.matchesWord('BORRAR', 'BORRAR'), true);
+assert.equal(r.matchesWord(' BORRAR ', 'BORRAR'), true, 'surrounding spaces are not the student\'s fault');
+assert.equal(r.matchesWord('borrar', 'BORRAR'), false, 'case matters: the word is a deliberate act');
+assert.equal(r.matchesWord('BORRA', 'BORRAR'), false);
+assert.equal(r.matchesWord('', ''), false, 'an empty word never unlocks anything');
+
+// The skeleton never flashes: it waits 300 ms before it shows.
+assert.equal(r.SKELETON_DELAY_MS, 300);
+
+console.log('✓ panel: formats, destinations, keys 1 to 4, pushed pages and the typed word');
