@@ -11,7 +11,7 @@ import { useWide } from '../notas/useWide.ts';
 import { SecondaryKey } from '../ui/Keys.tsx';
 import { PageHeader } from '../ui/PageHeader.tsx';
 import { Skeleton } from '../ui/Skeleton.tsx';
-import { EmptyState, FirstTime, OfflineState, PartialFailure } from '../ui/States.tsx';
+import { EmptyState, FirstTime, OfflineState, PartialFailure, PausedState } from '../ui/States.tsx';
 
 // Notas (`/notas`): am I going to pass. Per course, what the student has of
 // what was graded, what they need in what is left and a verdict in words, the
@@ -48,6 +48,8 @@ export function Notas() {
           <Skeleton lines={6} label="Cargando las notas" />
         ) : list.isError && !list.data ? (
           <OfflineState action={<SecondaryKey onClick={() => void list.refetch()}>Reintentar</SecondaryKey>} />
+        ) : courses.length === 0 && source?.paused ? (
+          <PausedState readAt={when} />
         ) : courses.length === 0 ? (
           source?.status === 'never_synced' || source === null ? (
             <FirstTime title="Todavía no he leído tus notas de la PVA">
@@ -58,7 +60,8 @@ export function Notas() {
           )
         ) : (
           <>
-            {source?.status === 'failing' && (
+            {source?.paused && <PausedState readAt={when} />}
+            {source?.status === 'failing' && !source.paused && (
               <PartialFailure source="la PVA" readAt={when} />
             )}
             {list.isError && <OfflineState readAt={when} />}

@@ -1,5 +1,6 @@
 import { getJSON, send } from '../../lib/api.ts';
 import type { DoneItem, PendingItem } from '../../../../src/shared/panel/procedures.ts';
+import type { Pause } from '../ui/paused.ts';
 
 // The answer of GET /api/panel/tramites (src/panelApi.js, rules in
 // src/shared/panel/procedures.ts). Every time is ISO with the Santo Domingo
@@ -12,6 +13,8 @@ export type SourceRead = {
   platform: string;
   status: 'ok' | 'stale' | 'failing' | 'never_synced' | 'not_applicable';
   lastSuccessAt: string | null;
+  /** The student turned this reading off in Ajustes. */
+  paused?: Pause;
 } | null;
 
 export type TramitesPage = {

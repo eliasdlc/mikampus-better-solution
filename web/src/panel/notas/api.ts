@@ -1,5 +1,6 @@
 import { getJSON } from '../../lib/api.ts';
 import type { Standing } from '../../../../src/shared/panel/standing.ts';
+import type { Pause } from '../ui/paused.ts';
 
 // What `/api/panel/notas` and `/api/panel/notas/:courseId` answer (src/panelApi.js).
 export type { Standing };
@@ -9,6 +10,8 @@ export type SourceRead = {
   platform: string;
   status: 'ok' | 'stale' | 'failing' | 'never_synced' | 'not_applicable';
   lastSuccessAt: string | null;
+  /** The student turned this reading off in Ajustes. */
+  paused?: Pause;
 } | null;
 
 export type CourseSummary = {

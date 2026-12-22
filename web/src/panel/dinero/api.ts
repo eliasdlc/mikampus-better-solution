@@ -1,5 +1,6 @@
 import { getJSON } from '../../lib/api.ts';
 import type { Estimate } from '../../../../src/shared/panel/finance.ts';
+import type { Pause } from '../ui/paused.ts';
 
 // The answer of GET /api/panel/dinero (src/panelApi.js, rules in
 // src/shared/panel/finance.ts). Amounts are integer cents with their currency;
@@ -12,6 +13,8 @@ export type SourceRead = {
   platform: string;
   status: 'ok' | 'stale' | 'failing' | 'never_synced' | 'not_applicable';
   lastSuccessAt: string | null;
+  /** The student turned this reading off in Ajustes. */
+  paused?: Pause;
 } | null;
 
 export type DueRow = {

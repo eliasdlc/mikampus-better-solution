@@ -83,7 +83,9 @@ export function OwedCard({ page, state }: { page: DineroPage; state: DineroState
         <p className="text-pv-body m-0 text-base leading-6">
           {state === 'gated'
             ? 'Esta lectura se enciende después de una primera prueba en vivo. Hasta entonces no sé qué debes ni para cuándo, y no lo supongo.'
-            : 'Aún no se ha guardado ninguna lectura de tu cuenta. Se lee con la próxima sincronización.'}
+            : page.source?.paused
+              ? 'Aún no se ha guardado ninguna lectura de tu cuenta.'
+              : 'Aún no se ha guardado ninguna lectura de tu cuenta. Se lee con la próxima sincronización.'}
         </p>
         <p className="text-pv-body m-0 text-base leading-6">Lo que debes y lo que has pagado está en MiCampus.</p>
         <PayKey links={page.links} />
