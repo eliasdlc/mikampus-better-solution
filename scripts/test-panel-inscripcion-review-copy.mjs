@@ -54,6 +54,7 @@ assert.match(reading.next, /^No lo envíes otra vez todavía/);
 const stuck = copy.waitingWords({ kind: 'enroll', state: 'uncertain', reading: false }, lost);
 assert.equal(stuck.rest, 'No pude abrir MiCampus.');
 assert.doesNotMatch(Object.values(stuck).join(' '), /Estoy leyendo/);
+assert.equal(stuck.next, 'Hasta que lo lea no se envía nada más.');
 assert.equal(copy.waitingWords({ kind: 'drop', state: 'uncertain', reading: true }, review([item()])).title, 'No sé si se dio de baja');
 
 // ── The cart ────────────────────────────────────────────────────────────────
@@ -83,7 +84,8 @@ assert.deepEqual(copy.recordStages({ deadlines: null, today: '2027-01-19', level
 assert.match(copy.recordStages({ deadlines, today: '2027-02-10', level: 'penalty' })[0].text, /no explica cuál\. Estás aquí\./);
 
 assert.match(copy.seatLostLine(null), /^No sé cuántos/);
-assert.match(copy.seatLostLine({ open: 0, full: true }), /^Quedan 0 libres/);
+assert.match(copy.seatLostLine({ open: 0, full: true }), /^Quedan 0 libres: si te arrepientes/);
+assert.match(copy.seatLostLine({ open: 0 }), /^Quedan 0 libres: si te arrepientes/);
 assert.equal(copy.creditsLine({ before: 21, after: 17 }), 'Bajas de 21 a 17 créditos.');
 assert.equal(copy.creditsLine({ before: null, after: null }), 'Bajan tus créditos.');
 assert.match(copy.dropHint({ today: '2027-01-19', deadlines: null }, null), /no he leído los plazos/);
