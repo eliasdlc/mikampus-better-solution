@@ -1,6 +1,6 @@
 import type { Meeting } from '../../../../src/shared/schemas.ts';
 import { meetingsOverlap } from '../../../../src/shared/meetings.ts';
-import { WEEK, WEEK_LABELS, shortName, weekHours, weekText } from './copy.ts';
+import { WEEK_LABELS, shortName, weekDays, weekHours, weekText } from './copy.ts';
 
 // The week of the plan (DESIGN.md, Inscripción): five days that read at 390,
 // the short name in a 12 px block, hours in mono, and only the hours in use.
@@ -28,6 +28,7 @@ const HATCH = {
 export function Week({ items, label = 'Tu semana' }: { items: readonly WeekItem[]; label?: string }) {
   const hours = weekHours(items);
   if (!hours) return null;
+  const days = weekDays(items);
   const span = (hours.to - hours.from) * HOUR_PX;
   const top = (hhmm: string) => ((minutes(hhmm) - hours.from * 60) / 60) * HOUR_PX;
   const marks = Array.from({ length: (hours.to - hours.from) / 2 + 1 }, (_, i) => hours.from + i * 2);
@@ -53,9 +54,9 @@ export function Week({ items, label = 'Tu semana' }: { items: readonly WeekItem[
       <p className="sr-only" style={{ whiteSpace: 'pre-line' }}>
         {`${label}. ${weekText(live)}`}
       </p>
-      <div aria-hidden className="grid grid-cols-[22px_repeat(5,minmax(0,1fr))] gap-x-1 lg:grid-cols-[28px_repeat(5,minmax(0,1fr))] lg:gap-x-1.5">
+      <div aria-hidden className="grid gap-x-1 lg:gap-x-1.5" style={{ gridTemplateColumns: `22px repeat(${days.length}, minmax(0, 1fr))` }}>
         <span />
-        {WEEK.map((day) => (
+        {days.map((day) => (
           <span key={day} className="text-pv-body pb-2 text-[13px] leading-4 font-semibold">
             {WEEK_LABELS[day]}
           </span>
@@ -67,7 +68,7 @@ export function Week({ items, label = 'Tu semana' }: { items: readonly WeekItem[
             </span>
           ))}
         </div>
-        {WEEK.map((day) => (
+        {days.map((day) => (
           <div key={day} className="relative" style={{ height: span }}>
             {marks.map((h) => (
               <span key={h} className="absolute inset-x-0 h-px shadow-[0_-1px_0_var(--pv-ln)]" style={{ top: (h - hours.from) * HOUR_PX }} />
@@ -86,7 +87,7 @@ export function Week({ items, label = 'Tu semana' }: { items: readonly WeekItem[
                   return (
                     <span
                       key={`${item.id}-${i}`}
-                      className={`absolute inset-x-0 overflow-hidden rounded-[var(--pv-r-block)] px-1.5 py-1 text-xs leading-4 font-semibold break-words ${tone}`}
+                      className={`absolute inset-x-0 overflow-hidden rounded-[var(--pv-r-block)] px-1 py-1 text-xs leading-4 font-semibold break-words ${days.length > 5 ? 'max-lg:px-0.5 max-lg:tracking-tight' : ''} lg:px-1.5 ${tone}`}
                       style={{ top: top(m.start!) + 1, height: top(m.end!) - top(m.start!) - 2 }}
                     >
                       {shortName(item.title)}

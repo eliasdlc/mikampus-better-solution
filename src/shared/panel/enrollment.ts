@@ -134,8 +134,8 @@ export function courseWhy(
   return { opens, asks, known: true };
 }
 
-export type SeatSnapshotRow = { status: string | null; seatsOpen: number | null; seatsCap: number | null; capturedAt: string };
-export type SeatPoint = { open: number | null; capacity: number | null; full: boolean | null; at: string };
+export type SeatSnapshotRow = { status: string | null; seatsOpen: number | null; seatsCap: number | null; waitTotal?: number | null; capturedAt: string };
+export type SeatPoint = { open: number | null; capacity: number | null; full: boolean | null; waiting: number | null; at: string };
 
 // The seats log keeps UTC as SQLite writes it ("2027-01-19 17:48:00").
 function utc(value: string): number {
@@ -146,7 +146,7 @@ function utc(value: string): number {
 function point(row: SeatSnapshotRow): SeatPoint {
   const full =
     row.status === 'closed' || row.status === 'waitlist' ? true : row.seatsOpen === null ? null : row.seatsOpen <= 0;
-  return { open: row.seatsOpen, capacity: row.seatsCap, full, at: new Date(utc(row.capturedAt)).toISOString() };
+  return { open: row.seatsOpen, capacity: row.seatsCap, full, waiting: row.waitTotal ?? null, at: new Date(utc(row.capturedAt)).toISOString() };
 }
 
 /**
@@ -163,6 +163,14 @@ export function seatReading(snapshots: readonly SeatSnapshotRow[], _now: number)
 }
 
 type Scheduled = { courseId: number; title: string; meetings: readonly Meeting[] };
+
+/** The hours a course takes in the week: its section's and its practice's. */
+export function courseMeetings(course: {
+  section: { meetings: readonly Meeting[] } | null;
+  practice: { section: { meetings: readonly Meeting[] } | null };
+}): Meeting[] {
+  return [...(course.section?.meetings ?? []), ...(course.practice.section?.meetings ?? [])];
+}
 
 /** Every pair of courses that meet at the same time, with the shared days and hours. */
 export function planClashes(items: readonly Scheduled[]) {

@@ -1,12 +1,11 @@
 import { getJSON, send } from '../../lib/api.ts';
 import type { Meeting } from '../../../../src/shared/schemas.ts';
-import type { AskStatus, EnrollmentPhase } from '../../../../src/shared/panel/enrollment.ts';
+import type { AskStatus, EnrollmentPhase, SeatPoint } from '../../../../src/shared/panel/enrollment.ts';
 import type { Estimate } from '../../../../src/shared/panel/finance.ts';
 
 // The answer of GET /api/panel/inscripcion (src/panelEnrollment.js). Nothing
 // here talks to MiCampus: saving writes only mikampus's plan.
 
-export type SeatPoint = { open: number | null; capacity: number | null; full: boolean | null; at: string };
 export type Seats = { latest: SeatPoint | null; previous: SeatPoint | null };
 
 export type Section = {
@@ -32,6 +31,8 @@ export type ProposalCourse = {
   asks: Ask[];
   whyKnown: boolean;
   section: Section | null;
+  /** Needed when the offer has practices for the course; null while none is chosen. */
+  practice: { needed: boolean; section: Section | null };
   sections: SectionChoice[];
   replacement: Section | null;
 };

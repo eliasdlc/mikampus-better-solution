@@ -6,9 +6,11 @@ import { Skeleton } from '../ui/Skeleton.tsx';
 import { FirstTime, OfflineState } from '../ui/States.tsx';
 import { Visor } from '../ui/Visor.tsx';
 import { Icon } from '../ui/Icon.tsx';
+import { atWords } from '../ahora/time.ts';
 import { time } from '../format.ts';
 import { choicesOf, type Enrollment } from './api.ts';
-import { fastestDrop, readWhen, visorOf, weekSummary } from './copy.ts';
+import { courseMeetings } from '../../../../src/shared/panel/enrollment.ts';
+import { fastestDrop, keepHour, openTitle, planState, readWhen, sentence, visorOf, weekSummary } from './copy.ts';
 import { BlockerLines, CostCard, CourseList, Line, Lines, SectionHeading, Steps } from './Parts.tsx';
 import { useEnrollment, useSavePlan } from './useEnrollment.ts';
 import { Week } from './Week.tsx';
@@ -27,18 +29,13 @@ function countLine(data: Enrollment): string {
   const courses = `${n} ${n === 1 ? 'materia' : 'materias'}`;
   const base = credits == null ? courses : `${courses}, ${credits} créditos`;
   if (!data.offer.published || data.phase === 'enrolled') return base;
-  const clashes = data.proposal.clashes.length;
-  return `${base}, ${clashes === 0 ? 'sin choques' : clashes === 1 ? 'con un choque' : `con ${clashes} choques`}`;
+  return `${base}, ${planState(data.proposal.courses, data.proposal.clashes.length)}`;
 }
 
 function heroTitle(data: Enrollment): string {
   const line = countLine(data);
   if (data.phase === 'enrolled') return `Inscrita: ${line}`;
-  if (data.phase === 'open') {
-    const full = data.proposal.courses.filter((c) => c.section?.seats.latest?.full === true).length;
-    const n = data.proposal.courses.length;
-    return full === 0 ? `Tus ${n} materias siguen con cupo` : `${full} de tus ${n} materias se llenaron`;
-  }
+  if (data.phase === 'open') return openTitle(data.proposal.courses);
   if (data.phase === 'closed') return `La inscripción de ${data.term?.label ?? 'este ciclo'} cerró`;
   if (!data.proposal.saved) return `Tu propuesta: ${line}`;
   return data.offer.published ? `Plan aceptado: ${line}` : `Plan guardado: ${line}`;
@@ -129,12 +126,12 @@ function Hero({ data, now }: { data: Enrollment; now: Date }) {
 function WeekCard({ data }: { data: Enrollment }) {
   const items = data.proposal.courses
     .filter((course) => course.section)
-    .map((course) => ({ id: course.code, title: course.title, meetings: course.section!.meetings }));
+    .map((course) => ({ id: course.code, title: course.title, meetings: courseMeetings(course) }));
   if (!items.length) return null;
   return (
     <Card title="Tu semana">
       <Week items={items} />
-      <p className="text-pv-body m-0 text-[15px] leading-[22px]">{weekSummary(items)}</p>
+      <p className="text-pv-body m-0 text-[15px] leading-[22px]">{keepHour(weekSummary(items) ?? '')}</p>
     </Card>
   );
 }
@@ -159,7 +156,7 @@ export function EnrollmentHome() {
     );
   }
 
-  const offline = query.failed ? <OfflineState readAt={query.readAt ? `las ${time(query.readAt)}` : undefined} /> : null;
+  const offline = query.failed ? <OfflineState readAt={query.readAt ? atWords(time(query.readAt)).replace(/\.$/, '') : undefined} /> : null;
 
   if (!data.term || data.proposal.courses.length === 0) {
     return (
@@ -199,7 +196,7 @@ export function EnrollmentHome() {
           </div>
           <div className="order-3 flex flex-col gap-2.5">
             {published ? (
-              <SectionHeading title={`Tus ${n} materias`} hint={seatsRead ? `Cupos leídos ${seatsRead}.` : 'Sin lectura de cupos todavía.'} />
+              <SectionHeading title={`Tus ${n} materias`} hint={seatsRead ? sentence(`Cupos leídos ${seatsRead}`) : 'Sin lectura de cupos todavía.'} />
             ) : (
               <SectionHeading
                 title={data.phase === 'enrolled' ? `Tus ${n} materias` : `Por qué estas ${n}`}
@@ -212,7 +209,7 @@ export function EnrollmentHome() {
                 }
               />
             )}
-            <CourseList courses={data.proposal.courses} phase={data.phase} showWhy={data.phase !== 'open'} />
+            <CourseList courses={data.proposal.courses} phase={data.phase} saved={data.proposal.saved} showWhy={data.phase !== 'open'} />
           </div>
         </div>
         <div className="contents min-[1100px]:flex min-[1100px]:flex-col min-[1100px]:gap-4">

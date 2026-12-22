@@ -64,6 +64,7 @@ try {
   const bySection = Object.fromEntries(redes.sections.map((s) => [s.section, s]));
   assert.deepEqual(bySection['071'].clashWith, ['Ingeniería de software II']);
   assert.equal(bySection['074'].choosable, false, 'a full section cannot be the choice');
+  assert.equal(bySection['074'].seats.latest.waiting, 4, 'the waitlist of the reading');
   assert.equal(bySection['072'].current, true);
   assert.equal(redes.replacement, null);
 
@@ -105,6 +106,30 @@ try {
   assert.equal(twice.status, 400);
   const bad = await put({ courses: [{ code: 'TST-300', sectionId: 'x' }] });
   assert.equal(bad.status, 400);
+
+  // A course with a practice: missing, it is said; chosen, its hours count in the
+  // clashes and in the plan, and saving the same section keeps it.
+  const courseId = db.prepare("SELECT id FROM courses WHERE code = 'TST-302'").get().id;
+  const practice = Number(
+    db
+      .prepare("INSERT INTO sections (course_id, term, class_nbr, section, component, meetings) VALUES (?, '3020', '29999', 'P01', 'PRA', ?)")
+      .run(courseId, JSON.stringify([{ days: ['Tu'], start: '08:00', end: '09:00' }])).lastInsertRowid
+  );
+  const iaOf = (body) => body.proposal.courses.find((c) => c.code === 'TST-302');
+  const missing = await get();
+  assert.deepEqual(iaOf(missing).practice, { needed: true, section: null }, 'a practice not chosen is said, never ignored');
+  assert.ok(!iaOf(missing).sections.some((s) => s.id === practice), 'a practice is never offered as the section');
+  assert.equal(missing.proposal.courses.find((c) => c.code === 'TST-300').practice.needed, false);
+  db.prepare('UPDATE plan_items SET related_section_id = ? WHERE course_id = ?').run(practice, courseId);
+  const withPractice = await get();
+  assert.equal(iaOf(withPractice).practice.section.section, 'P01');
+  assert.deepEqual(
+    withPractice.proposal.clashes.map((c) => [...c.titles].sort()),
+    [['Inteligencia artificial', 'Redes II']],
+    'the hours of the practice count'
+  );
+  const kept = await put({ courses: withPractice.proposal.courses.map((c) => ({ code: c.code, sectionId: c.sectionId })) });
+  assert.equal(iaOf(kept.body).practice.section.section, 'P01', 'saving the same section keeps its practice');
 
   console.log('panel inscripción api: ok');
 } finally {

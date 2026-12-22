@@ -18,11 +18,12 @@ import { isUnverifiedSource } from './syncOrchestrator.js';
 import { DEFAULT_MAX_CREDITS, degreePathFor, planForUser, recommendationForTerm } from './recommendations.js';
 import { mesaPlan } from './mesa.js';
 import * as plans from './plans.js';
-import { lectureSections } from './shared/sections.ts';
+import { hasPractice, lectureSections } from './shared/sections.ts';
 import { estimateNextTerm } from './shared/panel/finance.ts';
 import { DAY, localDayKey, toLocalIso } from './shared/panel/time.ts';
 import {
   appointmentOf,
+  courseMeetings,
   courseWhy,
   debtReading,
   enrollmentPhase,
@@ -59,7 +60,7 @@ function seatsOf(sectionId, now) {
   const since = new Date(now - SEAT_DAYS * DAY).toISOString().slice(0, 19).replace('T', ' ');
   const rows = db
     .prepare(
-      `SELECT status, seats_open AS seatsOpen, seats_cap AS seatsCap, captured_at AS capturedAt
+      `SELECT status, seats_open AS seatsOpen, seats_cap AS seatsCap, wait_total AS waitTotal, captured_at AS capturedAt
        FROM seats_snapshot WHERE section_id = ? AND captured_at >= ? ORDER BY captured_at, id`
     )
     .all(sectionId, since);
@@ -148,6 +149,7 @@ function proposalOf(userId, term, { published, path, rules, readers }) {
         title: item.title,
         credits: rules?.courses[item.code]?.units ?? item.credits ?? null,
         sectionId: item.section?.id ?? null,
+        practiceId: item.relatedSection?.id ?? null,
       })),
     };
   }
@@ -217,28 +219,32 @@ export function readEnrollment(userId, now, readers = PENSUM_READERS) {
         }
       : proposalOf(userId, term, { published, path, rules, readers });
 
-  // The offer of the term, by course: only the lectures are a choice (a
-  // practice goes with its lecture, as in the old builder).
+  // The offer of the term, by course: only the lectures are a choice. A practice
+  // goes with its lecture: it is chosen in the old builder, and here its hours
+  // count, or the screen says it is missing.
   const catalog = published ? safe(() => readCatalog(next.term).courses, []) : [];
   const offered = new Map(catalog.map((course) => [course.id, course]));
+  const sectionById = (id) =>
+    safe(() => {
+      const row = db.prepare('SELECT id, section, class_nbr AS classNbr, instructor, meetings FROM sections WHERE id = ?').get(id);
+      return row ? sectionView(row, now) : null;
+    }, null);
 
-  const courses = proposal.courses.map((course) => {
+  const courses = proposal.courses.map(({ practiceId = null, ...course }) => {
     const why = courseWhy(course.code, rules, standing);
     const offer = course.courseId ? offered.get(course.courseId) : null;
     const sections = offer ? lectureSections(offer.sections).map((section) => sectionView(section, now)) : [];
     const chosen = course.sectionId
-      ? sections.find((section) => section.id === course.sectionId) ??
-        safe(() => {
-          const row = db.prepare('SELECT id, section, class_nbr AS classNbr, instructor, meetings FROM sections WHERE id = ?').get(course.sectionId);
-          return row ? sectionView(row, now) : null;
-        }, null)
+      ? sections.find((section) => section.id === course.sectionId) ?? sectionById(course.sectionId)
       : null;
-    return { ...course, opens: why.opens, asks: why.asks, whyKnown: why.known, section: chosen, sections };
+    const practiceSection = practiceId ? sectionById(practiceId) : null;
+    const practice = { needed: practiceSection !== null || Boolean(offer && hasPractice(offer.sections)), section: practiceSection };
+    return { ...course, opens: why.opens, asks: why.asks, whyKnown: why.known, section: chosen, practice, sections };
   });
 
   const scheduled = courses
     .filter((course) => course.section)
-    .map((course) => ({ courseId: course.courseId, title: course.title, meetings: course.section.meetings }));
+    .map((course) => ({ courseId: course.courseId, title: course.title, meetings: courseMeetings(course) }));
   const withChoices = courses.map((course) => {
     const others = scheduled.filter((other) => other.courseId !== course.courseId);
     const choices = sectionChoices({ sections: course.sections, others, currentSectionId: course.sectionId });

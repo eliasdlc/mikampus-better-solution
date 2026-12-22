@@ -15,6 +15,7 @@
 //   abierta    enrollment open since 8:00 a. m., the plan accepted
 import express from 'express';
 import { createPanelEnrollmentRouter } from '../../src/panelEnrollment.js';
+import { readMesa } from '../../src/mesa.js';
 
 const MOMENT = process.env.MIKAMPUS_DEMO_INSCRIPCION ?? 'lejos';
 
@@ -133,5 +134,7 @@ const READERS = {
 export function router({ clock }) {
   const api = express.Router();
   api.use('/panel', createPanelEnrollmentRouter({ clock, readers: READERS }));
+  // The sheet for Secretaría reads the mesa, as src/server.js serves it.
+  api.get('/mesa', (req, res) => res.json(readMesa(req.userId, String(req.query.term), { now: new Date(clock()), planId: Number(req.query.plan) || null })));
   return api;
 }

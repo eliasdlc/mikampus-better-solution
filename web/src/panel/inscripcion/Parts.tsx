@@ -5,8 +5,8 @@ import { moneyFromCents, relativeThenExact } from '../format.ts';
 import { Card } from '../ui/Card.tsx';
 import { Icon, type IconName } from '../ui/Icon.tsx';
 import { Tag } from '../ui/Tag.tsx';
-import type { Enrollment, ProposalCourse } from './api.ts';
-import { listEs, meetingsLine, readWhen, seatsLine, whyLine } from './copy.ts';
+import type { Enrollment, ProposalCourse, Section } from './api.ts';
+import { keepHour, listEs, meetingsLine, readWhen, seatsLine, sentence, whyLine } from './copy.ts';
 
 // The pieces of the Inscripción pages that are not in ui/: the three phases,
 // a line with a glyph, what can stop you, the cost and the list of courses.
@@ -79,7 +79,7 @@ export function BlockerLines({ data, now, compact = false }: { data: Enrollment;
         </Line>
       ) : holds.items.length === 0 ? (
         <Line icon="ok" lead="Retenciones: ninguna.">
-          {holdsRead ? `Leído ${holdsRead}`.replace(/\.?$/, '.') : null}
+          {holdsRead ? keepHour(sentence(`Leído ${holdsRead}`)) : null}
         </Line>
       ) : (
         holds.items.map((hold) => (
@@ -161,9 +161,16 @@ export function CostCard({ data }: { data: Enrollment }) {
   );
 }
 
-/** One course of the plan: hours and section, why, seats today and yesterday, change section. */
-export function CourseItem({ course, phase, showWhy = true }: { course: ProposalCourse; phase: EnrollmentPhase; showWhy?: boolean }) {
-  const seats = course.section ? seatsLine(course.section.seats) : null;
+function practiceSeats(section: Section): string {
+  const { figure, rest } = seatsLine(section.seats);
+  return figure ? `${figure} ${rest}` : rest;
+}
+
+/** One course of the plan: hours and section, practice, why, seats today and yesterday, change section. */
+export function CourseItem({ course, phase, saved, showWhy = true }: { course: ProposalCourse; phase: EnrollmentPhase; saved: boolean; showWhy?: boolean }) {
+  // Enrolled is no longer a plan: its section is not changed here.
+  const choosing = phase !== 'enrolled' && course.courseId != null && course.sections.length > 0;
+  const seats = course.section && phase !== 'enrolled' ? seatsLine(course.section.seats) : null;
   const open = course.section?.seats.latest?.open ?? null;
   const few = phase === 'open' && open !== null && open > 0 && open <= 3;
   return (
@@ -174,8 +181,28 @@ export function CourseItem({ course, phase, showWhy = true }: { course: Proposal
       </div>
       {course.section && (
         <p className="m-0 text-[15px] leading-[22px]">
-          {meetingsLine(course.section.meetings)}
+          {keepHour(meetingsLine(course.section.meetings))}
           {course.section.section && <span className="text-pv-mute text-sm">, sección {course.section.section}</span>}
+        </p>
+      )}
+      {course.practice.section && (
+        <p className="m-0 text-[15px] leading-[22px]">
+          Práctica: {keepHour(meetingsLine(course.practice.section.meetings))}
+          <span className="text-pv-mute text-sm">
+            , sección {course.practice.section.section ?? 'sin número'}, {practiceSeats(course.practice.section)}
+          </span>
+        </p>
+      )}
+      {course.section && course.practice.needed && !course.practice.section && (
+        <p className="m-0 text-[15px] leading-[22px]">
+          <strong className="font-semibold">Falta elegir la práctica:</strong> sus horas todavía no cuentan en tu semana.{' '}
+          {saved ? (
+            <Link to="/inscripcion/anterior?etapa=grupos" className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">
+              Elegir la práctica<span className="sr-only"> de {course.title}</span>
+            </Link>
+          ) : (
+            'La eliges cuando guardes el plan.'
+          )}
         </p>
       )}
       {showWhy && <p className="text-pv-body m-0 text-[15px] leading-[22px]">{whyLine(course)}</p>}
@@ -184,11 +211,11 @@ export function CourseItem({ course, phase, showWhy = true }: { course: Proposal
           <Icon name="aviso" className="mt-px size-5" />
           <span>
             <strong className="font-semibold">La {course.section.section} se llenó.</strong> Te propongo la {course.replacement.section},{' '}
-            {meetingsLine(course.replacement.meetings)}. Tu plan sigue igual hasta que digas.
+            {keepHour(sentence(meetingsLine(course.replacement.meetings)))} Tu plan sigue igual hasta que digas.
           </span>
         </p>
       )}
-      {(seats || course.sections.length > 0) && (
+      {(seats || choosing) && (
         <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
           {seats && (
             <span className="text-pv-body text-sm leading-5">
@@ -200,12 +227,12 @@ export function CourseItem({ course, phase, showWhy = true }: { course: Proposal
               {seats.rest}
             </span>
           )}
-          {course.courseId != null && course.sections.length > 0 && (
+          {choosing && (
             <Link
               to={`/inscripcion/seccion/${course.courseId}${course.replacement ? `?propuesta=${course.replacement.id}` : ''}`}
               className="text-pv-ink -my-2 ml-auto inline-flex min-h-11 items-center text-[15px] font-semibold underline underline-offset-4"
             >
-              {course.replacement ? 'Ver el cambio' : 'Cambiar sección'}
+              {course.replacement ? 'Ver el cambio' : course.section ? 'Cambiar sección' : 'Elegir sección'}
               <span className="sr-only"> de {course.title}</span>
             </Link>
           )}
@@ -215,12 +242,12 @@ export function CourseItem({ course, phase, showWhy = true }: { course: Proposal
   );
 }
 
-export function CourseList({ courses, phase, showWhy }: { courses: readonly ProposalCourse[]; phase: EnrollmentPhase; showWhy?: boolean }) {
+export function CourseList({ courses, ...item }: { courses: readonly ProposalCourse[]; phase: EnrollmentPhase; saved: boolean; showWhy?: boolean }) {
   return (
     <Card>
       <ul className="m-0 flex list-none flex-col p-0 [&>li+li]:shadow-[0_-1px_0_var(--pv-ln)]">
         {courses.map((course) => (
-          <CourseItem key={course.code} course={course} phase={phase} showWhy={showWhy} />
+          <CourseItem key={course.code} course={course} {...item} />
         ))}
       </ul>
     </Card>

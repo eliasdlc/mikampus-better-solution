@@ -12,6 +12,11 @@ export function useSavePlan() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (courses: PlanChoice[]) => savePlan(courses),
-    onSuccess: (data) => client.setQueryData(['panel', 'inscripcion'], data),
+    onSuccess: (data) => {
+      client.setQueryData(['panel', 'inscripcion'], data);
+      // Reads again so the reading kept for a reload (usePanelQuery) is the saved
+      // plan: with the old one, the next change would write over this one.
+      void client.invalidateQueries({ queryKey: ['panel', 'inscripcion'] });
+    },
   });
 }

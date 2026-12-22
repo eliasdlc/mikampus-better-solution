@@ -3,7 +3,7 @@
 // week, the week in words for a screen reader and its one-line summary.
 import assert from 'node:assert/strict';
 
-const { listEs, whyLine, meetingsLine, seatsLine, shortName, weekSummary, weekText, weekHours, fastestDrop, visorOf, readWhen } = await import(
+const { listEs, whyLine, meetingsLine, seatsLine, shortName, weekSummary, weekText, weekHours, fastestDrop, visorOf, readWhen, planState, openTitle, weekDays, sentence, keepHour, orderChoices, laterLine, waitLine } = await import(
   '../web/src/panel/inscripcion/copy.ts'
 );
 
@@ -108,5 +108,46 @@ assert.deepEqual(visorOf('open', cita, '2027-2'), { figure: 'Abierta', caption: 
 assert.equal(visorOf('enrolled', cita, '2027-2').figure, 'Inscrita');
 assert.equal(readWhen(null, new Date()), null);
 assert.match(readWhen('2027-01-19 17:48:00', new Date('2027-01-19T18:00:00Z')), /^hoy, \d{1,2}:48 [ap]\. m\.$/);
+
+// ── What the plan can claim ─────────────────────────────────────────────────
+const placed = (full, practice = { needed: false, section: null }) => ({ title: 'A', section: { seats: { latest: full === null ? null : { full } } }, practice });
+assert.equal(planState([placed(false)], 0), 'sin choques');
+assert.equal(planState([placed(false)], 1), 'con un choque');
+assert.equal(planState([placed(false)], 2), 'con 2 choques');
+assert.equal(planState([placed(false), { title: 'B', section: null, practice: { needed: false, section: null } }], 0), 'una sin sección', 'no clash is claimed without the hours');
+assert.equal(planState([placed(false, { needed: true, section: null })], 0), 'falta una práctica');
+assert.equal(openTitle([placed(false), placed(false)]), 'Tus 2 materias siguen con cupo');
+assert.equal(openTitle([placed(true), placed(false)]), 'Una de tus 2 materias se llenó');
+assert.equal(openTitle([placed(true), placed(true)]), '2 de tus 2 materias se llenaron');
+assert.equal(openTitle([placed(null), placed(false)]), 'Tu plan: 2 materias', 'without a reading the seats are not claimed');
+
+assert.equal(listEs(['Redes II', 'Ingeniería de software II']), 'Redes II e Ingeniería de software II', '"y" becomes "e" before the sound i');
+assert.equal(listEs(['A', 'Historia']), 'A e Historia');
+assert.equal(listEs(['A', 'Hielo']), 'A y Hielo');
+assert.equal(sentence('Leído hoy, 1:48 p. m.'), 'Leído hoy, 1:48 p. m.');
+assert.equal(sentence('Sin horario'), 'Sin horario.');
+assert.equal(keepHour('a las 9:00 a. m. y'), 'a las 9:00 a. m. y', 'an hour never breaks between lines');
+assert.equal(
+  fastestDrop([{ title: 'A', section: { seats: { latest: point(0), previous: point(9) } }, sections: [choice('073', 11)] }]),
+  null,
+  'a section already full is not "si se llena"'
+);
+// The current one first, then what fits, then what clashes, the full ones last.
+assert.deepEqual(
+  orderChoices([choice('071', 14, { clashWith: ['B'] }), choice('074', 0), choice('073', 11), choice('072', 6, { current: true })]).map((c) => c.section),
+  ['072', '073', '071', '074']
+);
+// What changes at the end of the day with another section.
+const evening = [{ days: ['Tu', 'Th'], start: '18:00', end: '20:00' }];
+const morning = [{ days: ['Tu', 'Th'], start: '08:00', end: '10:00' }];
+assert.equal(laterLine(week.filter((c) => c.title !== 'Redes II'), evening, morning), 'Martes y jueves sales a las 8:00 p. m.');
+assert.equal(laterLine(week.filter((c) => c.title !== 'Redes II'), morning, evening), null, 'leaving earlier is not a warning');
+assert.equal(waitLine({ waiting: 4 }), '4 personas en lista de espera.');
+assert.equal(waitLine({ waiting: 1 }), 'Una persona en lista de espera.');
+assert.equal(waitLine({ waiting: 0 }), null);
+assert.equal(waitLine({ waiting: null }), null);
+
+assert.deepEqual(weekDays(week),['Mo', 'Tu', 'We', 'Th', 'Fr']);
+assert.deepEqual(weekDays([{ title: 'x', meetings: [{ days: ['Sa'], start: '08:00', end: '10:00' }] }]), ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'], 'a Saturday class is drawn');
 
 console.log('panel inscripción copy: ok');

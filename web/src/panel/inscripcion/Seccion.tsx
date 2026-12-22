@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { planClashes } from '../../../../src/shared/panel/enrollment.ts';
+import { courseMeetings, planClashes } from '../../../../src/shared/panel/enrollment.ts';
 import { Card } from '../ui/Card.tsx';
 import { Icon } from '../ui/Icon.tsx';
 import { MainKey, QuietButton, SecondaryKey } from '../ui/Keys.tsx';
@@ -8,7 +8,7 @@ import { PageHeader } from '../ui/PageHeader.tsx';
 import { Skeleton } from '../ui/Skeleton.tsx';
 import { EmptyState, OfflineState } from '../ui/States.tsx';
 import { choicesOf, type ProposalCourse, type SectionChoice } from './api.ts';
-import { listEs, meetingsLine, rangeLine, readWhen, seatsLine, weekSummary } from './copy.ts';
+import { keepHour, laterLine, listEs, meetingsLine, orderChoices, rangeLine, readWhen, seatsLine, sentence, waitLine, weekSummary } from './copy.ts';
 import { useEnrollment, useSavePlan } from './useEnrollment.ts';
 import { Week, type WeekItem } from './Week.tsx';
 
@@ -20,9 +20,9 @@ import { Week, type WeekItem } from './Week.tsx';
 const DAY_LONG: Record<string, string> = { Mo: 'lunes', Tu: 'martes', We: 'miércoles', Th: 'jueves', Fr: 'viernes', Sa: 'sábado' };
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-function describe(choice: SectionChoice) {
+function describe(choice: SectionChoice, saved: boolean, later: string | null) {
   const name = `Sección ${choice.section ?? 'sin número'}.`;
-  if (choice.full) return <>{name} Llena.</>;
+  if (choice.full) return <>{[name, choice.current && (saved ? 'La de tu plan.' : 'La de tu propuesta.'), 'Llena.', waitLine(choice.seats.latest)].filter(Boolean).join(' ')}</>;
   if (choice.clashWith.length) {
     return (
       <>
@@ -30,15 +30,21 @@ function describe(choice: SectionChoice) {
       </>
     );
   }
-  return <>{`${name}${choice.current ? ' La de tu plan.' : ''} Sin choque.`}</>;
+  return <>{keepHour([name, choice.current && (saved ? 'La de tu plan.' : 'La de tu propuesta.'), 'Sin choque.', later].filter(Boolean).join(' '))}</>;
 }
 
-function Choice({ choice, name, checked, onPick }: { choice: SectionChoice; name: string; checked: boolean; onPick: () => void }) {
+type ChoiceProps = { choice: SectionChoice; name: string; checked: boolean; saved: boolean; later: string | null; onPick: () => void };
+
+function Choice({ choice, name, checked, saved, later, onPick }: ChoiceProps) {
   const seats = seatsLine(choice.seats);
-  const ring = checked ? 'shadow-[inset_0_0_0_2px_var(--pv-ink)]' : 'shadow-[inset_0_0_0_1px_var(--pv-cardln)]';
+  const ring = checked
+    ? 'shadow-[inset_0_0_0_2px_var(--pv-ink)]'
+    : choice.choosable
+      ? 'shadow-[inset_0_0_0_1px_var(--pv-cardln)]'
+      : 'shadow-[inset_0_0_0_1px_var(--pv-ln)]';
   return (
     <label
-      className={`flex items-start gap-3 rounded-[var(--pv-r-key)] p-4 ${ring} ${
+      className={`flex items-start gap-3 rounded-[var(--pv-r-card)] p-4 ${ring} ${
         choice.choosable ? 'bg-pv-sf has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-[var(--pv-focus)] cursor-pointer' : 'bg-pv-bg text-pv-body cursor-not-allowed'
       }`}
     >
@@ -51,8 +57,8 @@ function Choice({ choice, name, checked, onPick }: { choice: SectionChoice; name
         className="accent-[var(--pv-ac)] mt-0.5 size-5 shrink-0"
       />
       <span className="min-w-0 flex-1">
-        <span className="block text-base leading-[22px] font-semibold">{meetingsLine(choice.meetings)}</span>
-        <span className="text-pv-body block text-sm leading-5">{describe(choice)}</span>
+        <span className="block text-base leading-[22px] font-semibold">{keepHour(meetingsLine(choice.meetings))}</span>
+        <span className="text-pv-body block text-sm leading-5">{describe(choice, saved, later)}</span>
       </span>
       <span className="shrink-0 text-right">
         {seats.figure ? (
@@ -107,15 +113,19 @@ export function Seccion() {
   const changed = Boolean(selected && (!current || selected.id !== current.id));
 
   const others = data.proposal.courses.filter((c) => c.code !== course.code && c.section);
-  const otherItems: WeekItem[] = others.map((c) => ({ id: c.code, title: c.title, meetings: c.section!.meetings }));
+  const otherItems: WeekItem[] = others.map((c) => ({ id: c.code, title: c.title, meetings: courseMeetings(c) }));
   const items: WeekItem[] = [...otherItems];
-  if (selected) items.push({ id: `sel-${selected.id}`, title: course.title, meetings: selected.meetings, kind: changed ? 'new' : 'plan' });
+  // The practice goes with the current section: trying another one leaves it out.
+  if (selected) {
+    const meetings = changed ? selected.meetings : [...selected.meetings, ...(course.practice.section?.meetings ?? [])];
+    items.push({ id: `sel-${selected.id}`, title: course.title, meetings, kind: changed ? 'new' : 'plan' });
+  }
   if (changed && current) items.push({ id: `was-${current.id}`, title: course.title, meetings: current.meetings, kind: 'was' });
 
   const clash = selected
     ? planClashes([
         { courseId: course.courseId ?? -1, title: course.title, meetings: selected.meetings },
-        ...others.map((c) => ({ courseId: c.courseId ?? -2, title: c.title, meetings: c.section!.meetings })),
+        ...others.map((c) => ({ courseId: c.courseId ?? -2, title: c.title, meetings: courseMeetings(c) })),
       ])[0] ?? null
     : null;
   const clashCourse = clash ? others.find((c) => c.title === clash.titles[1]) : null;
@@ -134,14 +144,22 @@ export function Seccion() {
       <PageHeader
         title={course.title}
         back={{ to: '/inscripcion' }}
-        hint={`${course.credits == null ? 'Créditos sin dato' : `${course.credits} créditos`}. ${seatsRead ? `Cupos leídos ${seatsRead}.` : 'Sin lectura de cupos.'}`}
+        hint={`${course.credits == null ? 'Créditos sin dato' : `${course.credits} créditos`}. ${seatsRead ? sentence(`Cupos leídos ${seatsRead}`) : 'Sin lectura de cupos.'}`}
       />
       <div className="grid items-start gap-4 min-[1100px]:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] min-[1100px]:gap-6">
         <div className="flex flex-col gap-4">
           <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
             <legend className="sr-only">Secciones de {course.title}</legend>
-            {course.sections.map((choice) => (
-              <Choice key={choice.id} choice={choice} name={group} checked={selected?.id === choice.id} onPick={() => setPicked(choice.id)} />
+            {orderChoices(course.sections).map((choice) => (
+              <Choice
+                key={choice.id}
+                choice={choice}
+                name={group}
+                checked={selected?.id === choice.id}
+                saved={data.proposal.saved}
+                later={current && !choice.current ? laterLine(otherItems, choice.meetings, current.meetings) : null}
+                onPick={() => setPicked(choice.id)}
+              />
             ))}
           </fieldset>
           {clash && (
@@ -175,6 +193,15 @@ export function Seccion() {
               No pude guardarlo: {(save.error as Error).message}
             </p>
           )}
+          {course.practice.needed && (
+            <p className="m-0 text-[15px] leading-[22px]">
+              {!course.practice.section
+                ? 'Esta materia lleva práctica y no la has elegido: sus horas no salen en la semana.'
+                : changed
+                  ? `La práctica ${course.practice.section.section ?? ''} va con tu sección de ahora: si cambias, tienes que elegir otra.`
+                  : keepHour(sentence(`Va con la práctica ${course.practice.section.section ?? ''}, ${meetingsLine(course.practice.section.meetings)}`))}
+            </p>
+          )}
           <p className="text-pv-mute m-0 text-sm leading-5">Cambiar la sección la guarda en tu plan de mikampus. MiCampus no cambia.</p>
         </div>
         <Card title="Así quedaría tu semana">
@@ -191,8 +218,8 @@ export function Seccion() {
           )}
           <p className="text-pv-body m-0 text-[15px] leading-[22px]">
             {clash
-              ? `Lo rayado son las horas donde se pisan ${clash.titles[0]} y ${clash.titles[1]}.`
-              : weekSummary(live)}
+              ? `Lo rayado son las horas donde se pisan ${listEs(clash.titles)}.`
+              : keepHour(weekSummary(live) ?? '')}
           </p>
         </Card>
       </div>

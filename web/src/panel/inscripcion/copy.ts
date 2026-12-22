@@ -8,7 +8,7 @@ import { shortDate, time } from '../format.ts';
 const DAY_SHORT: Record<string, string> = { Mo: 'lun', Tu: 'mar', We: 'mié', Th: 'jue', Fr: 'vie', Sa: 'sáb', Su: 'dom' };
 const DAY_LONG: Record<string, string> = { Mo: 'lunes', Tu: 'martes', We: 'miércoles', Th: 'jueves', Fr: 'viernes', Sa: 'sábado', Su: 'domingo' };
 export const WEEK = ['Mo', 'Tu', 'We', 'Th', 'Fr'] as const;
-export const WEEK_LABELS: Record<string, string> = { Mo: 'Lun', Tu: 'Mar', We: 'Mié', Th: 'Jue', Fr: 'Vie', Sa: 'Sáb' };
+export const WEEK_LABELS: Record<string, string> = { Mo: 'Lun', Tu: 'Mar', We: 'Mié', Th: 'Jue', Fr: 'Vie', Sa: 'Sáb', Su: 'Dom' };
 
 /**
  * When something was read: "hoy, 1:48 p. m." or "lun 18 ene, 1:48 p. m.". The
@@ -37,10 +37,21 @@ export function visorOf(phase: string, appointment: Appointment, termLabel: stri
   return { figure, caption: `para tu cita: ${day(appointment.startsAt, appointment.precision)}` };
 }
 
-/** "a, b y c" */
+/** "a, b y c"; "e" before the sound i ("Redes II e Ingeniería"). */
 export function listEs(items: readonly string[]): string {
   if (items.length <= 1) return items[0] ?? '';
-  return `${items.slice(0, -1).join(', ')} y ${items.at(-1)}`;
+  const last = items.at(-1)!;
+  return `${items.slice(0, -1).join(', ')} ${/^(h?[ií])(?!e)/i.test(last) ? 'e' : 'y'} ${last}`;
+}
+
+/** Ends with one period: "a. m." already brings it. */
+export function sentence(text: string): string {
+  return text.replace(/\.?$/, '.');
+}
+
+/** Keeps "9:00 a. m." on one line. */
+export function keepHour(text: string): string {
+  return text.replace(/ ([ap])\. m\./g, ' $1. m.');
 }
 
 const ASK_STATUS: Record<AskStatus, string> = {
@@ -122,7 +133,7 @@ export function fastestDrop(courses: readonly Dropping[]) {
   for (const course of courses) {
     const latest = course.section?.seats.latest?.open;
     const previous = course.section?.seats.previous?.open;
-    if (latest == null || previous == null || previous - latest < 2) continue;
+    if (latest == null || previous == null || latest <= 0 || previous - latest < 2) continue;
     if (best && previous - latest <= best.previous - best.latest) continue;
     const alternative =
       course.sections
@@ -133,7 +144,40 @@ export function fastestDrop(courses: readonly Dropping[]) {
   return best;
 }
 
+type Placed = {
+  section: { seats: { latest: { full: boolean | null } | null } } | null;
+  practice: { needed: boolean; section: unknown };
+};
+
+/**
+ * What the title can claim of the published plan. "Sin choques" needs every
+ * hour: with a course without a section, or a practice not chosen, it says that.
+ */
+export function planState(courses: readonly Placed[], clashes: number): string {
+  if (clashes > 0) return clashes === 1 ? 'con un choque' : `con ${clashes} choques`;
+  const loose = courses.filter((course) => !course.section).length;
+  if (loose > 0) return loose === 1 ? 'una sin sección' : `${loose} sin sección`;
+  const practices = courses.filter((course) => course.practice.needed && !course.practice.section).length;
+  if (practices > 0) return practices === 1 ? 'falta una práctica' : `faltan ${practices} prácticas`;
+  return 'sin choques';
+}
+
+/** The title while enrollment is open: "siguen con cupo" only when every section was read. */
+export function openTitle(courses: readonly Placed[]): string {
+  const n = courses.length;
+  const full = courses.filter((course) => course.section?.seats.latest?.full === true).length;
+  if (full > 0) return full === 1 ? `Una de tus ${n} materias se llenó` : `${full} de tus ${n} materias se llenaron`;
+  if (courses.some((course) => course.section?.seats.latest?.full !== false)) return `Tu plan: ${n} ${n === 1 ? 'materia' : 'materias'}`;
+  return n === 1 ? 'Tu materia sigue con cupo' : `Tus ${n} materias siguen con cupo`;
+}
+
 type Scheduled = { title: string; meetings: readonly Meeting[] };
+
+/** The days the week draws: Monday to Friday, and the weekend only when there is class. */
+export function weekDays(courses: readonly Scheduled[]): string[] {
+  const used = new Set(slots(courses).map((slot) => slot.day));
+  return [...WEEK, ...['Sa', 'Su'].filter((day) => used.has(day))];
+}
 type Slot = { title: string; day: string; start: string; end: string };
 
 function slots(courses: readonly Scheduled[]): Slot[] {
@@ -142,6 +186,33 @@ function slots(courses: readonly Scheduled[]): Slot[] {
       .filter((meeting) => meeting.start && meeting.end)
       .flatMap((meeting) => meeting.days.map((day) => ({ title: course.title, day, start: meeting.start!, end: meeting.end! })))
   );
+}
+
+/** The sections of a course in reading order: yours, what fits, what clashes, the full ones. */
+export function orderChoices<T extends { current: boolean; full: boolean | null; clashWith: readonly string[] }>(choices: readonly T[]): T[] {
+  const rank = (choice: T) => (choice.current ? 0 : choice.full ? 3 : choice.clashWith.length ? 2 : 1);
+  return [...choices].sort((a, b) => rank(a) - rank(b));
+}
+
+/** The days that end later with another section: "Martes y jueves sales a las 8:00 p. m.", or null. */
+export function laterLine(others: readonly Scheduled[], next: readonly Meeting[], current: readonly Meeting[]): string | null {
+  const endOf = (meetings: readonly Meeting[], day: string) =>
+    slots([...others, { title: '', meetings }])
+      .filter((slot) => slot.day === day)
+      .map((slot) => slot.end)
+      .sort()
+      .at(-1) ?? '';
+  const later = Object.keys(DAY_LONG).filter((day) => endOf(next, day) > endOf(current, day));
+  if (!later.length) return null;
+  const latest = later.map((day) => endOf(next, day)).sort().at(-1)!;
+  const days = listEs(later.filter((day) => endOf(next, day) === latest).map((day) => DAY_LONG[day]));
+  return sentence(`${days[0].toUpperCase()}${days.slice(1)} sales a las ${time(latest)}`);
+}
+
+/** Who waits for a full section, when the reading says it. */
+export function waitLine(point: { waiting: number | null } | null): string | null {
+  if (!point?.waiting) return null;
+  return point.waiting === 1 ? 'Una persona en lista de espera.' : `${point.waiting} personas en lista de espera.`;
 }
 
 /** "Empiezas a las 8:00 a. m., el viernes a las 9:00 a. m. Lo más tarde que sales es a las 4:00 p. m., el martes." */
@@ -156,8 +227,7 @@ export function weekSummary(courses: readonly Scheduled[]): string | null {
   const exceptions = days.filter((day) => firstOf.get(day) !== usual).map((day) => `el ${DAY_LONG[day]} a las ${time(firstOf.get(day)!)}`);
   const latest = all.map((slot) => slot.end).sort().at(-1)!;
   const latestDays = days.filter((day) => all.some((slot) => slot.day === day && slot.end === latest)).map((day) => DAY_LONG[day]);
-  // "a. m." already ends the sentence: never "a. m..".
-  const start = `Empiezas a las ${time(usual)}${exceptions.length ? `, ${listEs(exceptions)}` : ''}`.replace(/\.?$/, '.');
+  const start = sentence(`Empiezas a las ${time(usual)}${exceptions.length ? `, ${listEs(exceptions)}` : ''}`);
   return `${start} Lo más tarde que sales es a las ${time(latest)}, el ${listEs(latestDays)}.`;
 }
 
