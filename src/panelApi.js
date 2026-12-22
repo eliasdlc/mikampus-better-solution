@@ -17,7 +17,7 @@ import { assessSources } from './shared/sourceHealth.ts';
 import { DAY, dayKeyToMs, localDayKey, toLocalIso } from './shared/panel/time.ts';
 import { agendaOf, nextItem, weekOf } from './shared/panel/today.ts';
 import { CARD_KEYS, buildBoard, isCardKey } from './shared/panel/cards.ts';
-import { asksForAction, courseStanding, mostUrgent } from './shared/panel/standing.ts';
+import { asksForAction, courseStanding, gradeReportUrl, mostUrgent } from './shared/panel/standing.ts';
 import { HISTORY_DAYS, NEW_FOR_MS, buildChanges, diffSnapshot, isChangeId } from './shared/panel/changes.ts';
 
 const SECOND = 1000;
@@ -546,8 +546,18 @@ export function createPanelRouter({ clock = () => Date.now() } = {}) {
     handle((req, res) => {
       const now = clock();
       const health = sourceHealth(req.userId, now);
-      const courses = readCourses(req.userId).map((course) => courseSummary(course, courseItems(req.userId, course.courseId)));
-      res.json({ generatedAt: toLocalIso(now), source: cardSource(health, 'pvaGrades'), courses });
+      const fresh = newGradeItems(req.userId, now);
+      const courses = readCourses(req.userId).map((course) => {
+        const items = courseItems(req.userId, course.courseId);
+        return { ...courseSummary(course, items), hasNewGrade: items.some((item) => fresh.has(item.id)) };
+      });
+      const current = readTerms(new Date(now)).current;
+      res.json({
+        generatedAt: toLocalIso(now),
+        source: cardSource(health, 'pvaGrades'),
+        term: current ? { label: current.label, startDate: current.startDate } : null,
+        courses,
+      });
     })
   );
 
@@ -561,6 +571,7 @@ export function createPanelRouter({ clock = () => Date.now() } = {}) {
       res.json({
         generatedAt: toLocalIso(now),
         source: cardSource(sourceHealth(req.userId, now), 'pvaGrades'),
+        reportUrl: gradeReportUrl(db.prepare('SELECT siteurl FROM pva_identity WHERE user_id = ?').get(req.userId)?.siteurl, course.courseId),
         ...courseDetail(req.userId, course, now),
       });
     })

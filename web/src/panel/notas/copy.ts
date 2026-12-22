@@ -1,4 +1,5 @@
 import { exampleToPass, type GradeItemInput, type PassExample, type Standing, type UnknownReason, type Verdict } from '../../../../src/shared/panel/standing.ts';
+import { parseServerDate } from '../../lib/time.ts';
 import { shortDate, time } from '../format.ts';
 import type { GradedItem, PendingItem, SourceRead } from './api.ts';
 
@@ -31,7 +32,7 @@ export function points(value: number): string {
 }
 
 export function percent(value: number): string {
-  return `${Math.round(value)} %`; // a non-breaking space keeps "72 %" on one line
+  return `${Math.round(value)}\u202f%`; // a narrow no-break space keeps "72 %" together
 }
 
 export type Line = { text: string; strong?: boolean }[];
@@ -97,7 +98,7 @@ export function exampleText(example: PassExample): string {
 /** `hoy`, or `mar 2 feb`. A missing date says so. */
 export function dueLabel(iso: string | null, now: Date): string {
   if (!iso) return 'sin fecha';
-  const due = new Date(iso);
+  const due = parseServerDate(iso);
   if (Number.isNaN(due.getTime())) return 'sin fecha';
   return due.toDateString() === now.toDateString() ? 'hoy' : shortDate(due);
 }
@@ -107,7 +108,7 @@ export const PASS_MARK_COPY = 'Una materia se aprueba con 70 de 100.';
 /** `hoy, 1:48 p. m.`, or the day when it is not today; null when it was never read. */
 export function readWhen(source: SourceRead, now: Date): string | null {
   if (!source?.lastSuccessAt) return null;
-  const at = new Date(source.lastSuccessAt);
+  const at = parseServerDate(source.lastSuccessAt);
   if (Number.isNaN(at.getTime())) return null;
   const day = at.toDateString() === now.toDateString() ? 'hoy' : shortDate(at);
   return `${day}, ${time(at)}`;

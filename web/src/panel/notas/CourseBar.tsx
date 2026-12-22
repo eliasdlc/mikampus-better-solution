@@ -19,17 +19,17 @@ export function CourseBar({ standing, label }: { standing: Standing; label: stri
         {line !== null && (
           <span
             aria-hidden
-            className="text-pv-body absolute top-0 font-mono text-xs leading-5 whitespace-nowrap"
+            className="text-pv-body absolute top-0 font-mono text-xs leading-5 whitespace-nowrap [font-stretch:75%]"
             style={captionAtEnd ? { right: `${100 - line}%`, paddingRight: 4 } : { left: `${line}%`, paddingLeft: 4 }}
           >
-            necesita {percent(need ?? 0)}
+            necesitas {percent(need ?? 0)}
           </span>
         )}
       </div>
       <div className="bg-pv-d3 relative h-[18px] rounded-[4px] shadow-[inset_0_0_0_1px_var(--pv-d2)]" aria-hidden>
         {have !== null && (
           <div className="bg-pv-d1 flex h-full items-center justify-end rounded-[4px] pr-1.5" style={{ width: `${fill}%` }}>
-            <span className="text-pv-sf font-mono text-[11px] leading-none font-semibold">{percent(have)}</span>
+            <span className="text-pv-sf font-mono text-[11px] leading-none font-semibold [font-stretch:75%]">{percent(have)}</span>
           </div>
         )}
         {line !== null && (

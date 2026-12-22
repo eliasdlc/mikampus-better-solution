@@ -1,4 +1,5 @@
 import { useMemo, type ReactNode } from 'react';
+import { parseServerDate } from '../../lib/time.ts';
 import { shortDate } from '../format.ts';
 import { SecondaryKey } from '../ui/Keys.tsx';
 import { Card } from '../ui/Card.tsx';
@@ -34,7 +35,7 @@ function GradedRow({ item }: { item: GradedItem }) {
     <li className="py-0.5">
       <div className={ROW}>
         <span className="min-w-0">
-          <span className="flex flex-wrap items-center gap-2 text-base leading-[22px] font-semibold">
+          <span className="flex flex-wrap items-center gap-2 text-base leading-[22px]">
             {item.name ?? 'Sin nombre'}
             {item.isNew && <Tag tone="ink">nueva</Tag>}
           </span>
@@ -58,7 +59,7 @@ function PendingRow({ item, now }: { item: PendingItem; now: Date }) {
     <li>
       <div className={ROW}>
         <span className="min-w-0">
-          <span className="block text-base leading-[22px] font-semibold">{item.name ?? 'Sin nombre'}</span>
+          <span className="block text-base leading-[22px]">{item.name ?? 'Sin nombre'}</span>
           <span className="text-pv-body block text-sm leading-5">{dueLabel(item.dueAt, now)}</span>
         </span>
         <span className="text-pv-body self-center font-mono text-[15px] leading-5">{points(item.max)} pts</span>
@@ -69,7 +70,7 @@ function PendingRow({ item, now }: { item: PendingItem; now: Date }) {
 
 // Due dates ascending, the ones without a date last; the gradebook order breaks ties.
 function byDue(items: readonly PendingItem[]): PendingItem[] {
-  const at = (item: PendingItem) => (item.dueAt ? new Date(item.dueAt).getTime() : Infinity);
+  const at = (item: PendingItem) => (item.dueAt ? parseServerDate(item.dueAt).getTime() : Infinity);
   return [...items].sort((a, b) => at(a) - at(b));
 }
 
@@ -139,7 +140,7 @@ export function CourseDetail({ detail, now, embedded = false }: { detail: Detail
         <p className="text-pv-body m-0 text-[15px] leading-[22px]">La PVA no muestra evaluaciones en esta materia todavía.</p>
       )}
       <div className="flex flex-wrap gap-2">
-        {detail.reportUrl && <SecondaryKey href={detail.reportUrl}>Ver el informe en la PVA</SecondaryKey>}
+        {detail.reportUrl && <SecondaryKey href={detail.reportUrl}>Ver el reporte en la PVA</SecondaryKey>}
         {!embedded && <SecondaryKey to={`/notas/${detail.courseId}/aula`}>Archivos y foros</SecondaryKey>}
       </div>
     </>

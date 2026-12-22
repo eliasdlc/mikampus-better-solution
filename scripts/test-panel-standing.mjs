@@ -2,7 +2,7 @@
 // where the gradebook does not let mikampus know, which are said, never guessed.
 // Every course and number is invented. Pure.
 import assert from 'node:assert/strict';
-import { courseStanding, exampleToPass, mostUrgent, sortByUrgency } from '../src/shared/panel/standing.ts';
+import { courseStanding, exampleToPass, gradeReportUrl, mostUrgent, sortByUrgency } from '../src/shared/panel/standing.ts';
 
 let next = 1;
 const item = (grademax, raw = null, extra = {}) => ({
@@ -113,5 +113,20 @@ assert.deepEqual(
   ['justo', 'medio', 'amplio'],
   'con el mismo veredicto va primero la que menos margen tiene'
 );
+
+// The link to the grade report in the PVA: http(s) only, built from the site
+// address the PVA client already knows, and never with a login or a token.
+assert.equal(gradeReportUrl('https://pva.example.test/moodle', 502), 'https://pva.example.test/moodle/grade/report/user/index.php?id=502');
+assert.equal(gradeReportUrl('https://pva.example.test/moodle/', 7), 'https://pva.example.test/moodle/grade/report/user/index.php?id=7');
+assert.equal(
+  gradeReportUrl('https://user:secret@pva.example.test/moodle?wstoken=abc#x', 7),
+  'https://pva.example.test/moodle/grade/report/user/index.php?id=7',
+  'ni usuario, ni clave, ni token, ni fragmento'
+);
+assert.equal(gradeReportUrl('javascript:alert(1)', 7), null);
+assert.equal(gradeReportUrl('file:///etc/passwd', 7), null);
+assert.equal(gradeReportUrl('no es una url', 7), null);
+assert.equal(gradeReportUrl(null, 7), null);
+assert.equal(gradeReportUrl('https://pva.example.test', 'x'), null, 'a course id is a whole number');
 
 console.log('✓ panel: ¿voy a pasar? por materia, y lo que no se sabe se dice');

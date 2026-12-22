@@ -74,14 +74,16 @@ export function exemptCourses(root: RequirementGroup): RequirementItem[] {
     .filter((item) => item.grade?.toUpperCase() === EXEMPT_GRADE);
 }
 
+export type Opens = { direct: string[]; chain: string[] };
+
 export type MapCourse = {
   code: string;
   title: string;
   credits: number | null;
   status: 'taken' | 'in_progress' | 'estimated';
   exempt: boolean;
-  /** How many courses approving it opens (only the degree path knows). */
-  unlocks: number | null;
+  /** What approving it opens, by title; null when the plan has no prerequisite data for it. */
+  opens: Opens | null;
 };
 
 export type MapTerm = {
@@ -107,6 +109,10 @@ export function cycleLabel(label: string | null | undefined): string | null {
   return cycleOf(label)?.cycle ?? null;
 }
 
+function nonEmpty(opens: Opens | null | undefined): Opens | null {
+  return opens && opens.direct.length + opens.chain.length > 0 ? opens : null;
+}
+
 function commonYear(years: (number | null)[]): number | null {
   const counts = new Map<number, number>();
   for (const year of years) if (year != null) counts.set(year, (counts.get(year) ?? 0) + 1);
@@ -120,10 +126,11 @@ function commonYear(years: (number | null)[]): number | null {
  */
 export function termMap(
   root: RequirementGroup,
-  path: Pick<DegreePathResponse, 'available' | 'terms'> | null,
+  path: Pick<DegreePathResponse, 'available' | 'terms'> & Partial<Pick<DegreePathResponse, 'inProgress'>> | null,
   opts: { currentTermLabel?: string | null }
 ): MapTerm[] {
   const current = cycleOf(opts.currentTermLabel);
+  const openingNow = new Map((path?.inProgress ?? []).map((entry) => [entry.code, entry.opens]));
   const buckets = new Map<string, { cycle: string | null; sortKey: string; rows: { item: RequirementItem; year: number | null }[] }>();
   for (const row of uniqueItems(root)) {
     if (row.item.status !== 'taken' && row.item.status !== 'in_progress') continue;
@@ -149,7 +156,7 @@ export function termMap(
           credits: item.units,
           status: item.status === 'in_progress' ? ('in_progress' as const) : ('taken' as const),
           exempt: item.grade?.toUpperCase() === EXEMPT_GRADE,
-          unlocks: null,
+          opens: nonEmpty(item.status === 'in_progress' ? openingNow.get(item.code) : undefined),
         })),
       };
     });
@@ -166,9 +173,47 @@ export function termMap(
           credits: c.credits,
           status: 'estimated' as const,
           exempt: false,
-          unlocks: c.unlocks,
+          opens: nonEmpty(c.opens),
         })),
       }))
     : [];
   return [...past, ...future];
+}
+
+export type Unblocker = {
+  code: string;
+  title: string;
+  status: 'in_progress' | 'pending';
+  /** The cycle of the path it lands in (1 is the next); null for what runs now. */
+  termIndex: number | null;
+  opens: Opens;
+  /** Everything approving it opens: what asks for it directly plus the chain behind. */
+  total: number;
+};
+
+/**
+ * "Lo que más destraba": the courses in progress and the pending ones, by how
+ * much approving each opens in total. A course that opens nothing, or whose
+ * prerequisites the plan does not give, is left out: it has nothing to say.
+ * At equal totals what runs now comes first.
+ */
+export function rankUnblockers(
+  path: (Pick<DegreePathResponse, 'available' | 'terms'> & Partial<Pick<DegreePathResponse, 'inProgress'>>) | null,
+  limit: number
+): Unblocker[] {
+  if (!path?.available) return [];
+  const rows: Unblocker[] = [
+    ...(path.inProgress ?? []).map((c) => ({
+      code: c.code, title: c.title, status: 'in_progress' as const, termIndex: null, opens: c.opens,
+      total: c.opens.direct.length + c.opens.chain.length,
+    })),
+    ...path.terms.flatMap((term) =>
+      term.courses.map((c) => ({
+        code: c.code, title: c.title, status: 'pending' as const, termIndex: term.index, opens: c.opens,
+        total: c.opens.direct.length + c.opens.chain.length,
+      }))
+    ),
+  ].filter((row) => row.total > 0);
+  const order = (row: Unblocker) => (row.status === 'in_progress' ? 0 : 1);
+  return rows.sort((a, b) => b.total - a.total || order(a) - order(b)).slice(0, limit);
 }

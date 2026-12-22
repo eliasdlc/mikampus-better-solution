@@ -26,12 +26,26 @@ const TAKEN = [
   ['Septiembre de 2026', [['Programación móvil', 4], ['Seguridad informática', 4], ['Contabilidad', 3], ['Teoría de sistemas', 4]]],
 ];
 const RUNNING = ['Enero de 2027', [['Ingeniería de software I', 4], ['Redes I', 4], ['Métodos numéricos', 4], ['Bases de datos II', 4], ['Ética profesional', 4]]];
-// The degree path: [cycle label, [name, credits, unlocks]].
+// The degree path: [cycle label, [name, credits]].
 const AHEAD = [
-  ['Abril de 2027', [['Ingeniería de software II', 4, 3], ['Redes II', 4, 1], ['Inteligencia artificial', 4, 1], ['Gestión de proyectos', 4, 1], ['Electiva profesional I', 5, 0]]],
-  ['Septiembre de 2027', [['Aprendizaje automático', 4, 0], ['Auditoría de sistemas', 4, 0], ['Calidad de software', 4, 0], ['Práctica profesional', 4, 1], ['Electiva profesional II', 5, 0]]],
-  ['Enero de 2028', [['Trabajo de grado', 6, 0], ['Computación en la nube', 4, 0], ['Electiva profesional III', 4, 0], ['Emprendimiento', 4, 0], ['Seminario de ingeniería', 4, 0]]],
+  ['Abril de 2027', [['Ingeniería de software II', 4], ['Redes II', 4], ['Inteligencia artificial', 4], ['Gestión de proyectos', 4], ['Electiva profesional I', 5]]],
+  ['Septiembre de 2027', [['Aprendizaje automático', 4], ['Auditoría de sistemas', 4], ['Calidad de software', 4], ['Práctica profesional', 4], ['Electiva profesional II', 5]]],
+  ['Enero de 2028', [['Trabajo de grado', 6], ['Computación en la nube', 4], ['Electiva profesional III', 4], ['Emprendimiento', 4], ['Seminario de ingeniería', 4]]],
 ];
+
+// What approving a course opens, by title (the degree path derives it from the plan's prerequisites).
+const OPENS = {
+  'Ingeniería de software I': { direct: ['Ingeniería de software II'], chain: ['Calidad de software', 'Práctica profesional', 'Trabajo de grado'] },
+  'Redes I': { direct: ['Redes II'], chain: ['Computación en la nube'] },
+  'Métodos numéricos': { direct: ['Inteligencia artificial'], chain: ['Aprendizaje automático'] },
+  'Bases de datos II': { direct: ['Auditoría de sistemas'], chain: [] },
+  'Ingeniería de software II': { direct: ['Calidad de software', 'Práctica profesional', 'Trabajo de grado'], chain: [] },
+  'Redes II': { direct: ['Computación en la nube'], chain: [] },
+  'Inteligencia artificial': { direct: ['Aprendizaje automático'], chain: [] },
+  'Gestión de proyectos': { direct: ['Trabajo de grado'], chain: [] },
+  'Práctica profesional': { direct: ['Trabajo de grado'], chain: [] },
+};
+const noOpens = { direct: [], chain: [] };
 
 let serial = 200;
 const course = (name, units, status, takenTerm = null, grade = null) => {
@@ -82,18 +96,19 @@ export const api = {
     available: true, reason: null, maxCredits: 22, startTerm: 'Abril de 2027', generatedAt: readAt,
     terms: AHEAD.map(([label, rows], i) => ({
       index: i + 1, label, credits: sum(rows),
-      courses: rows.map(([title, credits, unlocks], n) => ({
+      courses: rows.map(([title, credits], n) => ({
         code: `TST-${300 + i * 10 + n}`, title, credits, kind: title.startsWith('Electiva') ? 'electiva' : 'obligatoria',
-        blockLabel: 'Año 4 Período ' + (i + 1), unlocks, chainLength: 1, critical: false, requiredBy: null, conditionalOn: [],
+        blockLabel: 'Año 4 Período ' + (i + 1), unlocks: (OPENS[title] ?? noOpens).direct.length, opens: OPENS[title] ?? noOpens, chainLength: 1, critical: false, requiredBy: null, conditionalOn: [],
       })),
     })),
     termsRemaining: 3, creditsRemaining: 64, coursesRemaining: 15, graduationTerm: 'Enero de 2028', binding: 'prerrequisitos',
     chainFloor: 3, loadFloor: 3, criticalPath: [],
     bottlenecks: [
-      { code: 'TST-300', title: 'Ingeniería de software II', unlocks: 3, chainLength: 3, termIndex: 1 },
-      { code: 'TST-301', title: 'Redes II', unlocks: 1, chainLength: 2, termIndex: 1 },
-      { code: 'TST-313', title: 'Práctica profesional', unlocks: 1, chainLength: 2, termIndex: 2 },
+      { code: 'TST-300', title: 'Ingeniería de software II', unlocks: 3, chainLength: 3, termIndex: 1, opens: OPENS['Ingeniería de software II'] },
+      { code: 'TST-301', title: 'Redes II', unlocks: 1, chainLength: 2, termIndex: 1, opens: OPENS['Redes II'] },
+      { code: 'TST-313', title: 'Práctica profesional', unlocks: 1, chainLength: 2, termIndex: 2, opens: OPENS['Práctica profesional'] },
     ],
+    inProgress: periods[TAKEN.length].children[0].items.map((c) => ({ code: c.code, title: c.title, credits: c.units, opens: OPENS[c.title] ?? noOpens })),
     unscheduled: [], caveats: [],
   },
 };

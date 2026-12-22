@@ -1,8 +1,9 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { creditBreakdown, cycleLabel, exemptCourses, projectedPercent, termMap } from '../../../../src/shared/panel/career.ts';
+import { creditBreakdown, cycleLabel, exemptCourses, projectedPercent, rankUnblockers, termMap } from '../../../../src/shared/panel/career.ts';
 import { fetchDegreePath, fetchRequirements } from '../../lib/api.ts';
 import { CareerCard } from '../carrera/CareerCard.tsx';
+import { opensSentence } from '../carrera/copy.ts';
 import { TermMap } from '../carrera/TermMap.tsx';
 import { careerPercent, time, shortDate } from '../format.ts';
 import { Card } from '../ui/Card.tsx';
@@ -61,7 +62,7 @@ export function Carrera() {
     };
   }, [tree, path.data]);
 
-  const bottlenecks = [...(path.data?.available ? path.data.bottlenecks : [])].sort((a, b) => b.unlocks - a.unlocks).slice(0, 4);
+  const unblockers = rankUnblockers(path.data ?? null, 4);
   const cycleOfTerm = (index: number) => cycleLabel(path.data?.terms.find((t) => t.index === index)?.label);
 
   return (
@@ -101,20 +102,23 @@ export function Carrera() {
               />
               <div className="flex flex-col gap-4">
                 <Card title="Lo que más destraba">
-                  {bottlenecks.length > 0 ? (
+                  {unblockers.length > 0 ? (
                     <Rows label="Materias que más destraban">
-                      {bottlenecks.map((b) => (
+                      {unblockers.map((u) => (
                         <Row
-                          key={b.code}
-                          title={b.title}
-                          meta={`Para ${cycleOfTerm(b.termIndex) ?? 'más adelante'}.`}
-                          trailing={<span className="font-mono">destraba {b.unlocks}</span>}
+                          key={u.code}
+                          icon={u.status === 'in_progress' ? 'curso' : 'pend'}
+                          title={u.title}
+                          meta={`${u.status === 'in_progress' ? 'La llevas ahora.' : `Para ${cycleOfTerm(u.termIndex ?? 0) ?? 'más adelante'}.`} ${opensSentence(u.opens)}`}
+                          trailing={<span className="font-mono">destraba {u.total}</span>}
                         />
                       ))}
                     </Rows>
                   ) : (
                     <p className="text-pv-body m-0 text-[15px] leading-[22px]">
-                      {path.isPending ? 'Calculando la ruta…' : 'Ninguna materia pendiente abre otras: lo que falta se puede tomar en cualquier orden.'}
+                      {path.isPending
+                        ? 'Calculando la ruta…'
+                        : 'No tengo prerrequisitos de tu plan para decir qué materia abre más camino.'}
                     </p>
                   )}
                 </Card>

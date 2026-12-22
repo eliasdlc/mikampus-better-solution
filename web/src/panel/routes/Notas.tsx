@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { sortByUrgency } from '../../../../src/shared/panel/standing.ts';
+import { cycleFromStart } from '../format.ts';
 import { fetchNotas, fetchNotasCurso } from '../notas/api.ts';
 import { CourseCard } from '../notas/CourseCard.tsx';
 import { CourseDetail } from '../notas/CourseDetail.tsx';
@@ -35,10 +36,13 @@ export function Notas() {
   const source = list.data?.source ?? null;
   const read = readLabel(source, now);
   const when = readWhen(source, now) ?? undefined;
+  const term = list.data?.term;
+  const cycle = term?.startDate ? cycleFromStart(term.startDate) : null;
+  const hint = cycle && cycle !== 'sin ciclo' ? `Ciclo ${cycle}. ${PASS_MARK_COPY}` : PASS_MARK_COPY;
 
   return (
     <>
-      <PageHeader title="Notas" hint={PASS_MARK_COPY} />
+      <PageHeader title="Notas" hint={hint} />
       <div className="flex flex-col gap-4">
         {list.isPending ? (
           <Skeleton lines={6} label="Cargando las notas" />
