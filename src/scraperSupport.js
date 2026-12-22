@@ -3,5 +3,5 @@
 // académico en duda. Las lecturas y todos los datos locales siguen disponibles.
 export function requireScraperMutationSupport() {
   if (process.env.MIKAMPUS_SCRAPER_MUTATIONS !== 'blocked') return;
-  throw new Error('Esta versión de mikampus ya no es compatible con el portal para acciones que cambian matrícula. Actualizá a una versión corregida; tus datos locales no se borrarán.');
+  throw new Error('Esta versión de mikampus ya no es compatible con el portal para acciones que cambian matrícula. Actualiza a una versión corregida; tus datos locales no se borrarán.');
 }

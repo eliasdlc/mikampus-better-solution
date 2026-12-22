@@ -739,7 +739,7 @@ export function setSessionProbe(fn) {
 export function portalHold(userId) {
   const critical = scheduler.portalPriorityHold(userId);
   if (critical) return critical;
-  if (!sessionProbe(userId)) return 'sin sesión activa: iniciá sesión para volver a consultar el portal';
+  if (!sessionProbe(userId)) return 'sin sesión activa: inicia sesión para volver a consultar el portal';
   return null;
 }
 
@@ -757,7 +757,7 @@ export function setPvaProbe(fn) {
 }
 
 export function pvaHold(userId) {
-  if (!pvaProbe(userId)) return 'la PVA no está vinculada: agregá su contraseña para consultar el aula';
+  if (!pvaProbe(userId)) return 'la PVA no está vinculada: agrega su contraseña para consultar el aula';
   return null;
 }
 

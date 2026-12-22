@@ -638,7 +638,7 @@ export function repairTermIdentity(db) {
     if (codes.length > 1) {
       throw new Error(
         `Ciclo ${key}: dos STRM en conflicto (${codes.join(', ')}). No se puede fusionar sin perder datos; ` +
-          'la base quedó sin tocar. Revisá y unificá manualmente, o restaurá la copia pre-upgrade.'
+          'la base quedó sin tocar. Revisa y unifica manualmente, o restaura la copia pre-upgrade.'
       );
     }
 
@@ -763,7 +763,7 @@ export class SchemaTooNewError extends Error {
   constructor(found, supported) {
     super(
       `Esta base de datos usa el esquema ${found} y esta versión de mikampus solo entiende hasta el ${supported}. ` +
-        'Actualizá mikampus, o restaurá la copia pre-upgrade con `mikampus restore <archivo>`.'
+        'Actualiza mikampus, o restaura la copia pre-upgrade con `mikampus restore <archivo>`.'
     );
     this.code = 'MIKAMPUS_SCHEMA_TOO_NEW';
     this.found = found;
@@ -776,7 +776,7 @@ export class MigrationFailedError extends Error {
     super(
       `Falló la migración ${migration.version} (${migration.name}): ${cause.message}. ` +
         (backup
-          ? `Los datos quedaron en la versión anterior. Si la base quedó inconsistente, restaurá ${backup}.`
+          ? `Los datos quedaron en la versión anterior. Si la base quedó inconsistente, restaura ${backup}.`
           : 'La base quedó en su versión anterior; no se aplicó ningún cambio parcial.')
     );
     this.code = 'MIKAMPUS_MIGRATION_FAILED';

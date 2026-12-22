@@ -389,14 +389,14 @@ function gatedCapabilities(at: (id: TermEventId) => EventWindow): Record<GatedCa
     'dar-de-baja': windowState(at('retiro-parcial'), {
       future: (date) => `El retiro parcial empieza el ${date}. Antes de esa fecha, dar de baja depende de la ventana de inscripción.`,
       expired: (date) => `El retiro parcial de este ciclo venció el ${date}.`,
-      unknown: 'No sé hasta cuándo se puede dar de baja en este ciclo. Cargá esa fecha del calendario académico.',
+      unknown: 'No sé hasta cuándo se puede dar de baja en este ciclo. Carga esa fecha del calendario académico.',
     }),
     // mikampus no ejecuta un retiro total (es presencial): esta capacidad
     // gobierna una tarjeta informativa con la fecha límite, nunca un botón.
     'retiro-total': windowState(at('retiro-total'), {
       future: (date) => `El retiro total abre el ${date}. Se hace en secretaría, no desde acá.`,
       expired: (date) => `El plazo de retiro total de este ciclo venció el ${date}.`,
-      unknown: 'No sé hasta cuándo se puede retirar el ciclo completo. Cargá esa fecha del calendario académico.',
+      unknown: 'No sé hasta cuándo se puede retirar el ciclo completo. Carga esa fecha del calendario académico.',
     }),
   };
 }
@@ -449,7 +449,7 @@ function enrollState(
     state: 'advertida',
     reason: reopensOn
       ? `La inscripción abre el ${readableDate(reopensOn)}: hasta entonces el portal puede rechazarla.`
-      : 'No sé en qué etapa está el ciclo. Cargá el calendario académico o actualizá tu ventana de inscripción.',
+      : 'No sé en qué etapa está el ciclo. Carga el calendario académico o actualiza tu ventana de inscripción.',
   };
 }
 

@@ -367,7 +367,7 @@ export function buildDegreePath({
     return empty('La carga máxima por ciclo tiene que ser mayor que cero.');
   }
   if (!requirements) {
-    return empty('Sincronizá tu informe de avance para poder trazar la ruta.');
+    return empty('Sincroniza tu informe de avance para poder trazar la ruta.');
   }
 
   const caveats: string[] = [];
@@ -394,15 +394,15 @@ export function buildDegreePath({
 
   if (standing.inProgress.size > 0) {
     caveats.push(
-      `La ruta da por aprobado lo que cursás ahora (${[...standing.inProgress].sort().join(', ')}). Si reprobás alguna, se corre.`
+      `La ruta da por aprobado lo que cursas ahora (${[...standing.inProgress].sort().join(', ')}). Si repruebas alguna, se corre.`
     );
   }
   caveats.push(
-    'Asume que cada materia se oferta todos los ciclos y que aprobás todo a la primera. Es el piso, no una promesa.'
+    'Asume que cada materia se oferta todos los ciclos y que apruebas todo a la primera. Es el piso, no una promesa.'
   );
   if (pending.some((course) => course.kind === 'electiva')) {
     caveats.push(
-      'Las electivas entran como cupos sin materia elegida: ocupan créditos pero no encadenan prerrequisitos, porque cuál tomar lo decidís vos.'
+      'Las electivas entran como cupos sin materia elegida: ocupan créditos pero no encadenan prerrequisitos, porque cuál tomar lo decides tú.'
     );
   }
 
@@ -625,7 +625,7 @@ export function buildDegreePath({
     reason:
       termsRemaining > 0
         ? null
-        : 'No se pudo colocar ninguna materia: revisá que tu informe de avance y tu histórico estén sincronizados.',
+        : 'No se pudo colocar ninguna materia: revisa que tu informe de avance y tu histórico estén sincronizados.',
     maxCredits,
     terms,
     termsRemaining,

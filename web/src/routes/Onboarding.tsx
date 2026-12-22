@@ -44,7 +44,7 @@ export function Onboarding() {
       </p>
       {actionError && <p role="alert" className="text-closed mt-4 text-sm">No se pudo continuar: {actionError.message}</p>}
 
-      <Step index={1} title="Elegí cómo va a correr" done={Boolean(data.mode)} active={data.step === 'mode'}>
+      <Step index={1} title="Elige cómo va a correr" done={Boolean(data.mode)} active={data.step === 'mode'}>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           {data.modes.map((mode) => (
             <button
@@ -136,7 +136,7 @@ function BrowserInstall({ state, onStart, pending }: { state: OnboardingState; o
           <Loader2 className="size-3" aria-hidden />
           {install.percent}% · {install.message ?? 'descargando'}
         </p>
-        <p className="text-muted mt-1 text-xs">Podés cerrar esta pestaña: la descarga la hace el agente, no el navegador.</p>
+        <p className="text-muted mt-1 text-xs">Puedes cerrar esta pestaña: la descarga la hace el agente, no el navegador.</p>
       </div>
     );
   }

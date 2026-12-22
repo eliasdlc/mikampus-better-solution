@@ -206,7 +206,7 @@ export function EntregaSheet({
                 {preview.requiresConfirmation && (
                   <>
                     <label htmlFor="confirmar" className="text-muted mt-3 block text-[10px] font-semibold tracking-wide uppercase">
-                      Escribí el nombre de la tarea
+                      Escribe el nombre de la tarea
                     </label>
                     <input
                       id="confirmar"
@@ -323,7 +323,7 @@ export function EntregaSheet({
                     paso real y distinto de guardar. */}
                 {preview.drafts && enBorrador && (
                   <div className="border-line mt-3 border-t pt-3">
-                    <p className="text-sm font-medium">Tenés un borrador guardado.</p>
+                    <p className="text-sm font-medium">Tienes un borrador guardado.</p>
                     <p className="text-muted mt-1 text-xs">Entregarlo en firme lo cierra: el profesor tendría que reabrirlo.</p>
                     {preview.requiresStatement && (
                       <label className="mt-2 flex items-start gap-2 text-xs">
@@ -335,7 +335,7 @@ export function EntregaSheet({
                       value={nombre}
                       onChange={(event) => setNombre(event.target.value)}
                       placeholder={preview.assignment.name}
-                      aria-label="Escribí el nombre de la tarea para entregar"
+                      aria-label="Escribe el nombre de la tarea para entregar"
                       className="border-accent bg-bg mt-2 min-h-11 w-full rounded-[var(--radius)] border px-3 text-sm"
                     />
                     <button

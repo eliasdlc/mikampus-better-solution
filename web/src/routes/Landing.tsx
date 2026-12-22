@@ -228,7 +228,7 @@ export function Landing() {
       {sessionLost && (
         <p className="border-line bg-surface-2 text-fg border-b px-5 py-2.5 text-center text-sm">
           Tu sesión se cerró: micampus rechazó la credencial guardada o el archivo quedó vacío.{' '}
-          <Link to="/entrar" className="text-accent font-medium">Entrá de nuevo</Link>.
+          <Link to="/entrar" className="text-accent font-medium">Entra de nuevo</Link>.
         </p>
       )}
       {/* Header liviano: el CTA vive acá y en el hero, nada más compite. */}
@@ -309,7 +309,7 @@ export function Landing() {
               <ReportRow
                 concepto="Buscar materias"
                 ellos="máximo 50 resultados, sin paginación. En serio."
-                nosotros="el catálogo entero en tu navegador, resultados mientras escribís."
+                nosotros="el catálogo entero en tu navegador, resultados mientras escribes."
               />
               <ReportRow
                 concepto="La sesión"
@@ -318,8 +318,8 @@ export function Landing() {
               />
               <ReportRow
                 concepto="Inscripción"
-                ellos="vos, F5, y dos mil estudiantes más a la misma hora."
-                nosotros="programás la hora; el asistente corre puntual y te reporta cada paso."
+                ellos="tú, F5, y dos mil estudiantes más a la misma hora."
+                nosotros="programas la hora; el asistente corre puntual y te reporta cada paso."
               />
               <ReportRow
                 concepto="Modo oscuro"
@@ -341,7 +341,7 @@ export function Landing() {
         <section className="space-y-20 py-8 sm:space-y-28 sm:py-16">
           <div className="grid items-center gap-8 lg:grid-cols-2 lg:gap-16">
             <Reveal>
-              <SectionHeading kicker="búsqueda" title="Escribí y ya." />
+              <SectionHeading kicker="búsqueda" title="Escribe y ya." />
               <p className="text-muted mt-4 max-w-md text-sm leading-7">
                 El catálogo completo vive en tu navegador con un índice MiniSearch: resultados en menos de 16
                 milisegundos, insensibles a acentos, con cupos al día. Sin límite de 50, sin botón «Search» de 1998.
@@ -369,7 +369,7 @@ export function Landing() {
             <Reveal>
               <SectionHeading kicker="inscripción" title="A las 10:00:00, no a las 10:04." />
               <p className="text-muted mt-4 max-w-md text-sm leading-7">
-                Programás tu hora de pre-matrícula y mikampus corre el asistente de inscripción por vos, materia por
+                Programas tu hora de pre-matrícula y mikampus corre el asistente de inscripción por ti, materia por
                 materia, reportando cada paso en vivo. Si un cupo se abre después, el watcher lo está mirando.
               </p>
             </Reveal>
@@ -409,7 +409,7 @@ export function Landing() {
                 Abierto hasta las trampas de PeopleSoft.
               </h2>
               <p className="text-muted mt-5 max-w-xl text-sm leading-7">
-                Todo el scraping, los parsers y sus tests contra HTML real del portal son públicos. Podés correr
+                Todo el scraping, los parsers y sus tests contra HTML real del portal son públicos. Puedes correr
                 mikampus completo en tu propia máquina, con tus credenciales — que nunca salen de ahí. La documentación
                 explica cada pieza, incluyendo por qué el catálogo necesita dos pantallas del portal y qué significa
                 «1ITE326».
@@ -439,7 +439,7 @@ export function Landing() {
         <div className="text-muted mx-auto flex w-full max-w-6xl flex-col gap-4 px-5 py-8 text-xs leading-6 sm:flex-row sm:items-center sm:justify-between sm:px-8">
           <p className="max-w-md">
             mikampus no está afiliado a la PUCMM ni a Oracle® PeopleSoft. «micampus solution» es de sus respectivos
-            dueños; el chiste es nuestro. Beta por invitación: usás tu cuenta normal del portal, no creamos otra.
+            dueños; el chiste es nuestro. Beta por invitación: usas tu cuenta normal del portal, no creamos otra.
           </p>
           <nav className="flex shrink-0 gap-4">
             <Link to="/docs" className="hover:text-fg transition-colors duration-100">

@@ -153,14 +153,14 @@ export function EnrollmentContext({
   // secas: o falta el ciclo (y el selector está arriba), o falta el STRM (y hay
   // una acción concreta), o falta qué vigilar (y se dice cuál).
   const watcherBlocker = !term
-    ? { text: 'Elegí un ciclo en el selector de arriba para poder vigilar sus cupos.', action: null }
+    ? { text: 'Elige un ciclo en el selector de arriba para poder vigilar sus cupos.', action: null }
     : !term.code
       ? {
           text: `mikampus todavía no conoce el código interno de ${term.label ?? term.term}. Sin él, PeopleSoft no acepta la consulta de cupos.`,
           action: { label: 'Buscar ciclos en PeopleSoft', run: onResolveTerm },
         }
       : cartRows === 0
-        ? { text: 'Agregá al carrito la sección que querés vigilar: el watcher observa NRCs concretos, no materias en abstracto.', action: null }
+        ? { text: 'Agrega al carrito la sección que quieres vigilar: el watcher observa NRCs concretos, no materias en abstracto.', action: null }
         : null;
 
   const activeHolds = holds.data?.holds ?? [];
@@ -179,12 +179,12 @@ export function EnrollmentContext({
             </div>
             <p className="text-muted mt-0.5 text-xs">hasta el {longDate(enrollmentWindow.endsAt)}</p>
             <p className="text-muted mt-2 text-xs">
-              Es el rango que la universidad abre para todo el mundo. No es la hora en que te toca a vos.
+              Es el rango que la universidad abre para todo el mundo. No es la hora en que te toca a ti.
             </p>
           </div>
         ) : (
           <p className="text-muted text-xs">
-            {termId ? 'Todavía no leíste Enrollment Dates para este ciclo.' : 'Elegí un ciclo para leer su período.'}
+            {termId ? 'Todavía no leíste Enrollment Dates para este ciclo.' : 'Elige un ciclo para leer su período.'}
           </p>
         )}
         <div className="flex items-center justify-between">
@@ -287,7 +287,7 @@ export function EnrollmentContext({
           <>
             <div className="flex items-start justify-between gap-3">
               <span className="text-muted text-xs">
-                {watcherOn ? 'Consultando el portal por tu cuenta.' : 'Apagado. Solo consulta cuando vos lo encendés.'}
+                {watcherOn ? 'Consultando el portal por tu cuenta.' : 'Apagado. Solo consulta cuando tú lo enciendes.'}
               </span>
               <button
                 role="switch"

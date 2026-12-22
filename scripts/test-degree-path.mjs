@@ -268,7 +268,7 @@ const plan = (rules, extra = {}) => ({
   });
   assert.equal(result.termsRemaining, 1, 'lo que cursás ahora habilita su continuación el ciclo que viene');
   assert.deepEqual(result.terms[0].courses[0].conditionalOn, ['ICC-101']);
-  assert.ok(result.caveats.some((c) => c.includes('da por aprobado lo que cursás ahora')));
+  assert.ok(result.caveats.some((c) => c.includes('da por aprobado lo que cursas ahora')));
 }
 
 // ── Cuellos de botella: lo que más destraba, primero lo sin holgura ─────────

@@ -138,9 +138,9 @@ function rango(ventana: { startsOn: string | null; endsOn: string | null }): str
 function procedencia(sources: readonly TermEventSource[]): string | null {
   const portal = sources.includes('portal');
   const usuario = sources.includes('usuario');
-  if (portal && usuario) return 'Parte lo publicó el portal, parte la cargaste vos';
+  if (portal && usuario) return 'Parte lo publicó el portal, parte la cargaste tú';
   if (portal) return 'Lo publicó el portal';
-  if (usuario) return 'La cargaste vos';
+  if (usuario) return 'La cargaste tú';
   return null;
 }
 
@@ -315,7 +315,7 @@ function CalendarioAMano({
                   {fila.session !== SESION && <p className="text-muted text-xs">{fila.session}</p>}
                   {delPortal.map((e) => (
                     <p key={e.session} className="text-muted mt-0.5 text-xs">
-                      El portal publicó {rango(e).toLowerCase()}. Si escribís una fecha acá, mikampus usa la tuya.
+                      El portal publicó {rango(e).toLowerCase()}. Si escribes una fecha acá, mikampus usa la tuya.
                     </p>
                   ))}
                 </div>
@@ -481,7 +481,7 @@ export function Ciclo() {
 
           {phase.confidence === 'desconocida' && (
             <p className="text-waitlist">
-              Ninguna fecha conocida ubica este ciclo en el tiempo. Cargá abajo lo que diga el calendario académico y
+              Ninguna fecha conocida ubica este ciclo en el tiempo. Carga abajo lo que diga el calendario académico y
               esta pantalla se completa sola.
             </p>
           )}

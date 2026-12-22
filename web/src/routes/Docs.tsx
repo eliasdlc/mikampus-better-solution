@@ -12,7 +12,7 @@ const TOC = [
   { id: 'flujo', label: 'El flujo, paso a paso' },
   { id: 'stack', label: 'Stack y por qué' },
   { id: 'repo', label: 'Mapa del repositorio' },
-  { id: 'setup', label: 'Correlo en tu máquina' },
+  { id: 'setup', label: 'Córrelo en tu máquina' },
   { id: 'peoplesoft', label: 'Las trampas de PeopleSoft' },
   { id: 'seguridad', label: 'Credenciales y seguridad' },
   { id: 'contribuir', label: 'Contribuir' },
@@ -151,7 +151,7 @@ export function Docs() {
         </aside>
 
         <article className="min-w-0 pb-16">
-          <Section id="que-es" kicker="empezá por acá" title="Qué es mikampus">
+          <Section id="que-es" kicker="empieza por acá" title="Qué es mikampus">
             <P>
               <strong className="text-fg">micampus solution</strong> es el nombre real del portal PeopleSoft de la
               PUCMM. <strong className="text-fg">mikampus</strong> (BETTER solution) es este proyecto: una interfaz
@@ -162,12 +162,12 @@ export function Docs() {
             <P>
               El truco no es reemplazar al portal sino <em>esconderlo</em>: PeopleSoft sigue siendo la fuente de verdad
               institucional, pero queda como un backend invisible al que un navegador automatizado (Playwright) le
-              habla por vos. mikampus guarda lo estable en SQLite y solo va al portal cuando hace falta algo vivo:
+              habla por ti. mikampus guarda lo estable en SQLite y solo va al portal cuando hace falta algo vivo:
               cupos, carrito, una inscripción.
             </P>
             <P>
               Es un proyecto de estudiante para estudiantes, sin afiliación con la PUCMM ni con Oracle. Nada de lo que
-              hace mikampus altera tu expediente más de lo que lo haría hacer clic vos en el portal: usa exactamente
+              hace mikampus altera tu expediente más de lo que lo haría hacer clic tú en el portal: usa exactamente
               las mismas pantallas, solo que sin sufrimiento.
             </P>
           </Section>
@@ -210,7 +210,7 @@ export function Docs() {
 
           <Section id="flujo" kicker="de tu clic al portal y de vuelta" title="El flujo, paso a paso">
             <ol className="mt-2 space-y-10">
-              <Step n={1} title="Entrás con tu cuenta de siempre">
+              <Step n={1} title="Entras con tu cuenta de siempre">
                 <P>
                   El login no inventa una cuenta nueva: Playwright abre el signon real de la PUCMM y verifica tus
                   credenciales contra el portal (<K>src/login.js</K>, <K>src/auth.js</K>). Si pasan, mikampus te da una
@@ -232,14 +232,14 @@ export function Docs() {
                   .
                 </P>
               </Step>
-              <Step n={3} title="Buscás sin tocar el portal">
+              <Step n={3} title="Buscas sin tocar el portal">
                 <P>
                   <K>GET /api/catalog</K> sirve el catálogo cacheado con ETag y el cliente arma un índice MiniSearch en
                   memoria: resultados en menos de 16 milisegundos por tecla, insensibles a acentos. La búsqueda jamás
                   dispara scraping — el portal ni se entera de que estás mirando.
                 </P>
               </Step>
-              <Step n={4} title="Armás el horario">
+              <Step n={4} title="Armas el horario">
                 <P>
                   Planner y builder colocan secciones en la grilla semanal; cada materia recibe un color estable
                   derivado de su código (hash → 14 matices OKLCH equidistantes), el mismo en búsqueda, planner, horario
@@ -247,7 +247,7 @@ export function Docs() {
                   impresión apaisada.
                 </P>
               </Step>
-              <Step n={5} title="Te inscribís — o lo hace el asistente">
+              <Step n={5} title="Te inscribes, o lo hace el asistente">
                 <P>
                   La inscripción corre el asistente real del portal (Step 1 → 2 → 3) sobre todo el carrito
                   (<K>src/peoplesoft/enroll.js</K>), incluyendo los pasos intermedios que PeopleSoft pida: sección
@@ -337,8 +337,8 @@ export function Docs() {
             </P>
           </Section>
 
-          <Section id="setup" kicker="cinco minutos, cero magia" title="Correlo en tu máquina">
-            <P>Necesitás Node 22+ y una cuenta del portal. Nada más.</P>
+          <Section id="setup" kicker="cinco minutos, cero magia" title="Córrelo en tu máquina">
+            <P>Necesitas Node 22+ y una cuenta del portal. Nada más.</P>
             <Code>{`git clone <el-repo> && cd mikampus
 npm install
 npm run install-browsers   # descarga Chromium para Playwright
@@ -346,7 +346,7 @@ cp .env.example .env
 npm run build              # compila la SPA (web/ → public/dist)
 npm start                  # mikampus en http://localhost:4173`}</Code>
             <P>
-              Para que la búsqueda tenga contra qué buscar, llená el catálogo desde el portal (una vez por término;
+              Para que la búsqueda tenga contra qué buscar, llena el catálogo desde el portal (una vez por término;
               tarda unos minutos por carrera):
             </P>
             <Code>{`node scripts/sync-catalog.mjs --subjects   # la lista de carreras (~3 min)
@@ -359,14 +359,14 @@ node scripts/sync-catalog.mjs ICC MAT      # títulos + secciones por carrera`}<
             </P>
             <P>
               No existe un modo hosted ni multiusuario: tus credenciales y datos permanecen en el hardware que
-              controlás.
+              controlas.
             </P>
           </Section>
 
           <Section id="peoplesoft" kicker="lo que nadie te cuenta del portal" title="Las trampas de PeopleSoft">
             <P>
               Esta sección existe porque es el conocimiento más caro del proyecto: cada punto costó horas de recon
-              contra el portal real. Si vas a contribuir, leela dos veces.
+              contra el portal real. Si vas a contribuir, léela dos veces.
             </P>
             <H3>El catálogo necesita dos pantallas</H3>
             <P>
@@ -430,11 +430,11 @@ node scripts/sync-catalog.mjs ICC MAT      # títulos + secciones por carrera`}<
             <ul className="text-muted mt-2 max-w-2xl space-y-3 text-[15px] leading-7">
               <li>
                 <strong className="text-fg">Tus credenciales no salen de tu máquina.</strong> Se ingresan para la
-                sesión local y solo las usa el Playwright que se loguea al portal por vos.
+                sesión local y solo las usa el Playwright que se loguea al portal por ti.
               </li>
               <li>
                 <strong className="text-fg">La contraseña queda en un archivo tuyo.</strong> Vive en la carpeta de
-                datos de mikampus, solo legible por tu usuario del sistema, y se lee en cada operación: podés editarlo
+                datos de mikampus, solo legible por tu usuario del sistema, y se lee en cada operación: puedes editarlo
                 o vaciarlo a mano. Cerrar sesión lo vacía; si el portal la rechaza, mikampus la borra y te saca de la
                 sesión.
               </li>
@@ -445,18 +445,18 @@ node scripts/sync-catalog.mjs ICC MAT      # títulos + secciones por carrera`}<
               </li>
               <li>
                 <strong className="text-fg">No sumar carga en el pico.</strong> El watcher de cupos no baja de ~30-45
-                segundos en la ventana de alta demanda. mikampus hace lo que harías vos a mano, no un ataque de F5.
+                segundos en la ventana de alta demanda. mikampus hace lo que harías tú a mano, no un ataque de F5.
               </li>
               <li>
-                <strong className="text-fg">Revisá el reglamento.</strong> Varias universidades consideran los bots de
-                inscripción una forma de saltarse el proceso y han respondido con límites de login o monitoreo. Leé la
+                <strong className="text-fg">Revisa el reglamento.</strong> Varias universidades consideran los bots de
+                inscripción una forma de saltarse el proceso y han respondido con límites de login o monitoreo. Lee la
                 política de la PUCMM antes de dejar el scheduler corriendo en producción. mikampus es una herramienta;
                 usarla con juicio es tu parte.
               </li>
             </ul>
           </Section>
 
-          <Section id="contribuir" kicker="rompé algo, con red" title="Contribuir">
+          <Section id="contribuir" kicker="rompe algo, con red" title="Contribuir">
             <P>El proyecto tiene tres redes de seguridad, y las tres corren sin tocar el portal:</P>
             <Code>{`npm test                                       # parsers + DB + grid + ICS contra fixtures
 npm run build && node scripts/check-budget.mjs # bundle inicial < 250KB gz
@@ -470,7 +470,7 @@ npm run smoke                                  # screenshots 390/768/1440px, fal
             <P>
               Buenos primeros aportes: un parser para una pantalla del portal aún sin scrapear, elegir manualmente la
               sección de laboratorio (hoy <K>addClassToCart</K> toma la primera disponible), o cualquier trampa nueva
-              de PeopleSoft que descubras — documentala en la sección de arriba, que para eso está.
+              de PeopleSoft que descubras — documéntala en la sección de arriba, que para eso está.
             </P>
             {REPO_URL && (
               <a
