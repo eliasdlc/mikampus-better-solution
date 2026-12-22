@@ -148,3 +148,20 @@ export function eraseLocalArtifacts({ keep = [], onlyRuntimeSafe = false, env = 
   if (stuckInKeychain.length > 0) throw new SecretsNotErasedError(stuckInKeychain, removed);
   return removed;
 }
+
+/**
+ * Contesta el "borrar todo" de la web. Si el llavero se quedó con algo, los
+ * datos ya se borraron: la cookie se limpia igual y el cuerpo dice qué quedó.
+ * Cualquier otra falla sube a quien llama.
+ */
+export function sendEraseResult(res, { cookie, erase }) {
+  try {
+    const removed = erase();
+    res.set('Set-Cookie', cookie);
+    res.json({ ok: true, removed, note: 'Para borrar también la base, el vault y el browser descargado, ejecuta `mikampus erase-data --yes`.' });
+  } catch (err) {
+    if (!err?.secretsNotErased) throw err;
+    res.set('Set-Cookie', cookie);
+    res.status(500).json({ ok: false, pending: err.pending, removed: err.removed, error: err.message });
+  }
+}

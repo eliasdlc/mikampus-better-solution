@@ -73,7 +73,7 @@ import { fullStatus } from './status.js';
 import { clearNotifications, markFeedRead, readFeed, unreadCount } from './notifications.js';
 import { availableAdapters, deleteChannel, listChannels, saveChannel, setChannelEnabled, testChannel } from './channels.js';
 import { backupState, createBackup, exportBackup, setRetention } from './backups.js';
-import { erasePreview, eraseLocalArtifacts } from './erase.js';
+import { erasePreview, eraseLocalArtifacts, sendEraseResult } from './erase.js';
 import { exportDiagnostics, listDiagnostics } from './diagnostics.js';
 import { checkForUpdate, setUpdatePolicy } from './updates.js';
 import { requireScraperMutationSupport } from './scraperSupport.js';
@@ -621,11 +621,10 @@ app.delete('/api/account/data', async (req, res) => {
     // y los diagnósticos, que son justamente donde quedaría una captura del
     // portal después de un "borrar todo". Los archivos restantes los elimina
     // `mikampus erase-data`, que detiene el agente primero.
-    const removed = req.body?.keepBackups
-      ? eraseLocalArtifacts({ onlyRuntimeSafe: true, keep: ['backups'] })
-      : eraseLocalArtifacts({ onlyRuntimeSafe: true });
-    res.set('Set-Cookie', auth.clearedSessionCookieHeader({ secure: secureCookies(req) }));
-    res.json({ ok: true, removed, note: 'Para borrar también la base, el vault y el browser descargado, ejecutá `mikampus erase-data --yes`.' });
+    sendEraseResult(res, {
+      cookie: auth.clearedSessionCookieHeader({ secure: secureCookies(req) }),
+      erase: () => eraseLocalArtifacts({ onlyRuntimeSafe: true, keep: req.body?.keepBackups ? ['backups'] : [] }),
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

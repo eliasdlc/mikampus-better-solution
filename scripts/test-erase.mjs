@@ -22,8 +22,28 @@ const env = {
 };
 Object.assign(process.env, env);
 
-const { erasePreview, eraseTargets, eraseLocalArtifacts } = await import('../src/erase.js');
+const { erasePreview, eraseTargets, eraseLocalArtifacts, sendEraseResult } = await import('../src/erase.js');
 const { diagnosticsDir } = await import('../src/diagnostics.js');
+
+function fakeResponse() {
+  return {
+    code: 200,
+    headers: {},
+    body: null,
+    set(name, value) {
+      this.headers[name] = value;
+      return this;
+    },
+    status(code) {
+      this.code = code;
+      return this;
+    },
+    json(body) {
+      this.body = body;
+      return this;
+    },
+  };
+}
 
 try {
   // Se fabrica una instalación "usada": base, credencial, copias, diagnósticos y
@@ -98,6 +118,24 @@ try {
   assert.equal(fs.existsSync(env.MIKAMPUS_BACKUP_DIR), true, 'las copias se conservan si se pidió');
   assert.equal(fs.existsSync(env.MIKAMPUS_CREDENTIALS_FILE), false, 'la credencial nunca se conserva');
 
+  const done = fakeResponse();
+  sendEraseResult(done, { cookie: 'sesion=; Max-Age=0', erase: () => ['/copias'] });
+  assert.equal(done.code, 200);
+  assert.equal(done.headers['Set-Cookie'], 'sesion=; Max-Age=0');
+  assert.equal(done.body.ok, true);
+  assert.deepEqual(done.body.removed, ['/copias']);
+  // Otra falla no es "quedó algo en el llavero": sube a quien llama.
+  assert.throws(
+    () =>
+      sendEraseResult(fakeResponse(), {
+        cookie: '',
+        erase: () => {
+          throw new Error('disco');
+        },
+      }),
+    /disco/
+  );
+
   // Con el llavero bloqueado, el archivo sobrevive al borrado: es el único
   // registro de qué quedó en el llavero. El llavero es uno falso que siempre
   // contesta "bloqueado"; el real no es alcanzable con este PATH.
@@ -127,6 +165,17 @@ try {
       const kept = fs.readFileSync(env.MIKAMPUS_CREDENTIALS_FILE, 'utf8');
       assert.match(kept, /^MIKAMPUS_LLAVERO_POR_BORRAR=.*MIKAMPUS_PORTAL_PASSWORD/m, 'lo que el llavero no soltó queda anotado');
       assert.match(kept, /^MIKAMPUS_PORTAL_USER=$/m, 'y el usuario se vació igual');
+
+      // La respuesta de la web: cierra la sesión igual, porque los datos ya no
+      // están, y dice qué quedó en vez de un 500 sin detalle.
+      const stuck = fakeResponse();
+      sendEraseResult(stuck, { cookie: 'sesion=; Max-Age=0', erase: () => eraseLocalArtifacts({ onlyRuntimeSafe: true }) });
+      assert.equal(stuck.code, 500);
+      assert.equal(stuck.headers['Set-Cookie'], 'sesion=; Max-Age=0', 'la cookie se limpia aunque el llavero no suelte algo');
+      assert.equal(stuck.body.ok, false);
+      assert.ok(stuck.body.pending.includes('MIKAMPUS_PORTAL_PASSWORD'));
+      assert.ok(Array.isArray(stuck.body.removed));
+      assert.match(stuck.body.error, /Contraseña del portal/, 'la web muestra qué quedó');
     } finally {
       process.env.PATH = saved.PATH;
       if (saved.MIKAMPUS_KEYCHAIN !== undefined) process.env.MIKAMPUS_KEYCHAIN = saved.MIKAMPUS_KEYCHAIN;

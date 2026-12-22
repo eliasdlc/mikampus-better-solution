@@ -6,7 +6,7 @@ import express from 'express';
 import { z } from 'zod';
 import { db, logAction } from './db.js';
 import { LOCAL_USER_ID } from './users.js';
-import { readCredential } from './credentialStore.js';
+import { hasCredential } from './credentialStore.js';
 import { agentHealthAuthorized } from './runtime.js';
 import { withPage } from './session.js';
 import * as scheduler from './scheduler.js';
@@ -946,7 +946,7 @@ export function laneGuard(req, res, next) {
   if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)) return res.status(421).json({ error: 'el carril de escritura solo acepta loopback' });
   if (req.headers.origin) return res.status(403).json({ error: 'el carril de escritura no acepta peticiones de un navegador' });
   if (!agentHealthAuthorized(req)) return res.status(401).json({ error: 'token del agente inválido' });
-  if (!readCredential()) return res.status(401).json({ error: 'No hay credencial guardada en mikampus: iniciá sesión en la app.' });
+  if (!hasCredential()) return res.status(401).json({ error: 'No hay credencial guardada en mikampus: inicia sesión en la app.' });
   req.lane = { userId: LOCAL_USER_ID };
   next();
 }

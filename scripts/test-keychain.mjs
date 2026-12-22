@@ -304,6 +304,14 @@ try {
     };
     auth.authMiddleware({ path: '/estado', headers: {}, method: 'GET' }, res, () => {});
     assert.doesNotMatch(String(reply.body?.error), /No hay credencial/, 'el middleware no saca al estudiante por un llavero bloqueado');
+    // El carril de escritura tampoco: preguntar si hay credencial no la lee.
+    const { laneGuard } = await import('../src/writeLane.js');
+    process.env.MIKAMPUS_AGENT_TOKEN = 'agente-de-prueba';
+    let passed = false;
+    laneGuard({ headers: { host: '127.0.0.1', 'x-mikampus-agent-token': 'agente-de-prueba' } }, res, () => {
+      passed = true;
+    });
+    assert.equal(passed, true, 'un llavero bloqueado no tumba el carril con un 500');
     // Sin la contraseña de la PVA guardada, el autolink tendría que mirar la
     // marca de rechazo; bloqueada, no se intenta.
     fs.writeFileSync(credentialFile, fileText().replace(/,MIKAMPUS_PVA_PASSWORD/, ''));
