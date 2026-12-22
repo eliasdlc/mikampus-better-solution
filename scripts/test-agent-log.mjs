@@ -186,6 +186,13 @@ try {
     );
   });
   await check('a grant that cannot be recorded is not given, and a revoke always is', () => {
+    db.exec("CREATE TRIGGER no_grants BEFORE INSERT ON agent_log WHEN NEW.what = 'granted' BEGIN SELECT RAISE(ABORT, 'sin registro'); END");
+    try {
+      assert.throws(() => grantPermission(USER, 'laptop', 'payments'), /sin registro/);
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM agent_grant WHERE area = 'payments' AND connection = 'laptop'").get().n, 0);
+    } finally {
+      db.exec('DROP TRIGGER no_grants');
+    }
     db.exec('ALTER TABLE agent_log RENAME TO agent_log_apart');
     try {
       assert.throws(() => grantPermission(USER, 'laptop', 'payments'));
@@ -199,11 +206,21 @@ try {
   });
   await check('an expired grant is recorded once, at the time it expired', () => {
     const grantedAt = Date.now() - 8 * DAY;
+    const expiredRows = () => rows("what = 'expired' AND connection = 'connector'");
+    // Without anyone reading the record: renewing or taking it back is enough.
+    for (const change of [grantPermission, revokePermission]) {
+      clear();
+      grantPermission(USER, 'connector', 'pva_write', { now: grantedAt });
+      assert.equal(expiredRows().length, 0);
+      change(USER, 'connector', 'pva_write');
+      assert.equal(expiredRows().length, 1, change.name);
+    }
+    clear();
     grantPermission(USER, 'connector', 'pva_write', { now: grantedAt });
-    listAgentLog(USER);
+    assert.ok(listAgentLog(USER).entries.some((entry) => entry.sentence === 'Venció su permiso para “Escribir en la PVA”.'));
     listAgentLog(USER);
     grantPermission(USER, 'connector', 'pva_write');
-    const expired = rows("what = 'expired' AND connection = 'connector'");
+    const expired = expiredRows();
     assert.equal(expired.length, 1);
     assert.equal(expired[0].at, grantedAt + WRITE_GRANT_TTL_MS);
     assert.equal(expired[0].area, 'pva_write');
