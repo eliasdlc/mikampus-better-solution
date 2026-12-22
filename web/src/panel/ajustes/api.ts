@@ -2,9 +2,8 @@ import { z } from 'zod';
 import { getJSON, send } from '../../lib/api.ts';
 
 // What Ajustes reads besides /api/status, /api/account/erase-preview and the
-// other calls of lib/api.ts: the reading switches, the cards of Hoy, the sync
-// state of each source and the agents' grants, each only as far as a line of
-// Ajustes needs it.
+// other calls of lib/api.ts: the reading switches, the cards of Hoy and the sync
+// state of each source, each only as far as a line of Ajustes needs it.
 
 const readingSchema = z.object({
   groups: z.array(
@@ -65,19 +64,4 @@ export type SyncSource = z.infer<typeof sourceSchema>;
 
 export async function fetchSync(): Promise<SyncSnapshot> {
   return syncSchema.parse(await getJSON('/api/sync'));
-}
-
-// The agents' grants (src/permissions.js), for the line of the index only.
-const grantsSchema = z.object({
-  areas: z.array(
-    z.object({
-      kind: z.string(),
-      grants: z.record(z.string(), z.object({ granted: z.boolean() })),
-    })
-  ),
-});
-export type Grants = z.infer<typeof grantsSchema>;
-
-export async function fetchGrants(): Promise<Grants> {
-  return grantsSchema.parse(await getJSON('/api/agentes/permisos'));
 }

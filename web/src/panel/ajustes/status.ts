@@ -1,6 +1,7 @@
 import type { CredentialStore } from '../../lib/api.ts';
 import { sentence, shortDate, time } from '../format.ts';
-import type { CardPrefs, Grants, Reading, SyncSource } from './api.ts';
+import type { CardPrefs, Reading, SyncSource } from './api.ts';
+import type { AvisoSettings } from './avisos/api.ts';
 
 // The rules of Ajustes in words, pure, so each line can be tested: the state of
 // each account, where the password lives, and the line each section shows in
@@ -136,14 +137,11 @@ export function cardsLine(prefs: CardPrefs | null): IndexLine {
   return { text: `${hidden} ${hidden === 1 ? 'oculta' : 'ocultas'}, ${shown} a la vista`, asks: false };
 }
 
-/** Agentes de IA in the index: how many grants write, the ones that expire. */
-export function agentsLine(grants: Grants | null): IndexLine {
-  if (!grants) return { text: 'Qué puede hacer cada agente', asks: false };
-  const writes = grants.areas
-    .filter((area) => area.kind === 'write')
-    .reduce((sum, area) => sum + Object.values(area.grants).filter((g) => g.granted).length, 0);
-  if (writes === 0) return { text: 'Ninguno puede escribir', asks: false };
-  return { text: `${writes} ${writes === 1 ? 'permiso' : 'permisos'} para escribir`, asks: false };
+/** Avisos in the index: what is on now, from the settings of `/api/avisos`. */
+export function avisosLine(settings: Pick<AvisoSettings, 'time' | 'digestEnabled' | 'apartEnabled'> | null): IndexLine {
+  if (!settings) return { text: 'El resumen del día y los avisos aparte', asks: false };
+  if (settings.digestEnabled) return { text: `Un resumen al día, ${time(settings.time)}`, asks: false };
+  return { text: settings.apartEnabled ? 'Resumen apagado; solo avisos aparte' : 'Resumen y avisos aparte apagados', asks: false };
 }
 
 /** Mis datos in the index: the last copy, or that today's is missing. */
