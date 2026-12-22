@@ -57,8 +57,8 @@ assert.equal(desdeBase.term, delParser.term);
 // El índice calculado desde la base es el mismo que desde el parser: si la
 // base perdiera el estado o los créditos, el índice cambiaría en silencio.
 assert.deepEqual(summarizeGrades(leidas), summarizeGrades(courses), 'el índice no cambia al pasar por la base');
-assert.equal(respuesta.summary.unitsTowardGpa, 143);
-assert.equal(respuesta.summary.gradePoints, 402);
+assert.equal(respuesta.summary.unitsTowardGpa, 139);
+assert.equal(respuesta.summary.gradePoints, 400);
 
 // El sync reemplaza el histórico entero: una materia en curso pasa a
 // calificada, no se agrega una segunda fila.

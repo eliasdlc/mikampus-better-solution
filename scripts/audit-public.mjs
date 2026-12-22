@@ -1,8 +1,12 @@
 // Gate para lo que puede publicarse. Deliberadamente nunca imprime el valor
 // coincidente: un scanner no debe convertir un secreto en salida de CI.
+//
+// Las reglas viven en funciones puras exportadas (publicFindings,
+// fixtureFindings) para que scripts/test-fixture-policy.mjs pruebe cada una con
+// un caso que pasa y uno que falla, sin git de por medio.
 import { execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 
-const mode = process.argv.includes('--history') ? 'history' : 'head';
 const ignored = new Set(['package-lock.json']);
 const secretPatterns = [
   /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/i,
@@ -18,8 +22,102 @@ const environmentSecret = /^(?:PUCMM_(?:USERNAME|PASSWORD)|MIKAMPUS_PORTAL_PASSW
 // fácil de cometer de todo el dominio.
 const pvaCredentialKeys = /"(?:wstoken|userprivateaccesskey|privatetoken)"\s*:/;
 
+// Un correo institucional identifica a una persona aunque el resto del
+// fixture sea sintético. Vale en todo el repo, no solo en fixtures.
+const institutionalEmail = /[A-Za-z0-9._%+-]+@(?:ce\.)?pucmm\.edu\.do\b/i;
+
+// El VALOR de una cookie de sesión de PeopleSoft o de la PVA. El nombre solo
+// es legítimo (el código lo usa); lo que no se publica es el valor, sea como
+// cabecera (PS_TOKEN=...) o como objeto de un storageState ({"name":
+// "MoodleSession", "value": "..."}). Un valor real mide decenas de caracteres;
+// 16 o más deja pasar los marcadores de prueba cortos como PS_TOKEN=xyz.
+const cookieValue = [
+  /\b(?:PS_TOKEN|PS_LOGINLIST|MoodleSession)\s*=\s*["']?[A-Za-z0-9%+/._~-]{16,}/,
+  /["']name["']\s*:\s*["'](?:PS_TOKEN|PS_LOGINLIST|MoodleSession)["']\s*,\s*["']value["']\s*:\s*["'][^"']{16,}/
+];
+
+// Un token hex de 32 caracteres (sesskey, wstoken, hash de sesión) no tiene
+// por qué estar en un fixture: los sintéticos usan valores legibles.
+const hexToken = /(?<![0-9A-Fa-f])[0-9A-Fa-f]{32}(?![0-9A-Fa-f])/;
+
+// Matrícula: 8 dígitos que empiezan en 10 o 20, sueltos. No es matrícula si
+// sigue una T (fecha y hora ICS como 20261201T130000) ni si es una fecha
+// AAAAMMDD válida (DTSTART;VALUE=DATE:20261201, un build de Moodle). Una
+// matrícula 20xxxxxx que además sea fecha válida se escapa: es el precio de no
+// marcar cada fecha de un calendario.
+const studentIdCandidate = /(?<![0-9])(?:10|20)[0-9]{6}(?![0-9T])/g;
+
+function isCalendarDate(value) {
+  if (!value.startsWith('20')) return false;
+  const year = Number(value.slice(0, 4));
+  const month = Number(value.slice(4, 6));
+  const day = Number(value.slice(6, 8));
+  if (month < 1 || month > 12 || day < 1) return false;
+  return day <= new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+function hasStudentId(text) {
+  for (const match of text.matchAll(studentIdCandidate)) {
+    if (!isCalendarDate(match[0])) return true;
+  }
+  return false;
+}
+
+export function fixtureFindings(text) {
+  const findings = [];
+  for (const tag of text.match(/<input\b[^>]*>/gi) ?? []) {
+    const name = /\b(?:id|name)\s*=\s*(["'])(ICSID|ICStateNum)\1/i.exec(tag)?.[2];
+    if (!name) continue;
+    const value = /\bvalue\s*=\s*(["'])(.*?)\1/i.exec(tag)?.[2];
+    if (value !== 'SCRUBBED_FOR_FIXTURE') findings.push(`${name} no está sanitizado`);
+  }
+  for (const field of ['EMPLID', 'ENRL_REQUEST_ID']) {
+    const values = [...text.matchAll(new RegExp(`${field}(?:=|:\\")([0-9]{6,})`, 'g'))].map((match) => match[1]);
+    if (values.some((value) => !/^0+$/.test(value))) findings.push(`${field} contiene un identificador no sintético`);
+  }
+  const names = [...text.matchAll(/id=["']DERIVED_SSTSNAV_PERSON_NAME["'][^>]*>(?:<[^>]+>)*([^<]+)/gi)].map((match) => match[1].trim());
+  if (names.some((name) => name && !/^(?:ESTUDIANTE|DE|LA|PRUEBA|&nbsp;|\s)+$/.test(name))) {
+    findings.push('nombre de estudiante no está sanitizado');
+  }
+  return findings;
+}
+
+// Los marcadores prohibidos que declara fixtures/manifest.json. Se comparan
+// sin distinguir mayúsculas; el hallazgo nombra el índice, no el marcador.
+export function forbiddenMarkersFrom(manifestText) {
+  if (!manifestText) return [];
+  try {
+    const markers = JSON.parse(manifestText).forbiddenMarkers ?? [];
+    return markers.filter((marker) => typeof marker === 'string' && marker.trim().length >= 3);
+  } catch {
+    return [];
+  }
+}
+
+// Todos los hallazgos de un archivo. `markers` es la lista del manifiesto.
+export function publicFindings(file, text, { markers = [] } = {}) {
+  const findings = [];
+  if (ignored.has(file) || text == null || text.includes('\0')) return findings;
+  if (secretPatterns.some((pattern) => pattern.test(text)) || (file.startsWith('.env') && environmentSecret.test(text))) {
+    findings.push('posible secreto');
+  }
+  if (institutionalEmail.test(text)) findings.push('correo institucional de PUCMM');
+  if (cookieValue.some((pattern) => pattern.test(text))) findings.push('valor de cookie de sesión (PS_TOKEN, PS_LOGINLIST o MoodleSession)');
+
+  if (!file.startsWith('fixtures/') || file === 'fixtures/manifest.json') return findings;
+  if (file.endsWith('.html')) findings.push(...fixtureFindings(text));
+  if (file.endsWith('.json') && pvaCredentialKeys.test(text)) findings.push('el fixture trae una credencial de la PVA');
+  if (hexToken.test(text)) findings.push('token hex de 32 caracteres en un fixture');
+  if (hasStudentId(text)) findings.push('posible matrícula de 8 dígitos en un fixture');
+  const lower = text.toLowerCase();
+  markers.forEach((marker, index) => {
+    if (lower.includes(marker.toLowerCase())) findings.push(`marcador prohibido #${index + 1} de fixtures/manifest.json`);
+  });
+  return findings;
+}
+
 function git(args) {
-  return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 256 * 1024 * 1024 });
 }
 
 function textAt(revision, file) {
@@ -39,58 +137,36 @@ function changedFilesAt(revision) {
   return git(['diff-tree', '--root', '--no-commit-id', '--name-only', '-r', revision]).split('\n').filter(Boolean);
 }
 
-function fixtureFindings(text) {
-  const findings = [];
-  for (const tag of text.match(/<input\b[^>]*>/gi) ?? []) {
-    const name = /\b(?:id|name)\s*=\s*(["'])(ICSID|ICStateNum)\1/i.exec(tag)?.[2];
-    if (!name) continue;
-    const value = /\bvalue\s*=\s*(["'])(.*?)\1/i.exec(tag)?.[2];
-    if (value !== 'SCRUBBED_FOR_FIXTURE') findings.push(`${name} no está sanitizado`);
-  }
-  for (const field of ['EMPLID', 'ENRL_REQUEST_ID']) {
-    const values = [...text.matchAll(new RegExp(`${field}(?:=|:\\")([0-9]{6,})`, 'g'))].map((match) => match[1]);
-    if (values.some((value) => !/^0+$/.test(value))) findings.push(`${field} contiene un identificador no sintético`);
-  }
-  const names = [...text.matchAll(/id=["']DERIVED_SSTSNAV_PERSON_NAME["'][^>]*>(?:<[^>]+>)*([^<]+)/gi)].map((match) => match[1].trim());
-  if (names.some((name) => name && !/^(?:ESTUDIANTE|DE|LA|PRUEBA|&nbsp;|\s)+$/.test(name))) {
-    findings.push('nombre de estudiante no está sanitizado');
-  }
-  return findings;
-}
-
 function auditRevision(revision, files = filesAt(revision)) {
+  const markers = forbiddenMarkersFrom(textAt(revision, 'fixtures/manifest.json'));
   const findings = [];
   for (const file of files) {
-    if (ignored.has(file)) continue;
-    const text = textAt(revision, file);
-    if (text == null || text.includes('\0')) continue;
-    if (secretPatterns.some((pattern) => pattern.test(text)) || (file.startsWith('.env') && environmentSecret.test(text))) {
-      findings.push(`${revision}:${file}: posible secreto`);
-    }
-    if (file.startsWith('fixtures/') && file.endsWith('.html')) {
-      for (const detail of fixtureFindings(text)) findings.push(`${revision}:${file}: ${detail}`);
-    }
-    if (file.startsWith('fixtures/') && file.endsWith('.json') && pvaCredentialKeys.test(text)) {
-      findings.push(`${revision}:${file}: el fixture trae una credencial de la PVA`);
+    for (const detail of publicFindings(file, textAt(revision, file), { markers })) {
+      findings.push(`${revision}:${file}: ${detail}`);
     }
   }
   return findings;
 }
 
-const revisions = mode === 'history'
-  ? git(['rev-list', '--branches', '--remotes']).split('\n').filter(Boolean)
-  : ['HEAD'];
-// Para historia solo se leen los archivos añadidos o modificados por cada
-// commit. Así se cubre el instante en que un valor entró al historial sin
-// volver a leer el árbol entero por cada revisión.
-const findings = mode === 'history'
-  ? revisions.flatMap((revision) => auditRevision(revision, changedFilesAt(revision)))
-  : revisions.flatMap((revision) => auditRevision(revision));
+function main() {
+  const mode = process.argv.includes('--history') ? 'history' : 'head';
+  const revisions = mode === 'history'
+    ? git(['rev-list', '--branches', '--remotes']).split('\n').filter(Boolean)
+    : ['HEAD'];
+  // Para historia solo se leen los archivos añadidos o modificados por cada
+  // commit. Así se cubre el instante en que un valor entró al historial sin
+  // volver a leer el árbol entero por cada revisión.
+  const findings = mode === 'history'
+    ? revisions.flatMap((revision) => auditRevision(revision, changedFilesAt(revision)))
+    : revisions.flatMap((revision) => auditRevision(revision));
 
-if (findings.length) {
-  console.error(`Auditoría ${mode}: ${findings.length} hallazgo(s), sin exponer valores:`);
-  for (const finding of findings) console.error(`- ${finding}`);
-  process.exit(1);
+  if (findings.length) {
+    console.error(`Auditoría ${mode}: ${findings.length} hallazgo(s), sin exponer valores:`);
+    for (const finding of findings) console.error(`- ${finding}`);
+    process.exit(1);
+  }
+
+  console.log(`✓ Auditoría ${mode}: ${revisions.length} revisión(es) sin secretos o PII conocida`);
 }
 
-console.log(`✓ Auditoría ${mode}: ${revisions.length} revisión(es) sin secretos o PII conocida`);
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main();

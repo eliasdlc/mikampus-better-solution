@@ -43,7 +43,7 @@ assert.equal(saved.courses, tree.courses.length, 'se guardan todos los cursos de
 const root = readRequirementTree(1);
 assert.ok(root, 'el árbol se relee de la base');
 assert.equal(root.kind, 'root', 'la raíz es del kind root');
-assert.equal(root.units.needed, 81, 'los 81 créditos faltantes sobreviven el viaje a la base');
+assert.equal(root.units.needed, 85, 'los 85 créditos faltantes sobreviven el viaje a la base');
 const periodos = root.children.filter((g) => g.kind === 'periodo');
 assert.equal(periodos.length, 12, 'los 12 períodos cuelgan de la raíz');
 const anio1p1 = periodos.find((p) => p.year === 1 && p.period === 1);

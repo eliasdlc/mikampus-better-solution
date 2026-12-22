@@ -1,5 +1,5 @@
-// El gate de la Fase 8: la trayectoria de carrera se calcula del árbol real
-// (fixtures/recon-advisement.html) y sus cifras de encabezado cuadran EXACTO con
+// El gate de la Fase 8: la trayectoria de carrera se calcula del árbol del
+// portal (fixtures/recon-advisement.html, estructura real y datos sintéticos) y sus cifras de encabezado cuadran EXACTO con
 // los totales del advisement. Si no cuadran, el encabezado miente sobre dónde
 // está parado el estudiante. Reusa el viaje completo a la DB (como
 // test-advisement-db) para operar sobre el árbol anidado que la app realmente
@@ -24,13 +24,13 @@ assert.equal(cycleOrdinal('2026-01') - cycleOrdinal('2025-09'), 1, 'de Septiembr
 assert.equal(cycleOrdinal('2026-04') - cycleOrdinal('2026-01'), 1, 'de Enero a Abril es un ciclo');
 assert.equal(cycleOrdinal('2026-07'), null, 'un mes que no nombra un ciclo no ordena');
 
-// De la cohorte real (Sep 2023) al ciclo actual real (Abr 2026): 9 ciclos,
-// contando ambos extremos. Sep23, Ene24, Abr24, Sep24, Ene25, Abr25, Sep25,
-// Ene26, Abr26.
-assert.equal(cyclesBetween('Septiembre de 2023', 'Abril de 2026'), 9, 'nueve ciclos cursando, inclusive');
-assert.equal(cyclesBetween('Abril de 2026', 'Abril de 2026'), 1, 'el mismo ciclo cuenta como uno');
-assert.equal(cyclesBetween(null, 'Abril de 2026'), null, 'sin cohorte no hay cuenta');
-assert.equal(cyclesBetween('mañana', 'Abril de 2026'), null, 'una etiqueta no ubicable no rompe: devuelve null');
+// De la cohorte del fixture (Sep 2051) a su ciclo en curso (Abr 2054): 9
+// ciclos, contando ambos extremos. Sep51, Ene52, Abr52, Sep52, Ene53, Abr53,
+// Sep53, Ene54, Abr54. Los años del fixture son sintéticos (+28).
+assert.equal(cyclesBetween('Septiembre de 2051', 'Abril de 2054'), 9, 'nueve ciclos cursando, inclusive');
+assert.equal(cyclesBetween('Abril de 2054', 'Abril de 2054'), 1, 'el mismo ciclo cuenta como uno');
+assert.equal(cyclesBetween(null, 'Abril de 2054'), null, 'sin cohorte no hay cuenta');
+assert.equal(cyclesBetween('mañana', 'Abril de 2054'), null, 'una etiqueta no ubicable no rompe: devuelve null');
 
 // ── El árbol real, vía DB ───────────────────────────────────────────────────
 const dir = await mkdtemp(path.join(tmpdir(), 'mikampus-traj-'));
@@ -47,17 +47,17 @@ const raw = await page.evaluate(extractAdvisementTree);
 await browser.close();
 
 const tree = parseAdvisementTree(raw, { knownSubjects: ['ICC', 'FIS', 'MAT', 'ILE', 'ITT', 'GFA', 'FIL'] });
-saveRequirementTree(1, tree, { cohortStartTerm: 'Septiembre de 2023' });
+saveRequirementTree(1, tree, { cohortStartTerm: 'Septiembre de 2051' });
 const root = readRequirementTree(1);
 
 assert.equal(curriculumPeriodsPerYear(root), 3, 'el fixture ICC-2020 declara tres períodos por año');
 
-const summary = careerSummary(root, { cohortStartTerm: 'Septiembre de 2023', currentTermLabel: 'Abril de 2026' });
+const summary = careerSummary(root, { cohortStartTerm: 'Septiembre de 2051', currentTermLabel: 'Abril de 2054' });
 
 // ── El encabezado cuadra con los totales del advisement (el corazón del gate) ─
 assert.equal(summary.credits.required, 212, 'los 212 créditos que exige la carrera');
-assert.equal(summary.credits.taken, 131, 'los 131 créditos ya cursados');
-assert.equal(summary.credits.needed, 81, 'los 81 créditos faltantes');
+assert.equal(summary.credits.taken, 127, 'los 127 créditos ya cursados');
+assert.equal(summary.credits.needed, 85, 'los 85 créditos faltantes');
 assert.equal(summary.coursesNeeded, 24, 'las 24 materias faltantes');
 assert.equal(summary.position.total, 12, 'doce períodos en el pénsum');
 
@@ -104,7 +104,7 @@ assert.ok(
 {
   const doneRoot = structuredClone(root);
   for (const g of doneRoot.children) if (g.kind === 'periodo') g.satisfied = true;
-  const s = careerSummary(doneRoot, { cohortStartTerm: 'Septiembre de 2023', currentTermLabel: 'Abril de 2026' });
+  const s = careerSummary(doneRoot, { cohortStartTerm: 'Septiembre de 2051', currentTermLabel: 'Abril de 2054' });
   assert.ok(s.position.done, 'sin bloques pendientes, la carrera está completa');
   assert.equal(s.cyclesLeft, 0, 'no quedan ciclos');
   assert.equal(s.delay.oldest, null, 'no hay bloque de atraso');
