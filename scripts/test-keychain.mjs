@@ -34,13 +34,14 @@ fs.appendFileSync(path.join(dir, 'calls.jsonl'), JSON.stringify({ tool: 'secret-
 const mode = fs.existsSync(path.join(dir, 'mode')) ? fs.readFileSync(path.join(dir, 'mode'), 'utf8').trim() : 'ok';
 if (mode === 'hang') { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000); process.exit(0); }
 if (mode === 'locked') { process.stderr.write('Cannot create an item in a locked collection\\n'); process.exit(1); }
+if (mode === 'noclear' && args[0] === 'clear') { process.stderr.write('Cannot create an item in a locked collection\\n'); process.exit(1); }
 if (mode === 'unavailable') { process.stderr.write('The name org.freedesktop.secrets was not provided by any .service files\\n'); process.exit(1); }
 const attrs = args.filter((a) => !a.startsWith('--')).slice(1);
 const file = path.join(dir, 'store', crypto.createHash('sha256').update(attrs.join('\\0')).digest('hex'));
 if (args[0] === 'store') { fs.writeFileSync(file, input); process.exit(0); }
 if (args[0] === 'lookup') {
   if (!fs.existsSync(file)) process.exit(1);
-  process.stdout.write(fs.readFileSync(file, 'utf8') + (mode === 'corrupt' ? 'x' : ''));
+  process.stdout.write(fs.readFileSync(file, 'utf8') + (mode === 'corrupt' || mode === 'noclear' ? 'x' : ''));
   process.exit(0);
 }
 if (args[0] === 'clear') { fs.rmSync(file, { force: true }); process.exit(0); }
@@ -191,8 +192,8 @@ try {
     // ── 9. Leer con el llavero bloqueado: nombre, no cuelgue, y no insiste. ──
     credentials.resetKeychainMemory();
     resetCalls();
-    assert.equal(credentials.readPvaCredential(), null, 'bloqueado se lee como "no hay"');
-    assert.equal(credentials.readPvaCredential(), null);
+    assert.throws(() => credentials.readPvaCredential(), { name: 'KeychainUnreadableError' }, 'bloqueado es un error con nombre');
+    assert.throws(() => credentials.readPvaCredential(), { name: 'KeychainUnreadableError' });
     assert.equal(calls().length, 1, 'tras una falla no se vuelve a lanzar la herramienta enseguida');
     setMode('ok');
     credentials.resetKeychainMemory();
@@ -245,7 +246,88 @@ try {
     assert.equal(credentials.readPvaCredential(), null);
     assert.equal(calls().length, 0, 'lo que está en el archivo no lanza ningún proceso');
 
+    // ── F1. Bloqueado no es "sin credencial". ──
+    const kcInstance = credentials.keychainInstance(credentialFile);
+    setMode('ok');
+    credentials.resetKeychainMemory();
+    fs.rmSync(credentialFile);
+    credentials.writeCredential({ username: 'ana', password: 'clave-portal' });
+    credentials.writePvaPassword('clave-pva');
+    credentials.markPvaAutolinkRejected('huella-x');
+    setMode('locked');
+    credentials.resetKeychainMemory();
+    const { hasLiveCredentials } = await import('../src/session.js');
+    const moodleSession = await import('../src/moodle/session.js');
+    const auth = await import('../src/auth.js');
+    resetCalls();
+    assert.equal(hasLiveCredentials(), true, 'bloqueado sigue habiendo credencial: el disparo y el watcher no se cancelan');
+    assert.equal(moodleSession.hasPvaCredential(), true, 'y la PVA sigue vinculada');
+    assert.equal(calls().length, 0, 'saber si hay credencial no lanza el llavero');
+    assert.throws(
+      () => credentials.readCredential(),
+      (err) => err.keychainUnreadable === true && err.state === 'locked' && /desbloquea/.test(err.message),
+      'leerla bloqueada es un error con nombre, no un null'
+    );
+    const reply = {};
+    const res = {
+      status(code) {
+        reply.code = code;
+        return this;
+      },
+      json(body) {
+        reply.body = body;
+        return this;
+      },
+    };
+    auth.authMiddleware({ path: '/estado', headers: {}, method: 'GET' }, res, () => {});
+    assert.doesNotMatch(String(reply.body?.error), /No hay credencial/, 'el middleware no saca al estudiante por un llavero bloqueado');
+    // Sin la contraseña de la PVA guardada, el autolink tendría que mirar la
+    // marca de rechazo; bloqueada, no se intenta.
+    fs.writeFileSync(credentialFile, fileText().replace(/,MIKAMPUS_PVA_PASSWORD/, ''));
+    let attempts = 0;
+    const link = await auth.linkPvaOnLogin({
+      username: 'ana',
+      portalPassword: 'clave-portal',
+      fetchImpl: async () => {
+        attempts++;
+        throw new Error('sin red');
+      },
+    });
+    assert.equal(attempts, 0, 'sin poder leer la marca de rechazo, no se gasta un intento de login');
+    assert.equal(link.linked, false);
+
+    // ── F2. Escrita pero no verificada: no queda huérfana en el llavero. ──
+    setMode('ok');
+    credentials.resetKeychainMemory();
+    fs.rmSync(credentialFile);
+    keychain.keychainDelete(kcInstance, 'MIKAMPUS_PORTAL_PASSWORD');
+    setMode('corrupt');
+    credentials.writeCredential({ username: 'ana', password: 'clave-f2' });
+    setMode('ok');
+    assert.equal(keychain.keychainGet(kcInstance, 'MIKAMPUS_PORTAL_PASSWORD').state, 'missing', 'la copia sin verificar se borró del llavero');
+    // Y si el rollback de mover no puede borrar, queda anotada.
+    credentials.resetKeychainMemory();
+    setMode('noclear');
+    const rolled = credentials.moveSecretsToKeychain();
+    assert.equal(rolled.ok, false);
+    assert.match(fileText(), /^MIKAMPUS_PORTAL_PASSWORD=clave-f2$/m, 'el secreto sigue en el archivo');
+    assert.match(fileText(), /^MIKAMPUS_LLAVERO_POR_BORRAR=MIKAMPUS_PORTAL_PASSWORD$/m, 'lo que el rollback no pudo borrar queda pendiente');
+    setMode('ok');
+    credentials.resetKeychainMemory();
+    credentials.forgetPvaToken();
+    assert.equal(keychain.keychainGet(kcInstance, 'MIKAMPUS_PORTAL_PASSWORD').state, 'missing', 'y se borra en el próximo barrido');
+
+    // ── F3. Cerrar sesión y borrar todo prueban todas las llaves. ──
+    keychain.keychainSet(kcInstance, 'MIKAMPUS_PVA_TOKEN', 'token-sin-indice');
+    credentials.deletePvaCredential();
+    assert.equal(keychain.keychainGet(kcInstance, 'MIKAMPUS_PVA_TOKEN').state, 'missing', 'una entrada fuera del índice también se borra');
+    keychain.keychainSet(kcInstance, 'MIKAMPUS_PVA_ACCESS_KEY', 'llave-sin-archivo');
+    fs.rmSync(credentialFile);
+    assert.deepEqual(credentials.eraseAllSecrets(), []);
+    assert.equal(keychain.keychainGet(kcInstance, 'MIKAMPUS_PVA_ACCESS_KEY').state, 'missing', 'borrar todo limpia el llavero aunque el archivo no exista');
+
     // Costo medido de una lectura del llavero (aquí, contra el falso).
+    fs.writeFileSync(credentialFile, 'MIKAMPUS_PORTAL_USER=juan\nMIKAMPUS_PORTAL_PASSWORD=clave-vieja\n');
     credentials.moveSecretsToKeychain();
     const rounds = 10;
     const t0 = process.hrtime.bigint();

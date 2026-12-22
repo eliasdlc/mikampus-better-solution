@@ -158,13 +158,18 @@ async function eraseData() {
   }
   await stop();
   const keep = process.argv.includes('--keep-backups') ? ['backups'] : [];
-  const removed = eraseLocalArtifacts({ keep });
-  for (const target of removed) console.log(`borrado: ${target}`);
-  const credentialFile = preview.targets.find((target) => target.id === 'credentials')?.path;
-  if (credentialFile && fs.existsSync(credentialFile)) {
-    console.log(`Aviso: el llavero del sistema no dejó borrar algunos secretos. ${credentialFile} se conservó como registro; desbloquea el llavero y corre \`mikampus llavero estado\`.`);
+  let removed;
+  try {
+    removed = eraseLocalArtifacts({ keep });
+  } catch (error) {
+    if (!error?.secretsNotErased) throw error;
+    for (const target of error.removed) console.log(`borrado: ${target}`);
+    const credentialFile = preview.targets.find((target) => target.id === 'credentials')?.path;
+    console.error(`${error.message} ${credentialFile} se conservó como registro de lo que quedó.`);
     process.exitCode = 1;
+    return;
   }
+  for (const target of removed) console.log(`borrado: ${target}`);
   console.log(keep.length ? 'Datos y secretos eliminados; las copias quedaron donde estaban.' : 'Datos locales, secretos, copias, diagnósticos y runtime eliminados.');
 }
 async function uninstall() {
@@ -322,13 +327,7 @@ async function llavero() {
   const sub = process.argv[3] || 'estado';
   const store = await import('./credentialStore.js');
   const { keychainStateLabel } = await import('./keychain.js');
-  const labels = {
-    [store.PASSWORD_KEY]: 'Contraseña del portal',
-    [store.PVA_PASSWORD_KEY]: 'Contraseña de la PVA',
-    [store.PVA_TOKEN_KEY]: 'Token de la PVA',
-    [store.PVA_ACCESS_KEY_KEY]: 'Llave de acceso de la PVA',
-    [store.PVA_AUTOLINK_KEY]: 'Marca de contraseña rechazada por la PVA',
-  };
+  const labels = store.SECRET_LABELS;
   if (sub === 'estado') {
     const report = store.verifyKeychainSecrets();
     const { keychain } = report;

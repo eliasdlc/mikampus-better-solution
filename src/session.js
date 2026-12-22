@@ -1,6 +1,6 @@
 import { chromium } from 'playwright';
 import { loginContext } from './login.js';
-import { readCredential, deleteCredential } from './credentialStore.js';
+import { readCredential, deleteCredential, hasCredential } from './credentialStore.js';
 import { browserLaunchOptions } from './browser.js';
 
 // Una sola sesión del portal para el único operador. La cola evita que dos
@@ -17,8 +17,12 @@ let operator = { userId: null, context: null, page: null, queue: Promise.resolve
 // y se lee en cada re-login: nada queda en RAM entre operaciones, y un cambio
 // manual del archivo aplica en la próxima.
 
+// Presencia, sin leer el llavero: un llavero bloqueado no es "sin credencial",
+// y por eso no cancela el disparo ni pausa el watcher. Leerla de verdad
+// (credentialsFor) con el llavero bloqueado lanza KeychainUnreadableError, que
+// no lleva needsCredentials y no borra nada.
 export function hasLiveCredentials() {
-  return readCredential() != null;
+  return hasCredential();
 }
 
 // ¿Con qué re-loguear? Sin credencial en el archivo, el error lleva

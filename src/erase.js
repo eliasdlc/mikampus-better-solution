@@ -2,7 +2,25 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { dataPaths } from './paths.js';
 import { diagnosticsDir } from './diagnostics.js';
-import { eraseAllSecrets } from './credentialStore.js';
+import { eraseAllSecrets, SECRET_LABELS } from './credentialStore.js';
+
+/**
+ * El borrado terminó todo lo demás, pero el llavero no soltó estos secretos.
+ * Se lanza AL FINAL para que quien llama (la web, la CLI) no diga "listo": el
+ * mensaje nombra qué quedó y qué hacer.
+ */
+export class SecretsNotErasedError extends Error {
+  constructor(pending, removed) {
+    super(
+      `El llavero del sistema no dejó borrar: ${pending.map((key) => SECRET_LABELS[key] ?? key).join(', ')}. ` +
+        'Lo demás se borró. Desbloquea el llavero y corre `mikampus llavero mover` para reintentarlo.'
+    );
+    this.name = 'SecretsNotErasedError';
+    this.secretsNotErased = true;
+    this.pending = pending;
+    this.removed = removed;
+  }
+}
 
 // Salir tiene que ser tan claro como entrar (Fase 4 §9). "Borrar mis datos" no
 // puede significar "borré la tabla y dejé la contraseña en el keychain, las
@@ -127,5 +145,6 @@ export function eraseLocalArtifacts({ keep = [], onlyRuntimeSafe = false, env = 
     fs.rmSync(target.path, { recursive: true, force: true, maxRetries: 1 });
     removed.push(target.path);
   }
+  if (stuckInKeychain.length > 0) throw new SecretsNotErasedError(stuckInKeychain, removed);
   return removed;
 }

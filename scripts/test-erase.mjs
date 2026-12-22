@@ -115,9 +115,17 @@ try {
     delete process.env.DBUS_SESSION_BUS_ADDRESS;
     try {
       fs.writeFileSync(env.MIKAMPUS_CREDENTIALS_FILE, 'MIKAMPUS_PORTAL_USER=ana\nMIKAMPUS_PORTAL_PASSWORD=\nMIKAMPUS_LLAVERO=MIKAMPUS_PORTAL_PASSWORD\n');
-      eraseLocalArtifacts();
+      fs.mkdirSync(diagnosticsDir, { recursive: true });
+      // El borrado no dice "listo" cuando el llavero se quedó con algo: la web
+      // y la CLI reciben un error que nombra qué quedó.
+      assert.throws(
+        () => eraseLocalArtifacts(),
+        (err) => err.secretsNotErased === true && err.pending.includes('MIKAMPUS_PORTAL_PASSWORD') && /Contraseña del portal/.test(err.message),
+        'el borrado avisa qué secretos no pudo borrar'
+      );
+      assert.equal(fs.existsSync(diagnosticsDir), false, 'pero lo demás se borró igual');
       const kept = fs.readFileSync(env.MIKAMPUS_CREDENTIALS_FILE, 'utf8');
-      assert.match(kept, /^MIKAMPUS_LLAVERO_POR_BORRAR=MIKAMPUS_PORTAL_PASSWORD$/m, 'lo que el llavero no soltó queda anotado');
+      assert.match(kept, /^MIKAMPUS_LLAVERO_POR_BORRAR=.*MIKAMPUS_PORTAL_PASSWORD/m, 'lo que el llavero no soltó queda anotado');
       assert.match(kept, /^MIKAMPUS_PORTAL_USER=$/m, 'y el usuario se vació igual');
     } finally {
       process.env.PATH = saved.PATH;
