@@ -67,6 +67,8 @@ export const READ_ALLOWLIST = {
   plans: ['id', 'user_id', 'term', 'name', 'created_at', 'updated_at'],
   plan_items: ['id', 'plan_id', 'course_id', 'section_id', 'status', 'note', 'locked'],
   sync_log: ['id', 'user_id', 'kind', 'term', 'status', 'detail', 'rows', 'started_at', 'finished_at'],
+  // Sin last_error: es texto crudo de la plataforma, y sync_log ya trae el detalle.
+  sync_sources: ['user_id', 'source_key', 'last_success_at', 'last_status'],
   action_log: ['id', 'user_id', 'action', 'detail', 'portal_response', 'ok', 'created_at'],
   watchers: [
     'user_id', 'interval_ms', 'last_check_at', 'auto_enroll', 'appointment_at', 'status',

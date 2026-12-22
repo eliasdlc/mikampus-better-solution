@@ -5,6 +5,7 @@ import { backupState } from './backups.js';
 import { runtimeMode } from './onboarding.js';
 import { currentVersion, lastUpdateCheck, updatePolicy, updateState } from './updates.js';
 import { SCHEMA_VERSION } from './migrations.js';
+import { readSourceProblems } from './sourceHealth.js';
 
 // El estado que la UI muestra SIEMPRE (Fase 4 §3). La pregunta que responde no
 // es "¿la app está abierta?" sino "¿mikampus está trabajando para mí ahora
@@ -104,6 +105,7 @@ export function fullStatus(userId, { now = new Date() } = {}) {
     watcher,
     schedule,
     monitoringGap: monitoringGap(now),
+    sourceProblems: readSourceProblems(userId, { now: now.getTime() }),
     credential,
     backup: backupState(now),
     update: { policy: updatePolicy(), lastCheck: lastUpdateCheck(), inProgress: updateState() },

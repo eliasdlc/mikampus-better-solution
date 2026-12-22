@@ -89,6 +89,7 @@ Task branches from `dev`, PRs into `dev`, a release is `dev` into `main`. CI (`C
 - PVA client and sync: `src/moodle/`, tests `scripts/test-pva-*.mjs`, `test-moodle-*.mjs`
 - Teams: `src/teams/`, tests `scripts/test-teams-*.mjs`
 - Sync orchestrator: `src/syncOrchestrator.js`, test `scripts/test-sync-orchestrator.mjs`
+- Stale source notices: `src/shared/sourceHealth.ts` (the rule), `src/sourceHealth.js`, test `scripts/test-source-health.mjs`
 - Database and migrations: `src/db.js`, `src/migrations.js`, test `scripts/test-migrations.mjs`
 - MCP server and tools: `src/mcp/`, tests `scripts/test-mcp-*.mjs`
 - Write lane: `src/writeLane.js`, `src/mcp/write.js`, test `scripts/test-mcp-write.mjs`

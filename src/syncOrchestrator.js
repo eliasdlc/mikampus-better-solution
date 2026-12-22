@@ -1,4 +1,4 @@
-import { db, lastSync } from './db.js';
+import { db, lastSync, logSync } from './db.js';
 import { readMeta, writeMeta } from './appMeta.js';
 import { hasLiveCredentials, withPage } from './session.js';
 import { readTerms, reconcileTerms, planningTerm } from './terms.js';
@@ -19,6 +19,7 @@ import { syncForums, syncNotifications } from './moodle/forums.js';
 import { syncFiles, filesUsage } from './moodle/files.js';
 import { deliverAlerts, alertPrefs } from './moodle/alerts.js';
 import { recordHeartbeat } from './runtime.js';
+import { checkSourceHealth } from './sourceHealth.js';
 import * as scheduler from './scheduler.js';
 
 // El orquestador de sincronización (P1). Antes cada pantalla decidía por su
@@ -690,6 +691,16 @@ export function pvaHold(userId) {
   return null;
 }
 
+// Most scrapers log only their successes, and some log their own failure before
+// throwing. Every failed run has to leave exactly one row, because the health
+// check counts failures in a row from sync_log.
+function logFailure(userId, source, error, lastLogId) {
+  const logged = db
+    .prepare("SELECT 1 FROM sync_log WHERE id > ? AND kind = ? AND status = 'error' LIMIT 1")
+    .get(lastLogId, source.key);
+  if (!logged) logSync({ userId: source.shared ? null : userId, kind: source.key, status: 'error', detail: error.message });
+}
+
 // ── La corrida ──────────────────────────────────────────────────────────────
 
 const inFlight = new Map();
@@ -771,6 +782,7 @@ async function executeSync(userId, { force, keys, emit }) {
     }
 
     emit({ type: 'log', userId, message: `Actualizando ${source.label.toLowerCase()}…` });
+    const lastLogId = db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM sync_log').get().id;
     try {
       const runner = runnerOverrides.get(source.key) ?? source.run;
       const outcome = await runner({
@@ -792,6 +804,7 @@ async function executeSync(userId, { force, keys, emit }) {
     } catch (err) {
       failed.add(source.key);
       writeRow(userId, source.key, { status: 'error', error: err.message });
+      logFailure(userId, source, err, lastLogId);
       results.push({ ...base, status: 'error', error: err.message });
       emit({ type: 'log', userId, message: `No se pudo actualizar ${source.label.toLowerCase()}: ${err.message}` });
       emit({ type: 'sync-source', userId, key: source.key, status: 'error' });
@@ -830,14 +843,33 @@ export async function syncTick(userId, { now = Date.now(), emit = scheduler.emit
   }
 
   const state = syncState(userId, { now });
+  // Sources that do not apply are not due, so runSync never sees them. Without
+  // this, a cart that broke in enrollment season would count as failing in March.
+  for (const source of state.sources) {
+    if (!source.relevant && source.lastStatus !== 'skipped') {
+      writeRow(userId, source.key, { status: 'skipped', touchRun: false });
+    }
+  }
   // `cooling` deja fuera lo que acaba de fallar. Un refresco pedido a mano no
   // pasa por acá: llama a runSync con sus keys y sale al portal igual.
   const due = state.sources.filter((source) => source.expired && source.relevant && !source.cooling);
-  if (!due.length) return { ran: false, resumed, gapMs };
+  if (!due.length) {
+    notifyHealth(userId, { now, emit });
+    return { ran: false, resumed, gapMs };
+  }
   // Reanudar no dispara el replay de los ticks perdidos: es la misma pasada
   // normal, que ya colapsa todo lo vencido en una sola corrida por fuente.
   const results = await runSync(userId, { keys: due.map((source) => source.key), emit });
+  notifyHealth(userId, { now, emit });
   return { ran: true, resumed, gapMs, results };
+}
+
+// Runs after the pass, so a source that just recovered is not reported. The
+// minutes before an enrollment pause everything on purpose and belong to that
+// notice alone; the next tick checks again.
+function notifyHealth(userId, { now, emit }) {
+  if (scheduler.portalPriorityHold(userId, now)) return;
+  checkSourceHealth(userId, { now, emit });
 }
 
 export function startSyncLoop(userId, { emit = scheduler.emitEvent } = {}) {

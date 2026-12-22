@@ -157,7 +157,7 @@ pueden exportar a otro disco. **Una copia en el mismo disco no protege de robo n
 de un disco muerto**; no hay respaldo a ninguna nube.
 
 ```bash
-mikampus status              # agente, watcher, esquema, copias y política de updates
+mikampus status              # agente, watcher, esquema, copias, política de updates y fuentes atrasadas
 mikampus doctor              # prerequisitos, browser instalado, copias disponibles
 mikampus backup              # copia verificada en app-data
 mikampus backup --to /media/usb/mikampus   # exportar a otro disco

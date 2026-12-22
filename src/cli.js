@@ -13,6 +13,7 @@ import { erasePreview, eraseLocalArtifacts } from './erase.js';
 import { exportDiagnostics, listDiagnostics } from './diagnostics.js';
 import { SCHEMA_VERSION } from './migrations.js';
 import { resourceRoot } from './paths.js';
+import { readSourceProblems } from './sourceHealth.js';
 import { checkForUpdate, currentVersion, setUpdatePolicy, updatePolicy } from './updates.js';
 import { LOCAL_USER_ID } from './users.js';
 
@@ -67,6 +68,7 @@ async function status() {
     schema: { version: SCHEMA_VERSION, applied: schemaState.applied },
     backup: { lastSuccessfulAt: backup.lastSuccessfulAt, nextRunAt: backup.nextRunAt, keep: backup.keep, copies: backup.copies.length },
     updates: updatePolicy(),
+    sourceProblems: readSourceProblems(LOCAL_USER_ID),
   }, null, 2));
   if (!live?.ok) process.exitCode = 1;
 }
