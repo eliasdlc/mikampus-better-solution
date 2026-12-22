@@ -33,12 +33,12 @@ try {
   assert.equal(goals.listGoals(1).length, 0);
   assert.throws(() => goals.deleteGoal(1, g.id), /no existe/);
 
-  // Evaluación en vivo contra el histórico real (402/143, 81 faltantes).
-  const context = { summary: { gradePoints: 402, unitsTowardGpa: 143 }, remainingCredits: 81 };
+  // Evaluación en vivo contra el histórico sintético (400/139, 85 faltantes).
+  const context = { summary: { gradePoints: 400, unitsTowardGpa: 139 }, remainingCredits: 85 };
   const reach = goals.evaluateGoal(goals.createGoal(1, { target: 3.0 }), context);
   assert.equal(reach.verdict, 'reachable');
-  assert.ok(Math.abs(reach.requiredAverage - 270 / 81) < 1e-3, 'exige ~3.33 de promedio');
-  assert.equal(reach.projectedIfMaintain, 2.8, 'si mantenés el ritmo terminás en 2.8');
+  assert.ok(Math.abs(reach.requiredAverage - 272 / 85) < 1e-3, 'exige 3.2 de promedio');
+  assert.equal(reach.projectedIfMaintain, 2.9, 'si mantienes el ritmo terminas en 2.9');
 
   const impossible = goals.evaluateGoal(goals.createGoal(1, { target: 3.5 }), context);
   assert.equal(impossible.verdict, 'unreachable', '3.5 no se alcanza ni con todo A en lo que falta');

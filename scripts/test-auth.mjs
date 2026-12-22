@@ -78,11 +78,11 @@ assert.equal(cookieValue(`otra=x; ${SESSION_COOKIE}=abc123; mas=y`, SESSION_COOK
 assert.equal(cookieValue(undefined, SESSION_COOKIE), null);
 
 // ── Rate-limit: 5 fallos bloquean 15 minutos; el éxito limpia. ──
-for (let i = 0; i < 4; i++) noteLoginFailure('elias');
-assert.equal(loginBlocked('elias'), false, '4 fallos todavía no bloquean');
-noteLoginFailure('elias');
-assert.equal(loginBlocked('ELIAS'), true, 'el 5º fallo bloquea (case-insensitive)');
-assert.equal(loginBlocked('elias', Date.now() + 16 * 60_000), false, 'a los 16 minutos se libera');
+for (let i = 0; i < 4; i++) noteLoginFailure('estudiante');
+assert.equal(loginBlocked('estudiante'), false, '4 fallos todavía no bloquean');
+noteLoginFailure('estudiante');
+assert.equal(loginBlocked('ESTUDIANTE'), true, 'el 5º fallo bloquea (case-insensitive)');
+assert.equal(loginBlocked('estudiante', Date.now() + 16 * 60_000), false, 'a los 16 minutos se libera');
 noteLoginFailure('ana');
 noteLoginSuccess('ana');
 for (let i = 0; i < 4; i++) noteLoginFailure('ana');

@@ -52,7 +52,7 @@ const PLAN_DETAIL = {
         classNbr: '4567',
         section: '101',
         component: 'LEC',
-        instructor: 'M. Pérez',
+        instructor: 'D. Uno',
         meetings: [{ days: ['Mo', 'We'], start: '10:00', end: '13:00', room: 'A-201' }],
         seats: { status: 'open', open: 5, capacity: 40, waitTotal: 0 },
         seatsUpdatedAt: '2026-07-16 10:00:00',
@@ -76,7 +76,7 @@ const PLAN_DETAIL = {
         classNbr: '6100',
         section: '102',
         component: 'LEC',
-        instructor: 'J. Núñez',
+        instructor: 'D. Dieciséis',
         meetings: [{ days: ['We'], start: '12:00', end: '14:00', room: null }],
         seats: { status: 'waitlist', open: 0, capacity: 35, waitTotal: 3 },
         seatsUpdatedAt: '2026-07-16 10:00:00',
@@ -92,7 +92,7 @@ const PLAN_DETAIL = {
       career: 'GRDO',
       catalogNbr: '211',
       status: 'desired',
-      note: 'con Rivero si abre',
+      note: 'con D. Dos si abre',
       locked: false,
       section: null,
     },
@@ -180,7 +180,7 @@ const FIXTURES = {
     courses: [
       {
         id: 1, code: 'ICC-303', subject: 'ICC', catalogNbr: '303', title: 'Estructuras de Datos', career: 'GRDO', credits: 4,
-        sections: [{ id: 11, term: '1930', classNbr: '4567', section: '101', component: 'LEC', instructor: 'M. Pérez', meetings: [{ days: ['Mo', 'We'], start: '10:00', end: '13:00', room: 'A-201' }], seats: { status: 'open', open: 3, capacity: 30, waitTotal: 0 }, seatsUpdatedAt: '2026-07-16 12:00:00' }],
+        sections: [{ id: 11, term: '1930', classNbr: '4567', section: '101', component: 'LEC', instructor: 'D. Uno', meetings: [{ days: ['Mo', 'We'], start: '10:00', end: '13:00', room: 'A-201' }], seats: { status: 'open', open: 3, capacity: 30, waitTotal: 0 }, seatsUpdatedAt: '2026-07-16 12:00:00' }],
       },
       {
         id: 2, code: 'ICC-321', subject: 'ICC', catalogNbr: '321', title: 'Bases de Datos', career: 'GRDO', credits: 4,
@@ -188,7 +188,7 @@ const FIXTURES = {
       },
       {
         id: 3, code: 'ICC-332', subject: 'ICC', catalogNbr: '332', title: 'Sistemas Operativos', career: 'GRDO', credits: 4,
-        sections: [{ id: 13, term: '1930', classNbr: '4580', section: '102', component: 'LEC', instructor: 'A. Gómez', meetings: [{ days: ['Fr'], start: '14:00', end: '17:00', room: 'C-300' }], seats: { status: 'closed', open: 0, capacity: 30, waitTotal: 4 }, seatsUpdatedAt: '2026-07-16 12:00:00' }],
+        sections: [{ id: 13, term: '1930', classNbr: '4580', section: '102', component: 'LEC', instructor: 'D. Tres', meetings: [{ days: ['Fr'], start: '14:00', end: '17:00', room: 'C-300' }], seats: { status: 'closed', open: 0, capacity: 30, waitTotal: 4 }, seatsUpdatedAt: '2026-07-16 12:00:00' }],
       },
     ],
   },
@@ -223,7 +223,7 @@ const FIXTURES = {
       { code: 'MAT-241', subject: 'MAT', catalogNbr: '241', title: 'Cálculo Vectorial', units: 4, status: 'pending', takenTerm: null, grade: null, offered: false },
     ],
   },
-  // El caso real hoy: sin holds, ya consultado. La pantalla afirma el vacío en
+  // El caso común: sin holds, ya consultado. La pantalla afirma el vacío en
   // vez de invitar a consultar.
   '/api/holds': { generatedAt: new Date().toISOString(), syncedAt: '2026-07-16 12:00:00', holds: [] },
   // El orquestador de P1: el control global lee esto y pinta el estado por fuente.
@@ -289,7 +289,7 @@ const FIXTURES = {
         title: 'Estructuras de Datos',
         section: '101',
         classNbr: '4567',
-        instructor: 'M. Pérez',
+        instructor: 'D. Uno',
         credits: 4,
         campus: 'Campus Santiago',
         meetings: [{ days: ['Mo', 'We'], start: '10:00', end: '13:00', room: 'A-201' }],
@@ -302,7 +302,7 @@ const FIXTURES = {
         title: 'Cálculo Vectorial',
         section: '102',
         classNbr: '6100',
-        instructor: 'J. Núñez',
+        instructor: 'D. Dieciséis',
         credits: 4,
         campus: 'Campus Santiago',
         meetings: [{ days: ['Tu', 'Th'], start: '08:00', end: '10:00', room: null }],

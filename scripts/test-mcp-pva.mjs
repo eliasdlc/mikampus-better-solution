@@ -28,7 +28,7 @@ const USER = 1;
 // Entre la apertura (1770000000) y la entrega (1772000000) del fixture.
 const NOW = new Date(1_771_900_000_000);
 
-db.exec("INSERT OR IGNORE INTO users (id, portal_username) VALUES (1, 'elias.delacruz')");
+db.exec("INSERT OR IGNORE INTO users (id, portal_username) VALUES (1, 'estudiante.prueba')");
 saveIdentity(USER, { ...(await fixture('pva-site-info.json')), userprivateaccesskey: 'llave-que-no-debe-salir' });
 saveCourses(USER, await fixture('pva-courses.json'), { now: NOW.getTime() });
 saveCourseContents(USER, 800101, await fixture('pva-contents.json'), { now: NOW.getTime() });

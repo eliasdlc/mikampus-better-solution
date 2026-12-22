@@ -15,7 +15,7 @@ import {
   resolveTermPhase,
 } from '../src/shared/termPhase.ts';
 
-// El ciclo real de Elias: Septiembre de 2026, con las fechas que el portal sí
+// Un ciclo público: Septiembre de 2026, con las fechas que el portal sí
 // publica (MTG_DATES del horario inscrito).
 const TERM = { startDate: '2026-09-01', endDate: '2026-12-07' };
 const SIN_FECHAS_DE_CICLO = { startDate: null, endDate: null };

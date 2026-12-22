@@ -63,6 +63,36 @@ function hasStudentId(text) {
   return false;
 }
 
+// Un docente nombrado en datos de prueba. La regla no lleva ninguna lista de
+// nombres reales (este archivo es público): exige que el valor siga la
+// convención sintética, `Docente Prueba N` o `D. N`, con N en número o en
+// palabra. Solo mira las formas donde el valor es sin duda un docente; un
+// nombre suelto en un comentario o en un foro no lo ve.
+const instructorValues = [
+  // { instructor: 'X' }, { "instructor": "X" } y el `instr` del seed.
+  /\b(?:instructor|instr)["']?\s*:\s*(["'`])(.*?)\1/g,
+  // assert.equal(fila.instructor, 'X')
+  /\.instructor\s*,\s*(["'`])(.*?)\1/g,
+  // INSERT INTO sections: ..., component, instructor, meetings (JSON), ...
+  /'(?:LEC|PRA|LAB)',\s*(')([^']*)',\s*'\[/g,
+  // PeopleSoft: MTG_INSTR$0 y *_SSR_INSTR_LONG$0.
+  /\bid=(["'])(?:MTG_INSTR|[A-Z0-9_]*SSR_INSTR_LONG)\$[^"']*\1[^>]*>([^<]*)/g
+];
+const numberWords =
+  'Uno|Dos|Tres|Cuatro|Cinco|Seis|Siete|Ocho|Nueve|Diez|Once|Doce|Trece|Catorce|Quince|Dieciséis|Diecisiete|Dieciocho|Diecinueve|Veinte';
+const syntheticInstructor = new RegExp(`^(?:Docente Prueba|D\\.) (?:\\d+|${numberWords})$`);
+const notAnInstructor = /^(?:|&nbsp;|TBA|Staff|\$\{.*)$/i;
+
+function hasRealInstructor(text) {
+  for (const pattern of instructorValues) {
+    for (const match of text.matchAll(pattern)) {
+      const value = match[2].trim();
+      if (!notAnInstructor.test(value) && !syntheticInstructor.test(value)) return true;
+    }
+  }
+  return false;
+}
+
 export function fixtureFindings(text) {
   const findings = [];
   for (const tag of text.match(/<input\b[^>]*>/gi) ?? []) {
@@ -103,6 +133,10 @@ export function publicFindings(file, text, { markers = [] } = {}) {
   }
   if (institutionalEmail.test(text)) findings.push('correo institucional de PUCMM');
   if (cookieValue.some((pattern) => pattern.test(text))) findings.push('valor de cookie de sesión (PS_TOKEN, PS_LOGINLIST o MoodleSession)');
+
+  if (/^(?:scripts|fixtures)\//.test(file) && hasRealInstructor(text)) {
+    findings.push('docente fuera de la convención sintética (usa `Docente Prueba N` o `D. N`)');
+  }
 
   if (!file.startsWith('fixtures/') || file === 'fixtures/manifest.json') return findings;
   if (file.endsWith('.html')) findings.push(...fixtureFindings(text));

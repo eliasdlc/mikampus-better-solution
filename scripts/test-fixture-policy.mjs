@@ -38,7 +38,38 @@ const fixture = 'fixtures/caso.html';
 // la propia auditoría marcaría este archivo.
 const at = (user, domain) => [user, domain].join('@');
 const cookie = (name, value) => `${name}=${value}`;
+// Un docente que no sigue la convención, igual de inventado.
+const outsider = 'Persona Inventada';
 const cases = [
+  {
+    rule: 'docente en un script',
+    file: 'scripts/test-cualquiera.mjs',
+    pass: [
+      "{ instructor: 'Docente Prueba Uno' } { instr: 'D. Dieciséis' } { \"instructor\": \"D. 7\" }",
+      "{ instructor: null } { instructor: '' } { instructor: 'TBA' } { instructor: vacio }",
+      "assert.equal(fila.instructor, 'Docente Prueba Dos', 'el mensaje no se mira');",
+      "(10, 1, '1930', '4001', '101', 'LEC', 'D. Uno', '[]')",
+    ].join('\n'),
+    fail: [
+      `{ instructor: '${outsider}' }`,
+      `{ "instructor": "${outsider}" }`,
+      `{ instr: '${outsider}' }`,
+      `{ instructor: 'D. ${outsider}' }`,
+      `assert.equal(fila.instructor, '${outsider}');`,
+      `(10, 1, '1930', '4001', '101', 'LEC', '${outsider}', '[]')`,
+    ],
+    finding: 'docente fuera de la convención',
+  },
+  {
+    rule: 'docente en un fixture',
+    file: fixture,
+    pass: '<span id="MTG_INSTR$0">Docente Prueba Uno</span><span id="DERIVED_REGFRM1_SSR_INSTR_LONG$1">&nbsp;</span><span id="PAPAGEINSTRUCTIONS">Selecciona una clase</span>',
+    fail: [
+      `<span id="MTG_INSTR$0">${outsider}</span>`,
+      `<span class="PSLONGEDITBOX" id="DERIVED_REGFRM1_SSR_INSTR_LONG$162$$0">${outsider}</span>`,
+    ],
+    finding: 'docente fuera de la convención',
+  },
   {
     rule: 'correo institucional',
     file: 'src/cualquiera.js',
@@ -89,6 +120,8 @@ for (const { rule, file, pass, fail, finding } of cases) {
   }
 }
 
+// La regla de docentes mira datos de prueba, no el código que los lee.
+assert.deepEqual(publicFindings('src/cualquiera.js', `{ instructor: '${outsider}' }`, { markers }), []);
 // Las reglas de fixture no se aplican fuera de fixtures/: una matrícula de
 // ejemplo en un test o un hash en el código no son un fixture.
 assert.deepEqual(publicFindings('src/cualquiera.js', '10999999 0123456789abcdef0123456789abcdef', { markers }), []);

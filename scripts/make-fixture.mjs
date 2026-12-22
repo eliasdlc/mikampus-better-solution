@@ -14,8 +14,9 @@ import { pathToFileURL } from 'node:url';
 // vida (mueren con la sesión), pero un token de sesión no se commitea igual.
 const SENSITIVE_FIELDS = ['ICSID', 'ICStateNum', 'ICNAVTYPEDROPDOWN'];
 
-// Los nombres de profesores NO se tocan: son públicos, están en el catálogo y
-// los tests los usan. Lo que se va es lo que identifica al estudiante.
+// Acá se va lo que identifica al estudiante. Los nombres de docentes NO los
+// toca scrub: se reemplazan a mano por la convención sintética de
+// docs/fixtures-policy.md, y `npm run audit:public` falla si queda uno.
 export function scrub(html) {
   let out = html;
   // PeopleSoft changes the attribute order between pages. Sanitizing each input

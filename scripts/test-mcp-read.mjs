@@ -12,8 +12,8 @@ process.env.MIKAMPUS_DATA_DIR = dir;
 
 const { db } = await import('../src/db.js');
 
-db.exec("INSERT OR IGNORE INTO users (id, portal_username) VALUES (1, 'elias.delacruz')");
-db.exec("INSERT INTO profile (user_id, career, pensum_no, cohort_start_term) VALUES (1, 'ICC', '2020', 'Septiembre de 2023')");
+db.exec("INSERT OR IGNORE INTO users (id, portal_username) VALUES (1, 'estudiante.prueba')");
+db.exec("INSERT INTO profile (user_id, career, pensum_no, cohort_start_term) VALUES (1, 'ICC', '2020', 'Septiembre de 2051')");
 db.exec("INSERT INTO terms (code, label, start_date, end_date) VALUES ('1930', 'Septiembre de 2026', '2026-09-01', '2026-12-07')");
 
 const lec = JSON.stringify([{ days: ['Sa'], start: '10:00', end: '13:00', room: 'A-101' }]);
@@ -72,7 +72,7 @@ try {
     if (FALLA_SIN_MATERIA.has(entry.name)) {
       assert.throws(
         () => entry.run({ ...REQUIRED_ARGS[entry.name], now }),
-        (error) => /No encontré esa materia/.test(error.message) && !/elias/i.test(error.message),
+        (error) => /No encontré esa materia/.test(error.message) && !/estudiante\.prueba/i.test(error.message),
         `${entry.name} falla limpio cuando la materia no está`
       );
       continue;
@@ -85,7 +85,7 @@ try {
       assert.ok(parsed.success, `${entry.name} cumple su outputSchema: ${parsed.error?.message ?? ''}`);
     }
     const serialized = JSON.stringify(sanitized);
-    assert.ok(!serialized.includes('elias.delacruz'), `${entry.name} no expone el username del portal`);
+    assert.ok(!serialized.includes('estudiante.prueba'), `${entry.name} no expone el username del portal`);
     assert.ok(!serialized.includes('portal_username'), `${entry.name} no expone la columna del username`);
   }
 

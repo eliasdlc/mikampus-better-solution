@@ -21,7 +21,7 @@ const schedule = {
   courses: [{
     id: 1, code: 'ICC-303', subject: 'ICC', catalogNbr: '303', title: 'Estructuras de Datos', status: 'enrolled',
     units: 4, grading: 'Calificación Ordinaria', grade: null,
-    sections: [{ id: 10, classNbr: '4567', section: '101', component: 'LEC', instructor: 'M. Pérez',
+    sections: [{ id: 10, classNbr: '4567', section: '101', component: 'LEC', instructor: 'D. Uno',
       meetings: [{ days: ['Mo', 'We'], start: '10:00', end: '13:00', room: 'A-201' }],
       startDate: '2026-05-01', endDate: '2026-08-31' }],
   }],
@@ -33,8 +33,8 @@ const windows = {
 };
 const cart = {
   generatedAt: new Date().toISOString(), syncedAt: '2026-07-18 12:00:00',
-  rows: [{ index: 0, classLabel: 'ICC ICC321-101 (5227)', courseCode: 'ICC-321', title: 'Inteligencia de Negocios',
-    section: '101', classNbr: '5227', instructor: 'L. Beato', credits: 4, campus: 'Campus Santiago',
+  rows: [{ index: 0, classLabel: 'ICC ICC321-101 (4570)', courseCode: 'ICC-321', title: 'Inteligencia de Negocios',
+    section: '101', classNbr: '4570', instructor: 'D. Dos', credits: 4, campus: 'Campus Santiago',
     meetings: [{ days: ['Mo'], start: '10:00', end: '13:00', room: null }], status: 'waitlist' }],
 };
 const validation = {

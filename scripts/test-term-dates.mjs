@@ -22,7 +22,7 @@ function dates(db, label) {
   return { startDate: row.startDate, endDate: row.endDate };
 }
 
-// ── 1. La corrupción real de la base de Elias ────────────────────────────────
+// ── 1. La corrupción que dejaba el bug en una base ───────────────────────────
 {
   const db = new DatabaseSync(':memory:');
   schema(db);

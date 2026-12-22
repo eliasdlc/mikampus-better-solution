@@ -24,7 +24,7 @@ const USER = 1;
 const ME = 90001;
 const NOW = new Date(1_771_900_000_000);
 
-db.exec("INSERT OR IGNORE INTO users (id, portal_username) VALUES (1, 'elias.delacruz')");
+db.exec("INSERT OR IGNORE INTO users (id, portal_username) VALUES (1, 'estudiante.prueba')");
 saveIdentity(USER, await fixture('pva-site-info.json'));
 saveCourses(USER, await fixture('pva-courses.json'), { now: NOW.getTime() });
 const forums = await fixture('pva-forums.json');
@@ -42,14 +42,14 @@ const discussions = {
 const posts = {
   70: {
     posts: [
-      { id: 801, discussionid: 70, hasparent: false, subject: 'Jailbreak en LLMs', message: html('Consigna del <b>profesor</b>'), author: { id: 7, fullname: 'Rafael Dorville' }, timecreated: 1_771_000_000 },
-      { id: 802, discussionid: 70, hasparent: true, parentid: 801, subject: 'Re: Jailbreak', message: html('Un compañero habla de DAN'), author: { id: 11, fullname: 'Ana Pérez' }, timecreated: 1_771_000_050 },
-      { id: 803, discussionid: 70, hasparent: true, parentid: 801, subject: 'Re: Jailbreak', message: html('Mi aporte'), author: { id: ME, fullname: 'Elias De La Cruz' }, timecreated: 1_771_000_100 },
+      { id: 801, discussionid: 70, hasparent: false, subject: 'Jailbreak en LLMs', message: html('Consigna del <b>profesor</b>'), author: { id: 7, fullname: 'Docente Prueba Uno' }, timecreated: 1_771_000_000 },
+      { id: 802, discussionid: 70, hasparent: true, parentid: 801, subject: 'Re: Jailbreak', message: html('Un compañero habla de DAN'), author: { id: 11, fullname: 'Compañera De Prueba' }, timecreated: 1_771_000_050 },
+      { id: 803, discussionid: 70, hasparent: true, parentid: 801, subject: 'Re: Jailbreak', message: html('Mi aporte'), author: { id: ME, fullname: 'Estudiante De Prueba' }, timecreated: 1_771_000_100 },
     ],
   },
   90: {
     posts: [
-      { id: 901, discussionid: 90, hasparent: false, subject: 'Cambio de aula', message: html('La clase del <b>jueves</b> es en el laboratorio'), author: { id: 7, fullname: 'Rafael Dorville' }, timecreated: 1_771_000_200 },
+      { id: 901, discussionid: 90, hasparent: false, subject: 'Cambio de aula', message: html('La clase del <b>jueves</b> es en el laboratorio'), author: { id: 7, fullname: 'Docente Prueba Uno' }, timecreated: 1_771_000_200 },
     ],
   },
 };
@@ -78,7 +78,7 @@ assert.deepEqual(rows.map((r) => r.is_mine), [0, 0, 1, 0], 'solo el de la person
 const anuncio = rows.find((r) => r.post_id === 901);
 assert.ok(anuncio, 'el mensaje del foro de anuncios se guarda');
 assert.equal(anuncio.forum_id, news.id, 'colgado de su foro news');
-assert.equal(anuncio.author, 'Rafael Dorville');
+assert.equal(anuncio.author, 'Docente Prueba Uno');
 assert.equal(anuncio.message_text, 'La clase del jueves es en el laboratorio', 'el anuncio se lee, sin HTML');
 
 // ── Una discusión que no cambió no cuesta otra llamada ─────────────────────
@@ -99,7 +99,7 @@ pvaForumEnvelopeSchema.parse(answer.payload);
 const data = answer.payload.data;
 assert.equal(data.forum.answeredByMe, true);
 assert.equal(data.discussions.length, 1);
-assert.deepEqual(data.discussions[0].posts.map((p) => p.author), ['Rafael Dorville', 'Ana Pérez', 'Elias De La Cruz']);
+assert.deepEqual(data.discussions[0].posts.map((p) => p.author), ['Docente Prueba Uno', 'Compañera De Prueba', 'Estudiante De Prueba']);
 assert.equal(answer.payload.unknown.length, 0);
 
 // Un foro con discusiones pero sin mensajes leídos lo dice en vez de parecer vacío.

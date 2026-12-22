@@ -21,7 +21,7 @@ for (let i = 0; i < 3000; i++) {
     title: `${WORDS[i % WORDS.length]} ${WORDS[(i * 7) % WORDS.length]} ${i}`,
     career: 'GRDO',
     credits: 3,
-    sections: [{ id: i, classNbr: String(4000 + i), section: '01', component: 'LEC', instructor: 'Prof. X', meetings: [], seats: null, seatsUpdatedAt: null }],
+    sections: [{ id: i, classNbr: String(4000 + i), section: '01', component: 'LEC', instructor: 'D. Uno', meetings: [], seats: null, seatsUpdatedAt: null }],
   });
 }
 
