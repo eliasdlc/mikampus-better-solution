@@ -367,6 +367,14 @@ async function llavero() {
   console.error('Uso: mikampus llavero estado | mikampus llavero mover');
   process.exitCode = 1;
 }
+// `mikampus permisos`: what each AI agent may do, by connection and area
+// (src/permissions.js). The way to grant and revoke on a machine with no browser.
+async function permisos() {
+  const { runPermissionsCommand } = await import('./permissions.js');
+  const result = runPermissionsCommand(process.argv.slice(3), { userId: LOCAL_USER_ID });
+  for (const line of result.lines) (result.ok ? console.log : console.error)(line);
+  if (!result.ok) process.exitCode = 1;
+}
 function diagnostics() {
   const index = process.argv.indexOf('--export');
   if (index === -1) {
@@ -398,6 +406,7 @@ async function main() {
   if (command === 'teams-login') return teamsLogin(); if (command === 'teams-status') return teamsStatus();
   if (command === 'teams-sync') return teamsSync();
   if (command === 'llavero') return llavero();
+  if (command === 'permisos') return permisos();
   // La lista de CLI_COMMANDS y este dispatch tienen que decir lo mismo: si se
   // agrega un comando arriba y no a la lista, el launcher lo manda al server.
   throw new Error(`Comando desconocido: ${command}. Comandos: ${CLI_COMMANDS.join(', ')}`);

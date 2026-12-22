@@ -60,6 +60,7 @@ import * as goals from './goals.js';
 import * as scheduler from './scheduler.js';
 import { createWriteLaneRouter } from './writeLane.js';
 import { createPanelRouter } from './panelApi.js';
+import { createPermissionsRouter } from './permissionsApi.js';
 import { startCatalogCron, stopCatalogCron } from './cron.js';
 import { readEnrollmentWindows, syncEnrollmentWindows } from './peoplesoft/enrollmentWindows.js';
 import { dropClass } from './peoplesoft/dropClass.js';
@@ -112,6 +113,9 @@ const secureCookies = auth.secureCookies;
 
 app.use('/api', auth.localRequestGuard, auth.authMiddleware);
 app.use('/api/panel', createPanelRouter());
+// What each AI agent may do. Only the student changes it: session plus CSRF
+// from the line above, and the router refuses the agent token.
+app.use('/api/agentes/permisos', createPermissionsRouter());
 
 // ── Onboarding (Fase 4 §1 y §2): primer uso sin terminal ────────────────────
 // Público: corre antes de que exista una cuenta. No expone datos personales, y
