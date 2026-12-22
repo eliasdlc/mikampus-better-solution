@@ -44,7 +44,7 @@ export type AgendaItem =
     };
 
 export type WeekItem = {
-  kind: 'due' | 'quiz' | 'rescue' | 'lost';
+  kind: 'due' | 'quiz' | 'rescue' | 'lost' | 'payment' | 'procedure';
   id: string;
   title: string;
   courseLabel: string | null;
@@ -55,6 +55,10 @@ export type WeekItem = {
   dateChanged: boolean;
   attempts: null;
   url: string | null;
+  /** Only a `payment`: integer cents and their currency. */
+  amount?: { cents: number; currency: string };
+  /** Only a `procedure`: how many professor evaluations are pending. */
+  count?: number;
 };
 
 export type WeekDay = { date: string; weekday: string; daysFromToday: number; items: WeekItem[] };

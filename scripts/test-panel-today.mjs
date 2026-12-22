@@ -134,4 +134,40 @@ assert.deepEqual(week.rescue.map((item) => item.id), ['rescate-sin-cierre'], 'si
 assert.deepEqual(week.lost.map((item) => item.id), ['perdida'], 'lo perdido se ve solo el día en que cerró');
 assert.ok(![...week.rescue, ...week.lost].some((item) => item.id === 'no-se-sabe'), 'sin el estado leído nunca se dice perdida');
 
+// ── The account and the evaluation on their day ───────────────────────────
+const payment = { label: 'Cuota 2 de 3', dueOn: '2027-01-22', cents: 1845000, currency: 'DOP' };
+const evaluations = { pending: 2, dueAt: '2027-01-22T23:59:00-04:00' };
+const withAccount = weekOf([task('informe', '2027-01-21T23:59')], NOW, { payment, evaluations });
+assert.deepEqual(ids(withAccount.days[2]), ['payment:payment', 'procedure:evaluations'], 'el viernes 22: el pago y la evaluación, en ese orden');
+const pay = withAccount.days[2].items[0];
+assert.equal(pay.title, 'Cuota 2 de 3');
+assert.deepEqual(pay.amount, { cents: 1845000, currency: 'DOP' }, 'el monto viaja en centavos con su moneda');
+assert.equal(pay.at, '2027-01-22T23:59:00-04:00', 'el pago vence al final del día');
+assert.equal(withAccount.days[2].items[1].count, 2, 'cuántas evaluaciones faltan');
+assert.equal(withAccount.days[2].items[1].at, '2027-01-22T23:59:00-04:00');
+assert.deepEqual(ids(withAccount.days[1]), ['due:informe'], 'lo demás no se mueve');
+
+// Without a reading of the account nothing appears, and nothing is invented.
+for (const none of [undefined, {}, { payment: null, evaluations: null }, { evaluations: { pending: 0, dueAt: null } }]) {
+  const bare = weekOf([], NOW, none);
+  assert.ok(bare.days.every((d) => d.items.length === 0), 'sin lectura, ni pago ni trámite');
+}
+// Outside the six days, today or already past: not on this week.
+const outside = weekOf([], NOW, {
+  payment: { ...payment, dueOn: '2027-02-19' },
+  evaluations: { pending: 1, dueAt: '2027-01-19T23:59:00-04:00' },
+});
+assert.ok(outside.days.every((d) => d.items.length === 0), 'más allá de la semana o hoy mismo no entra');
+// A pending evaluation with no closing date has no day to sit on.
+assert.ok(weekOf([], NOW, { evaluations: { pending: 1, dueAt: null } }).days.every((d) => d.items.length === 0));
+
+// Ahora lists what the student can start in the PVA: a payment or an evaluation
+// of MiCampus on the week is not one of those.
+const { tasksFrom } = await import('../web/src/panel/ahora/tasks.ts');
+assert.deepEqual(
+  tasksFrom({ agenda: [], week: withAccount }, NOW).map((t) => t.key),
+  ['informe'],
+  'el pago y la evaluación no son tareas de Ahora'
+);
+
 console.log('✓ panel: Hoy con lo próximo, el día y la semana en los bordes del reloj');

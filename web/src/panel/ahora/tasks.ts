@@ -63,7 +63,8 @@ function build(kind: Task['kind'], id: string, title: string, courseLabel: strin
 export function tasksFrom(hoy: Pick<Hoy, 'agenda' | 'week'>, now: number): Task[] {
   const found = new Map<string, Task>();
   const fromWeek = (item: WeekItem) => {
-    if (item.kind === 'lost') return;
+    // A payment or a procedure of MiCampus is not a task of the PVA to start.
+    if (item.kind === 'lost' || item.kind === 'payment' || item.kind === 'procedure') return;
     found.set(item.id, build(item.kind, item.id, item.title, item.courseLabel, item.at, item.url, item.dateChanged, now));
   };
   for (const entry of hoy.agenda as AgendaItem[]) {

@@ -1,6 +1,6 @@
 import { clockOf } from '../ahora/time.ts';
 import { safeUrl } from '../ahora/tasks.ts';
-import { shortDate } from '../format.ts';
+import { moneyFromCents, shortDate } from '../format.ts';
 import { QuietButton, SecondaryKey } from '../ui/Keys.tsx';
 import { Card } from '../ui/Card.tsx';
 import { EmptyState } from '../ui/States.tsx';
@@ -13,14 +13,27 @@ import { readingTag } from './Notices.tsx';
 // what can still be rescued and what was lost today, said without blame. What
 // mikampus does not know (how many attempts a quiz has) is left out, not guessed.
 
-const GLYPH: Record<WeekItem['kind'], GlyphName> = { due: 'entrega', quiz: 'cuestionario', rescue: 'rescate', lost: 'cuestionario' };
+const GLYPH: Record<WeekItem['kind'], GlyphName> = {
+  due: 'entrega',
+  quiz: 'cuestionario',
+  rescue: 'rescate',
+  lost: 'cuestionario',
+  payment: 'pago',
+  procedure: 'tramite',
+};
 
 function itemTitle(item: WeekItem): string {
+  // The amount comes in cents with its currency: only moneyFromCents writes it.
+  if (item.kind === 'payment') return item.amount ? `${item.title}, ${moneyFromCents(item.amount.cents, item.amount.currency)}` : item.title;
   const course = item.courseLabel ? ` de ${item.courseLabel}` : '';
   return item.kind === 'rescue' ? `Rescatar ${item.title}${course}` : `${item.title}${course}`;
 }
 
 function itemMeta(item: WeekItem): string {
+  if (item.kind === 'payment') return 'en MiCampus';
+  if (item.kind === 'procedure') {
+    return item.count ? `te faltan ${item.count}; cierra a las ${clockOf(item.at)}` : `cierra a las ${clockOf(item.at)}`;
+  }
   if (item.kind === 'rescue') return `la aceptan hasta las ${clockOf(item.at)}; ya pasó la fecha de entrega`;
   if (item.kind === 'quiz') {
     return item.opensAt ? `abre a las ${clockOf(item.opensAt)}; cierra a las ${clockOf(item.at)}` : `cierra a las ${clockOf(item.at)}`;

@@ -654,13 +654,24 @@ export function createPanelRouter({ clock = () => Date.now() } = {}) {
       const now = clock();
       const health = sourceHealth(req.userId, now);
       const { term, classes, deadlines } = readAll(req.userId, now);
+      // The week carries the next payment and the pending evaluation only when
+      // a reading of each exists (weekOf decides where they land).
+      const account = accountView(req.userId, now, health);
+      // The next charge still ahead: an overdue one is not "this week".
+      const today = localDayKey(now);
+      const firstCharge = account.account ? dueRows(account.account.charges, now).find((row) => row.dueOn >= today) : null;
+      const evaluationsRead = evaluationsView(req.userId, health);
+      const weekExtras = {
+        payment: firstCharge ? { label: firstCharge.label, dueOn: firstCharge.dueOn, cents: firstCharge.cents, currency: firstCharge.currency } : null,
+        evaluations: evaluationsRead.evaluations ? evaluationsSummary(evaluationsRead.evaluations) : null,
+      };
       res.json({
         generatedAt: toLocalIso(now),
         today: localDayKey(now),
         term,
         next: nextItem(classes, deadlines, now),
         agenda: agendaOf(classes, deadlines, now),
-        week: weekOf(deadlines, now),
+        week: weekOf(deadlines, now, weekExtras),
         board: buildBoard(boardInputs(req.userId, now, health), hiddenCards(req.userId), now),
         sources: {
           schedule: cardSource(health, 'mySchedule'),
