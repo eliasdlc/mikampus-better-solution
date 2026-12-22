@@ -15,7 +15,16 @@ import { Notas } from './panel/routes/Notas.tsx';
 import { NotasCurso } from './panel/routes/NotasCurso.tsx';
 import { Carrera } from './panel/routes/Carrera.tsx';
 import { Dinero } from './panel/routes/Dinero.tsx';
-import { Inscripcion, InscripcionCiclo } from './panel/routes/Inscripcion.tsx';
+import {
+  Inscripcion,
+  InscripcionAnterior,
+  InscripcionCiclo,
+  InscripcionHoja,
+  InscripcionMas,
+  InscripcionMaterias,
+  InscripcionRevisar,
+  InscripcionSeccion,
+} from './panel/routes/Inscripcion.tsx';
 import { Tramites } from './panel/routes/Tramites.tsx';
 import { RetencionPage } from './panel/tramites/RetencionPage.tsx';
 import { Cambios } from './panel/routes/Cambios.tsx';
@@ -100,6 +109,12 @@ export function App() {
               <Route path="/dinero" element={<Dinero />} />
               <Route path="/inscripcion" element={<Inscripcion />} />
               <Route path="/inscripcion/ciclo" element={<InscripcionCiclo />} />
+              <Route path="/inscripcion/materias" element={<InscripcionMaterias />} />
+              <Route path="/inscripcion/seccion/:courseId" element={<InscripcionSeccion />} />
+              <Route path="/inscripcion/revisar" element={<InscripcionRevisar />} />
+              <Route path="/inscripcion/hoja" element={<InscripcionHoja />} />
+              <Route path="/inscripcion/mas" element={<InscripcionMas />} />
+              <Route path="/inscripcion/anterior" element={<InscripcionAnterior />} />
               <Route path="/tramites" element={<Tramites />} />
               <Route path="/tramites/retencion/:id" element={<RetencionPage />} />
               <Route path="/cambios" element={<Cambios />} />

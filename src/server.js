@@ -61,6 +61,7 @@ import * as scheduler from './scheduler.js';
 import { createWriteLaneRouter } from './writeLane.js';
 import { createPanelRouter } from './panelApi.js';
 import { createPanelFocusRouter } from './panelFocus.js';
+import { createPanelEnrollmentRouter } from './panelEnrollment.js';
 import { createPermissionsRouter } from './permissionsApi.js';
 import { createReadingRouter } from './readingPrefs.js';
 import { startCatalogCron, stopCatalogCron } from './cron.js';
@@ -118,6 +119,7 @@ const secureCookies = auth.secureCookies;
 app.use('/api', auth.localRequestGuard, auth.authMiddleware);
 app.use('/api/panel', createPanelRouter());
 app.use('/api/panel', createPanelFocusRouter());
+app.use('/api/panel', createPanelEnrollmentRouter());
 // What each AI agent may do. Only the student changes it: session plus CSRF
 // from the line above, and the router refuses the agent token.
 app.use('/api/agentes/permisos', createPermissionsRouter());
