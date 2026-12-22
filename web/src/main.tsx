@@ -8,7 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 // pesos, incluido el 700 de la hoja que se lleva a la oficina.
 import './index.css';
 
-import { App } from './App.tsx';
+import { App, loadFirstPage } from './App.tsx';
 import { SSEProvider } from './lib/sse.tsx';
 import { applyTheme, resolveTheme } from './lib/theme.ts';
 import { AuthProvider } from './lib/auth.tsx';
@@ -36,6 +36,8 @@ if ('serviceWorker' in navigator && window.isSecureContext && import.meta.env.PR
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false } },
 });
+
+await loadFirstPage(window.location.pathname);
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

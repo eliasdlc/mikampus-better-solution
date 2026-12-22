@@ -1,19 +1,34 @@
-import { lazy, type ComponentType } from 'react';
+import { createElement, lazy, useState, type ComponentType } from 'react';
 
 // A screen that travels in its own file. The app opens with the shell and Ahora
 // alone; the rest is fetched once the first screen is painted, so going to it is
 // instant and the service worker keeps it for a reload without the server.
 
-type Load = () => Promise<Record<string, unknown>>;
+type Module = Record<string, unknown>;
+export type Load = () => Promise<Module>;
 
 const pending = new Set<Load>();
+const loaded = new Map<Load, Module>();
 
-export function lazyPage(load: Load, name: string) {
+/** Fetches the file of a screen and keeps it, so the screen draws without waiting. */
+export async function loadPage(load: Load): Promise<Module> {
+  pending.delete(load);
+  const module = await load();
+  loaded.set(load, module);
+  return module;
+}
+
+/**
+ * The screen of a file. A file already here is drawn at once: through `lazy` it
+ * would still suspend, and React keeps a fallback on screen at least 300 ms.
+ */
+export function lazyPage(load: Load, name: string): ComponentType {
   pending.add(load);
-  return lazy(async () => {
-    const module = await load();
-    return { default: module[name] as ComponentType };
-  });
+  const Lazy = lazy(async () => ({ default: (await loadPage(load))[name] as ComponentType }));
+  return function Page() {
+    const [Screen] = useState<ComponentType>(() => (loaded.get(load)?.[name] as ComponentType | undefined) ?? Lazy);
+    return createElement(Screen);
+  };
 }
 
 /** Fetches every screen that is still missing, one at a time and out of the way. */
@@ -21,8 +36,7 @@ export function prefetchPages(): void {
   const next = () => {
     const [load] = pending;
     if (!load) return;
-    pending.delete(load);
-    void load()
+    void loadPage(load)
       .catch(() => undefined) // offline: the screen asks again when it opens
       .then(schedule);
   };

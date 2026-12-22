@@ -6,21 +6,26 @@ import { useAuth } from './lib/auth.tsx';
 import { fetchOnboarding } from './lib/api.ts';
 import { legacyPlanTarget, legacyRouteTarget } from './lib/legacyRoutes.ts';
 import { Ahora } from './panel/routes/Ahora.tsx';
-import { lazyPage, prefetchPages } from './lib/lazyPage.ts';
+import { lazyPage, loadPage, prefetchPages, type Load } from './lib/lazyPage.ts';
 import { Skeleton } from './panel/ui/Skeleton.tsx';
 
 // Only the shell and Ahora travel in the first file (lib/lazyPage.ts).
-const Hoy = lazyPage(() => import('./panel/routes/Hoy.tsx'), 'Hoy');
+const hoy = () => import('./panel/routes/Hoy.tsx');
+const Hoy = lazyPage(hoy, 'Hoy');
 const kept = () => import('./panel/routes/Kept.tsx');
 const HoyAula = lazyPage(kept, 'HoyAula');
 const HoyAulaEscondidas = lazyPage(kept, 'HoyAulaEscondidas');
 const HoySemana = lazyPage(kept, 'HoySemana');
 const NotasCursoAula = lazyPage(kept, 'NotasCursoAula');
 const NotasHistorial = lazyPage(kept, 'NotasHistorial');
-const Notas = lazyPage(() => import('./panel/routes/Notas.tsx'), 'Notas');
-const NotasCurso = lazyPage(() => import('./panel/routes/NotasCurso.tsx'), 'NotasCurso');
-const Carrera = lazyPage(() => import('./panel/routes/Carrera.tsx'), 'Carrera');
-const Dinero = lazyPage(() => import('./panel/routes/Dinero.tsx'), 'Dinero');
+const notas = () => import('./panel/routes/Notas.tsx');
+const Notas = lazyPage(notas, 'Notas');
+const notasCurso = () => import('./panel/routes/NotasCurso.tsx');
+const NotasCurso = lazyPage(notasCurso, 'NotasCurso');
+const carrera = () => import('./panel/routes/Carrera.tsx');
+const Carrera = lazyPage(carrera, 'Carrera');
+const dinero = () => import('./panel/routes/Dinero.tsx');
+const Dinero = lazyPage(dinero, 'Dinero');
 const inscripcion = () => import('./panel/routes/Inscripcion.tsx');
 const Inscripcion = lazyPage(inscripcion, 'Inscripcion');
 const InscripcionAnterior = lazyPage(inscripcion, 'InscripcionAnterior');
@@ -31,15 +36,42 @@ const InscripcionMas = lazyPage(inscripcion, 'InscripcionMas');
 const InscripcionMaterias = lazyPage(inscripcion, 'InscripcionMaterias');
 const InscripcionRevisar = lazyPage(inscripcion, 'InscripcionRevisar');
 const InscripcionSeccion = lazyPage(inscripcion, 'InscripcionSeccion');
-const Tramites = lazyPage(() => import('./panel/routes/Tramites.tsx'), 'Tramites');
-const RetencionPage = lazyPage(() => import('./panel/tramites/RetencionPage.tsx'), 'RetencionPage');
-const Cambios = lazyPage(() => import('./panel/routes/Cambios.tsx'), 'Cambios');
-const Ajustes = lazyPage(() => import('./panel/routes/Ajustes.tsx'), 'Ajustes');
+const tramites = () => import('./panel/routes/Tramites.tsx');
+const Tramites = lazyPage(tramites, 'Tramites');
+const retencion = () => import('./panel/tramites/RetencionPage.tsx');
+const RetencionPage = lazyPage(retencion, 'RetencionPage');
+const cambios = () => import('./panel/routes/Cambios.tsx');
+const Cambios = lazyPage(cambios, 'Cambios');
+const ajustes = () => import('./panel/routes/Ajustes.tsx');
+const Ajustes = lazyPage(ajustes, 'Ajustes');
 const empezar = () => import('./panel/routes/Empezar.tsx');
 const Empezar = lazyPage(empezar, 'Empezar');
 const Entrar = lazyPage(empezar, 'Entrar');
 // Development only: the build does not carry it.
 const Piezas = import.meta.env.DEV ? lazyPage(() => import('./panel/routes/Piezas.tsx'), 'Piezas') : null;
+
+// The file each address opens with, first match wins.
+const FIRST: [RegExp, Load][] = [
+  [/^\/hoy\/./, kept],
+  [/^\/hoy/, hoy],
+  [/^\/notas\/(historial|[^/]+\/aula)/, kept],
+  [/^\/notas\/./, notasCurso],
+  [/^\/notas/, notas],
+  [/^\/carrera/, carrera],
+  [/^\/dinero/, dinero],
+  [/^\/inscripcion/, inscripcion],
+  [/^\/tramites\/./, retencion],
+  [/^\/tramites/, tramites],
+  [/^\/cambios/, cambios],
+  [/^\/ajustes/, ajustes],
+];
+
+/** Brings the file of the address before the first draw, so nothing flashes. */
+export async function loadFirstPage(pathname: string): Promise<void> {
+  const load = FIRST.find(([address]) => address.test(pathname))?.[1];
+  // Offline or a file of an older build: the screen itself asks again and says so.
+  if (load) await loadPage(load).catch(() => undefined);
+}
 
 // El mapeo vive en lib/legacyRoutes.ts para poder probarlo sin montar router.
 function LegacyPlanRedirect() {
