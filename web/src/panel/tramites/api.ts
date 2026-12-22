@@ -20,8 +20,8 @@ export type SourceRead = {
 export type TramitesPage = {
   generatedAt: string;
   sources: { holds: SourceRead; evaluations: SourceRead };
-  /** `known: false` while the evaluation has no reading: `sin_verificar` (switched off) or `sin_lectura`. */
-  evaluations: { known: true } | { known: false; reason: 'sin_verificar' | 'sin_lectura'; message?: string };
+  /** `known: false` while the evaluation has no reading. */
+  evaluations: { known: true } | { known: false; reason: 'sin_lectura' };
   pending: PendingItem[];
   done: DoneItem[];
 };

@@ -1,4 +1,4 @@
-// The professor evaluation reader against an invented fragment of MiCampus,
+// The professor evaluation reader against a fragment of MiCampus with invented rows,
 // served by the browser itself (nothing leaves the machine). It opens the list
 // and reads it: it never follows a row's action (VINCULO$N), never submits nor
 // declines an evaluation, and never keeps the route with the student's id. An
@@ -32,7 +32,12 @@ assert.equal(evaluationState('Pendiente'), 'pending');
 assert.equal(evaluationState('Completada'), 'done');
 assert.equal(evaluationState('Evaluado'), 'done');
 assert.equal(evaluationState('No evaluado por decisión'), 'unknown', 'a text mikampus does not know is never counted as done');
-assert.throws(() => parseEvaluations({ rows: { course: { 0: 'Redes I' } } }), (err) => err.missing.includes('PUC_EVA_DOC_ALU_STATUS$0'));
+assert.throws(
+  () => parseEvaluations({ rows: { classNbr: { 0: '1004' }, state: { 0: 'Pendiente' } } }),
+  (err) => err.missing.includes('CRSE_CATALOG_COURSE_TITLE_LONG$0'),
+  'a row that is not blank and lacks its course is an error'
+);
+assert.equal(parseEvaluations({ rows: { course: { 0: 'Redes I' } } }).evaluations[0].state, 'unknown', 'no state is not "done"');
 assert.throws(
   () => parseEvaluations({ rows: { course: { 0: 'X' }, state: { 0: 'Pendiente' }, closesOn: { 0: '05/02/2027' } } }),
   /día\/mes o mes\/día/,
@@ -92,9 +97,9 @@ try {
   assert.deepEqual(
     evaluations.map((e) => [e.course, e.state, e.opensOn, e.closesOn, e.term]),
     [
-      ['Redes I', 'pending', '2027-01-11', '2027-01-22', '2027-1'],
-      ['Ética profesional', 'pending', '2027-01-11', '2027-01-22', '2027-1'],
-      ['Bases de datos II', 'done', '2027-01-11', '2027-01-22', '2027-1'],
+      ['Redes I', 'pending', '2027-01-11', '2027-01-22', 'Enero de 2027'],
+      ['Ética profesional', 'pending', '2027-01-11', '2027-01-22', 'Enero de 2027'],
+      ['Bases de datos II', 'done', '2027-01-11', '2027-01-22', 'Enero de 2027'],
     ]
   );
 
@@ -121,13 +126,17 @@ try {
   assert.equal(empty.error, undefined, empty.error?.message);
   assert.deepEqual(empty.result.evaluations, [], 'an empty list only with the portal message');
 
+  const blank = await readWith(await readFile('fixtures/micampus-evaluations-vacia.html', 'utf8'));
+  assert.equal(blank.error, undefined, blank.error?.message);
+  assert.deepEqual(blank.result.evaluations, [], 'the blank "Pendiente" row MiCampus draws is not an evaluation');
+
   const odd = await readWith(UNEXPECTED, { timeout: 1500 });
   assert.ok(odd.error instanceof PageShapeError, 'an unexpected page is an error');
   assert.match(odd.error.message, /Evaluación profesoral/);
 
   const bare = await readWith('<html><body><div id="win0divPUC_EVA_DOC_ALU$0"></div></body></html>', { timeout: 1500 });
   assert.ok(bare.error instanceof PageShapeError, 'a grid with no rows and no message is not "none pending"');
-  assert.ok(bare.error.missing.includes('PUC_EVA_DOC_ALU_DESCR$0'));
+  assert.ok(bare.error.missing.includes('CRSE_CATALOG_COURSE_TITLE_LONG$0'));
 } finally {
   await browser.close();
   await rm(dir, { recursive: true, force: true });

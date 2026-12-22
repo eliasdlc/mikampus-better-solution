@@ -33,8 +33,8 @@ export type DineroPage = {
   generatedAt: string;
   source: SourceRead;
   links: { pay: string; history: string };
-  /** Why there is no reading: `sin_verificar` (reader switched off), `sin_lectura`, `monedas_distintas`. */
-  reason?: 'sin_verificar' | 'sin_lectura' | 'monedas_distintas';
+  /** Why there is no reading: `sin_lectura`, `monedas_distintas`. */
+  reason?: 'sin_lectura' | 'monedas_distintas';
   message?: string;
   owed: { cents: number; currency: string | null } | null;
   /** True only when MiCampus itself said there is nothing due. */

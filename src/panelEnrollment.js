@@ -14,7 +14,6 @@ import { readEnrollmentWindows } from './peoplesoft/enrollmentWindows.js';
 import { readCatalog } from './peoplesoft/catalog.js';
 import { ACCOUNT_LINKS, readAccount } from './peoplesoft/account.js';
 import { CART_URL } from './peoplesoft/constants.js';
-import { isUnverifiedSource } from './syncOrchestrator.js';
 import { DEFAULT_MAX_CREDITS, degreePathFor, planForUser, recommendationForTerm } from './recommendations.js';
 import { mesaPlan } from './mesa.js';
 import { enrolledCredits } from './panelApi.js';
@@ -269,8 +268,7 @@ export function readEnrollment(userId, now, readers = PENSUM_READERS) {
   const lighter = lighterPlan(courses.map((course) => ({ code: course.code, title: course.title, credits: course.credits, opens: course.opens.length })));
 
   const holdsReadAt = lastOk(userId, 'holds');
-  const accountAllowed = !isUnverifiedSource('account');
-  const account = accountAllowed ? safe(() => readAccount(userId), null) : null;
+  const account = safe(() => readAccount(userId), null);
 
   const current = terms.current ?? null;
   const estimate = estimateNextTerm({

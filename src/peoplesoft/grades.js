@@ -285,6 +285,42 @@ const GRADE_STATS_SELECTOR = '[id^="DERIVED_SSS_GRD_DESCR1$"]';
 // "no se pudo abrir".
 const GRADES_SCREEN_SELECTOR = '[id="DERIVED_SSS_SCT_SSS_TERM_LINK"]';
 
+// Between terms View My Grades opens on a list of terms instead of the grades.
+const TERM_CHOICE_SELECTOR = '[id^="TERM_CAR$"]';
+const TERM_CONTINUE = 'DERIVED_SSS_SCT_SSR_PB_GO';
+
+/** In the browser: the terms of that list, in its order, with the id of each radio. */
+export function extractTermChoices() {
+  const choices = [];
+  for (const el of document.querySelectorAll('[id]')) {
+    const match = el.id.match(/^TERM_CAR\$(\d+)$/);
+    if (!match) continue;
+    const radio = document.querySelector(`input[type="radio"][id^="SSR_DUMMY_RECV1$sels$${match[1]}$"]`);
+    if (radio) choices.push({ term: el.textContent.replace(/\s+/g, ' ').trim(), radio: radio.id });
+  }
+  return choices;
+}
+
+/** The newest term with a published grade: the only one whose totals are final. */
+export function latestGradedChoice(choices, courses) {
+  const graded = new Set(courses.filter((course) => course.grade).map((course) => course.term));
+  return (
+    choices
+      .filter((choice) => graded.has(choice.term))
+      .sort((a, b) => (termSortKey(b.term) ?? '').localeCompare(termSortKey(a.term) ?? ''))[0] ?? null
+  );
+}
+
+/** Picks the term and presses Continue: it only shows that term, it changes nothing. */
+async function chooseTerm(page, courses) {
+  const frame = await findFrame(page, TERM_CHOICE_SELECTOR, { timeout: 1000, optional: true });
+  const choice = frame && latestGradedChoice(await frame.evaluate(extractTermChoices), courses);
+  if (!choice) return false;
+  await frame.locator(`[id="${choice.radio}"]`).check();
+  await frame.locator(`[id="${TERM_CONTINUE}"]`).click();
+  return true;
+}
+
 /**
  * Contrasta el índice que calculamos contra el que publica el portal.
  *
@@ -294,11 +330,12 @@ const GRADES_SCREEN_SELECTOR = '[id="DERIVED_SSS_SCT_SSS_TERM_LINK"]';
  * calendario, no una falla de sincronización, y tratarlo como error dejaba el
  * histórico completo en memoria sin guardar.
  */
-async function auditAgainstPortal(page, userId, summary) {
+async function auditAgainstPortal(page, userId, { courses, summary }) {
   try {
     await page.goto(GRADES_URL, { waitUntil: 'commit' });
-    await page.waitForTimeout(7000);
-    const frame = await findFrame(page, GRADE_STATS_SELECTOR, { timeout: 9000, optional: true });
+    await findFrame(page, `${GRADE_STATS_SELECTOR}, ${TERM_CHOICE_SELECTOR}, ${GRADES_SCREEN_SELECTOR}`, { timeout: 20000, optional: true });
+    await chooseTerm(page, courses);
+    const frame = await findFrame(page, GRADE_STATS_SELECTOR, { timeout: 12000, optional: true });
     if (!frame) {
       const loaded = await findFrame(page, GRADES_SCREEN_SELECTOR, { timeout: 4000, optional: true });
       return {
@@ -338,7 +375,7 @@ export async function fetchGrades(page, { userId }) {
   const courses = parseCourseHistory(raw.rows, { knownSubjects: knownSubjects() });
   const summary = summarizeGrades(courses);
 
-  const { portal, mismatches, warning } = await auditAgainstPortal(page, userId, summary);
+  const { portal, mismatches, warning } = await auditAgainstPortal(page, userId, { courses, summary });
 
   // El estado es 'ok' porque las notas SE TRAJERON. Un índice que no cuadra es
   // una advertencia que el orquestador emite aparte, no un fallo de sync:

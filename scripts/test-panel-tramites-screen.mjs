@@ -46,7 +46,6 @@ assert.equal(holdsTruth(source('never_synced', null), 1), 'present', 'si hay fil
 
 // ── The evaluation: switched off, nothing stored, read ─────────────────────
 assert.equal(evaluationsTruth({ known: true }), 'known');
-assert.equal(evaluationsTruth({ known: false, reason: 'sin_verificar' }), 'gated');
 assert.equal(evaluationsTruth({ known: false, reason: 'sin_lectura' }), 'unread');
 
 // ── "Nothing pending" only with both readings in hand ──────────────────────

@@ -24,12 +24,11 @@ export function holdsTruth(source: SourceRead, holds: number): HoldsTruth {
   return holds > 0 ? 'present' : 'read_empty';
 }
 
-/** What mikampus knows about the professor evaluation: switched off, nothing stored yet, or read. */
-export type EvaluationsTruth = 'gated' | 'unread' | 'known';
+/** What mikampus knows about the professor evaluation: nothing stored yet, or read. */
+export type EvaluationsTruth = 'unread' | 'known';
 
 export function evaluationsTruth(evaluations: TramitesPage['evaluations']): EvaluationsTruth {
-  if (evaluations.known) return 'known';
-  return evaluations.reason === 'sin_verificar' ? 'gated' : 'unread';
+  return evaluations.known ? 'known' : 'unread';
 }
 
 export const holdsOf = (pending: readonly PendingItem[]) => pending.filter((item): item is Extract<PendingItem, { kind: 'hold' }> => item.kind === 'hold');

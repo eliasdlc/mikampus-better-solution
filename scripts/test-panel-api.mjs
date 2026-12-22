@@ -218,7 +218,7 @@ try {
   assert.deepEqual(keys(hoy.board.soon), ['tramites', 'notas'], 'lo que pide acción sin fecha va arriba');
   assert.deepEqual(keys(hoy.board.later), ['dinero', 'inscripcion']);
   const dinero = hoy.board.later[0];
-  assert.equal(dinero.state, 'no_data', 'no hay tabla de pagos: sin dato');
+  assert.equal(dinero.state, 'first_time', 'la cuenta nunca se leyó: no es "no debes nada"');
   assert.equal(dinero.summary.owed, null, 'y ningún monto inventado');
   const tramites = hoy.board.soon[0];
   assert.equal(tramites.state, 'ok');

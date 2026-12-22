@@ -2,23 +2,17 @@
 // of Dinero, Trámites and their cards (scripts/panel-shots.mjs). Same numbers
 // as the mocks of round 4: two installments of RD$ 18,450 left of 2027-1, four
 // payments, and two evaluations to fill by Friday, January 22.
-//
-// Both readers ship switched off (UNVERIFIED_SOURCES in src/syncOrchestrator.js),
-// so the panel would answer `no_data`. The captures lift the gate in this
-// process only, to show the screen with a reading; the app never does.
-import { liftUnverifiedSources } from '../../src/syncOrchestrator.js';
 import { saveAccount } from '../../src/peoplesoft/account.js';
 import { saveEvaluations } from '../../src/peoplesoft/evaluations.js';
 
 const at = (local) => Date.parse(`${local}:00-04:00`);
 
-// PANEL_DEMO=sinlectura captures what every student sees first: both readers
-// still switched off, nothing stored, so Dinero and Trámites answer `no_data`.
+// PANEL_DEMO=sinlectura captures what every student sees first: nothing read
+// yet, so Dinero and Trámites answer `no_data`.
 export const noReading = process.env.PANEL_DEMO === 'sinlectura';
 
 export function seed({ db, user }) {
   if (noReading) return;
-  liftUnverifiedSources();
   const read = at('2027-01-19T13:48');
 
   // Next term, and the credits of this one (five courses of 4), so the

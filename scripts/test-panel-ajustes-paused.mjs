@@ -67,9 +67,7 @@ try {
   const again = cards(await get('/api/panel/hoy')).find((card) => card.key === 'notas');
   assert.notEqual(again.state, 'paused', 'encenderla quita la pausa');
 
-  // Pagos y trámites also pauses the account once it reads live: Dinero says
-  // paused, not "sin dato".
-  restores.push(orchestrator.liftUnverifiedSources());
+  // Pagos y trámites also pauses the account: Dinero says paused, not "sin dato".
   db.prepare("INSERT INTO sync_log (user_id, kind, status, started_at, finished_at) VALUES (?, 'account', 'ok', '2027-01-19 16:40:00', '2027-01-19 16:48:00')").run(USER);
   prefs.setReadingGroup('payments', false);
   const money = cards(await get('/api/panel/hoy')).find((card) => card.key === 'dinero');

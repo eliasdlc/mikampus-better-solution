@@ -8,20 +8,18 @@ import type { DineroPage, DueRow, Estimate, PaymentRow, SourceRead } from './api
 // computes an amount: the API sends them in cents and `moneyFromCents` writes them.
 
 /**
- * Which of the six truths the page is in. They never mix: a switched-off
- * reader is not "you owe nothing", and "MiCampus listed no charges" is not
+ * Which of the five truths the page is in. They never mix: an account not
+ * read yet is not "you owe nothing", and "MiCampus listed no charges" is not
  * "MiCampus said there is nothing due".
  */
 export type DineroState =
-  | 'gated' // the reader ships switched off until its first live reading
-  | 'unread' // switched on, but no reading has stored an account yet
+  | 'unread' // no reading has stored an account yet
   | 'mixed' // charges in more than one currency: not added
   | 'nothing_due' // MiCampus said so
   | 'unsaid' // no charges listed and MiCampus did not say there are none
   | 'owed';
 
 export function dineroState(page: Pick<DineroPage, 'reason' | 'nothingDue' | 'owed' | 'due'>): DineroState {
-  if (page.reason === 'sin_verificar') return 'gated';
   if (page.reason === 'sin_lectura') return 'unread';
   if (page.reason === 'monedas_distintas') return 'mixed';
   if (page.nothingDue) return 'nothing_due';

@@ -27,6 +27,8 @@ export const SOURCE_DESCRIPTORS: readonly SourceDescriptor[] = [
   { key: 'grades', label: 'Notas', platform: 'micampus', ttlMs: 24 * HOUR, dependsOn: ['terms'] },
   { key: 'advisement', label: 'Avance', platform: 'micampus', ttlMs: 7 * 24 * HOUR, dependsOn: ['grades'] },
   { key: 'holds', label: 'Holds', platform: 'micampus', ttlMs: 12 * HOUR, dependsOn: [] },
+  { key: 'account', label: 'Cuenta', platform: 'micampus', ttlMs: 12 * HOUR, dependsOn: [] },
+  { key: 'evaluations', label: 'Evaluación profesoral', platform: 'micampus', ttlMs: 12 * HOUR, dependsOn: [] },
   { key: 'academicCalendar', label: 'Calendario académico', platform: 'public', ttlMs: 24 * HOUR, dependsOn: [] },
   { key: 'pvaIdentity', label: 'PVA: identidad', platform: 'pva', ttlMs: 6 * HOUR, dependsOn: [] },
   { key: 'pvaConfig', label: 'PVA: configuración del sitio', platform: 'pva', ttlMs: 24 * HOUR, dependsOn: ['pvaIdentity'] },

@@ -17,7 +17,6 @@ const express = (await import('express')).default;
 const { db, clearPersonalData } = await import('../src/db.js');
 const { createPanelRouter } = await import('../src/panelApi.js');
 const { saveAccount } = await import('../src/peoplesoft/account.js');
-const { liftUnverifiedSources } = await import('../src/syncOrchestrator.js');
 const { estimateNextTerm, dineroSummary } = await import('../src/shared/panel/finance.ts');
 
 const USER = 1;
@@ -77,29 +76,13 @@ try {
   assert.deepEqual(dineroSummary([]), { owed: 0, currency: null, next: null });
   assert.equal(dineroSummary([account.charges[0], { ...account.charges[1], currency: 'USD' }]).reason, 'monedas_distintas');
 
-  // ── Switched off: no_data with its reason, even with rows ────────────────
-  saveAccount(USER, account, now);
+  // ── Never read ───────────────────────────────────────────────────────
   let page = await get('/dinero');
-  assert.equal(page.reason, 'sin_verificar');
-  assert.match(page.message, /primera lectura en vivo/);
-  assert.equal(page.owed, null, 'no amount while the reader is not verified');
-  assert.deepEqual(page.due, []);
-  assert.equal(page.source, null);
-  let hoy = await get('/hoy');
-  assert.equal(card(hoy).state, 'no_data');
-  assert.equal(card(hoy).summary.owed, null);
-  assert.equal(card(hoy).summary.reason, 'sin_verificar');
-  assert.equal(card(hoy).payment, false);
-
-  // ── On, never read ───────────────────────────────────────────────────────
-  const restore = liftUnverifiedSources(['account']);
-  db.exec('DELETE FROM account_balance; DELETE FROM account_charges; DELETE FROM account_payments');
-  page = await get('/dinero');
   assert.equal(page.reason, 'sin_lectura', 'never read is not "you owe nothing"');
   assert.equal(page.owed, null);
   assert.equal(card(await get('/hoy')).state, 'first_time');
 
-  // ── On, with a reading ───────────────────────────────────────────────────
+  // ── With a reading ───────────────────────────────────────────────────
   db.prepare("INSERT INTO terms (code, label, start_date, end_date) VALUES ('3010', '2027-1', '2027-01-11', '2027-05-01')").run();
   db.prepare("INSERT INTO terms (code, label, start_date, end_date) VALUES ('3020', '2027-2', '2027-05-17', '2027-08-28')").run();
   for (const [code, credits] of [['TST-201', 4], ['TST-202', 4], ['TST-203', 4], ['TST-204', 4], ['TST-205', 4]]) {
@@ -130,7 +113,7 @@ try {
   assert.equal(page.nextTerm.available, false);
   assert.deepEqual(page.nextTerm.missing, ['los créditos del pénsum para el próximo ciclo']);
 
-  hoy = await get('/hoy');
+  const hoy = await get('/hoy');
   const dinero = card(hoy);
   assert.equal(dinero.state, 'ok');
   assert.equal(dinero.payment, true, 'something is due');
@@ -155,7 +138,6 @@ try {
     assert.equal(db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n, 0, `${table} is erased`);
   }
   assert.equal(db.prepare("SELECT count(*) AS n FROM sync_log WHERE kind = 'account'").get().n, 0);
-  restore();
 } finally {
   server.close();
   await rm(dir, { recursive: true, force: true });

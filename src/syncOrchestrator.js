@@ -406,22 +406,6 @@ export const SOURCES = [
       return { detail: parsed.holds.length ? `${parsed.holds.length} hold(s) activos` : 'sin holds' };
     },
   },
-];
-
-// ── Sources built but not yet seen live ─────────────────────────────────────
-// Their readers were written and tested only against invented fragments of
-// MiCampus: nobody has seen them run on the real page. Each one turns on after
-// the owner's first live reading confirms its ids, and only then: delete its
-// key here and add its descriptor to SOURCE_DESCRIPTORS in
-// src/shared/sourceHealth.ts (scripts/test-source-health.mjs asks for it).
-// While a key is here the orchestrator never schedules it, and the panel API
-// answers `no_data` with this reason instead of an error.
-export const UNVERIFIED_SOURCES = Object.freeze({
-  account: 'La lectura de tu cuenta en MiCampus se enciende después de la primera lectura en vivo del dueño.',
-  evaluations: 'La lectura de la evaluación profesoral se enciende después de la primera lectura en vivo del dueño.',
-});
-
-const GATED_SOURCES = [
   {
     key: 'account',
     label: 'Cuenta',
@@ -451,31 +435,6 @@ const GATED_SOURCES = [
     },
   },
 ];
-
-// Tests and the invented-data captures lift the gate in-process; the app never
-// does. Same pattern as setSourceRunner.
-const verifiedOverrides = new Set();
-
-/** Whether a source is still waiting for its first live reading. */
-export function isUnverifiedSource(key) {
-  return Object.hasOwn(UNVERIFIED_SOURCES, key) && !verifiedOverrides.has(key);
-}
-
-export function liftUnverifiedSources(keys = Object.keys(UNVERIFIED_SOURCES)) {
-  const added = keys.filter((key) => !verifiedOverrides.has(key));
-  for (const key of added) verifiedOverrides.add(key);
-  return () => {
-    for (const key of added) verifiedOverrides.delete(key);
-  };
-}
-
-// Once a key leaves UNVERIFIED_SOURCES its source joins the registry.
-SOURCES.push(...GATED_SOURCES.filter((source) => !Object.hasOwn(UNVERIFIED_SOURCES, source.key)));
-
-/** A source that exists but is not in the registry yet: runnable only by a test. */
-export function gatedSource(key) {
-  return GATED_SOURCES.find((source) => source.key === key) ?? null;
-}
 
 const BY_KEY = new Map(SOURCES.map((source) => [source.key, source]));
 

@@ -13,7 +13,7 @@ import { latestScheduledTerm } from './peoplesoft/mySchedule.js';
 import { readHolds } from './peoplesoft/holds.js';
 import { readEnrollmentWindows } from './peoplesoft/enrollmentWindows.js';
 import { readSourceFacts } from './sourceFacts.js';
-import { SOURCES, gatedSource } from './syncOrchestrator.js';
+import { SOURCES } from './syncOrchestrator.js';
 import { pausedSources } from './readingPrefs.js';
 import { assessSources } from './shared/sourceHealth.ts';
 import { DAY, dayKeyToMs, localDayKey, toLocalIso } from './shared/panel/time.ts';
@@ -25,7 +25,6 @@ import { dineroSummary, dueRows, estimateNextTerm } from './shared/panel/finance
 import { buildProcedures, evaluationsSummary } from './shared/panel/procedures.ts';
 import { ACCOUNT_LINKS, readAccount } from './peoplesoft/account.js';
 import { readEvaluations } from './peoplesoft/evaluations.js';
-import { UNVERIFIED_SOURCES, isUnverifiedSource } from './syncOrchestrator.js';
 import { degreePathFor } from './recommendations.js';
 
 const SECOND = 1000;
@@ -38,15 +37,9 @@ function sourceHealth(userId, now) {
   return new Map(assessSources(facts, now).map((health) => [health.key, health]));
 }
 
-// What the student turned off in Ajustes, the sources still waiting for their
-// first live reading included: a switch the student moved holds for them too.
-function turnedOff() {
-  const gated = Object.keys(UNVERIFIED_SOURCES).map(gatedSource).filter(Boolean);
-  return pausedSources([...SOURCES, ...gated.filter((source) => !SOURCES.includes(source))]);
-}
-
+// What the student turned off in Ajustes.
 function withPause(source) {
-  const paused = turnedOff().get(source.key);
+  const paused = pausedSources(SOURCES).get(source.key);
   return paused ? { ...source, paused } : source;
 }
 
@@ -61,7 +54,7 @@ function cardSource(health, key) {
 // The board card of a paused source: state `paused` and the switch, the last
 // reading kept in `source.readAt`.
 function withPausedCards(board) {
-  const paused = turnedOff();
+  const paused = pausedSources(SOURCES);
   const mark = (card) => {
     const pause = card.source ? paused.get(card.source.key) : null;
     return pause ? { ...card, state: 'paused', paused: pause } : card;
@@ -356,24 +349,6 @@ function courseDetail(userId, course, now) {
 
 // ── Dinero and Trámites ────────────────────────────────────────────────────
 
-// The account and the evaluation are not in SOURCE_DESCRIPTORS until their
-// first live reading (UNVERIFIED_SOURCES in src/syncOrchestrator.js), so their
-// health is read from sync_log here: the last outcome, and when it last worked.
-function readerSource(userId, health, key) {
-  const listed = cardSource(health, key);
-  if (listed) return listed;
-  const last = db
-    .prepare('SELECT status FROM sync_log WHERE user_id = ? AND kind = ? ORDER BY id DESC LIMIT 1')
-    .get(userId, key);
-  const ok = db
-    .prepare("SELECT finished_at AS at FROM sync_log WHERE user_id = ? AND kind = ? AND status = 'ok' ORDER BY id DESC LIMIT 1")
-    .get(userId, key);
-  const status = !last ? 'never_synced' : last.status === 'ok' ? 'ok' : 'failing';
-  return withPause({ key, platform: 'micampus', status, lastSuccessAt: ok?.at ?? null });
-}
-
-const gated = (key) => ({ reason: 'sin_verificar', message: UNVERIFIED_SOURCES[key] });
-
 // Credits enrolled this term, one value per course: a lab section is not a
 // second course. Null when any course does not say its credits.
 export function enrolledCredits(userId, term) {
@@ -404,8 +379,7 @@ function nextTermCredits(userId, label) {
 }
 
 function accountView(userId, now, health) {
-  if (isUnverifiedSource('account')) return { source: null, ...gated('account'), account: null };
-  const source = readerSource(userId, health, 'account');
+  const source = cardSource(health, 'account');
   const account = readAccount(userId);
   return account ? { source, account } : { source, reason: 'sin_lectura', account: null };
 }
@@ -418,7 +392,7 @@ function dineroCard(userId, now, health) {
       source: view.source,
       dueAt: null,
       payment: false,
-      summary: { owed: null, currency: null, next: null, reason: view.reason, ...(view.message ? { message: view.message } : {}) },
+      summary: { owed: null, currency: null, next: null, reason: view.reason },
     };
   }
   const summary = dineroSummary(view.account.charges);
@@ -432,8 +406,7 @@ function dineroCard(userId, now, health) {
 }
 
 function evaluationsView(userId, health) {
-  if (isUnverifiedSource('evaluations')) return { source: null, ...gated('evaluations'), evaluations: null };
-  const source = readerSource(userId, health, 'evaluations');
+  const source = cardSource(health, 'evaluations');
   // An empty list is only "none" after a reading that worked.
   if (!source.lastSuccessAt) return { source, reason: 'sin_lectura', evaluations: null };
   return { source, evaluations: readEvaluations(userId) };
@@ -447,7 +420,6 @@ function dineroPage(userId, now) {
     return {
       ...base,
       reason: view.reason,
-      ...(view.message ? { message: view.message } : {}),
       owed: null,
       balance: null,
       due: [],
@@ -496,7 +468,7 @@ function tramitesPage(userId, now) {
     sources: { holds: cardSource(health, 'holds'), evaluations: view.source },
     evaluations: view.evaluations
       ? { known: true }
-      : { known: false, reason: view.reason, ...(view.message ? { message: view.message } : {}) },
+      : { known: false, reason: view.reason },
     pending,
     done,
   };

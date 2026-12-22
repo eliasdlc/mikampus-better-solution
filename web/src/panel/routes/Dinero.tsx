@@ -37,7 +37,7 @@ export function Dinero() {
           <>
             {query.isError && <OfflineState readAt={when} action={<SecondaryKey onClick={() => void query.refetch()}>Reintentar</SecondaryKey>} />}
             {page.source?.paused && <PausedState readAt={when} />}
-            {page.source?.status === 'failing' && !page.source.paused && state !== 'gated' && state !== 'unread' && (
+            {page.source?.status === 'failing' && !page.source.paused && state !== 'unread' && (
               <PartialFailure
                 source="tu cuenta de MiCampus"
                 readAt={when}

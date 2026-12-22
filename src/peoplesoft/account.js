@@ -11,14 +11,9 @@ import {
 // The student's account in MiCampus (Financial Account): what is due and by
 // when, what was paid, and the balance.
 //
-// NOT SEEN LIVE. Read this before trusting it.
-//
-// Only Payment History has ids that a recon recorded (MAPA-MICAMPUS.md,
-// "Financial Account"). The ids of Charges Due rows and of Account Balance are
-// the delivered PeopleSoft names as best known, never seen on PUCMM's page,
-// and the fixtures are invented around them. That is why the source ships off
-// (UNVERIFIED_SOURCES in src/syncOrchestrator.js): it turns on after the
-// owner's first live reading confirms or corrects every id below.
+// Every id below was read on the real pages on 22 Dec 2026, except the empty
+// message of Account Balance, which that account did not show. The fixtures
+// keep those ids with invented values.
 //
 // What it never does: it only opens the three summary pages and reads text.
 // No click, no POST, no `TAPROW$N` (a detail action), no Payment, Direct
@@ -49,28 +44,31 @@ export const ACCOUNT_LINKS = Object.freeze({
 // The message element of the Financial Account pages (seen in the recon).
 export const ACCOUNT_MESSAGE = 'DERIVED_SSF_MSG_SSF_MSG_LONG';
 
-// Charges Due, summary view: GUESSED, not seen.
+// Charges Due, summary by due date: one row per date, with what is due on it.
+// The date is the text of the row's link; MiCampus names the business unit that
+// collects (PUCMM), not the concept, and does not say the term.
 export const CHARGE_FIELDS = Object.freeze({
-  dueOn: 'SSF_DUE_DT',
-  description: 'SSF_ITEM_DESCR',
-  term: 'SSF_ITEM_TERM',
-  amount: 'SSF_AMT_DUE',
-  currency: 'SSF_CURRENCY_CD',
+  dueOn: 'TAPROW',
+  unit: 'BUS_UNIT_TBL_SF_DESCR',
+  amount: 'DUE',
+  currency: 'SSF_DUE_CHRG_VW_CURRENCY_CD',
 });
 
-// Payment History: seen in the recon.
+// Payment History. `DESCR` is the business unit; what was paid is the link's text.
 export const PAYMENT_FIELDS = Object.freeze({
   postedOn: 'SSF_POSTED_DATE',
-  description: 'DESCR',
+  description: 'TAPROW',
   amount: 'PMT_AMT',
   currency: 'SSF_SS_POST_PAY_CURRENCY_CD',
 });
 
-// Account Balance: GUESSED, not seen.
+// Account Balance, "What I Owe": one row per term, and the total under them.
 export const BALANCE_FIELDS = Object.freeze({
-  amount: 'SSF_DER_ACBL_FL_SSF_ACCT_BAL',
-  currency: 'SSF_DER_ACBL_FL_CURRENCY_CD',
+  term: 'TAPROW',
+  due: 'DUE',
+  currency: 'SSF_SS_DERIVED_CURRENCY_CD',
 });
+export const BALANCE_TOTAL = 'TOTAL_DUE$0';
 
 // The portal's own "nothing here" text, in Spanish or English.
 const EMPTY_MESSAGE = /\b(no|sin|nothing|none|ning[uú]n|ninguna)\b/i;
@@ -102,12 +100,15 @@ export function extractFields({ fields = {}, singles = {}, message = null, conta
   const placeholders = [...document.querySelectorAll('[placeholder]')].map((el) => el.getAttribute('placeholder')).join(' ');
   const body = clean(document.body?.innerText ?? document.body?.textContent ?? '');
   const hint = `${placeholders} ${body.match(/\b(dd|mm|yyyy|aaaa)[/.-](dd|mm)[/.-](dd|mm|yyyy|aaaa|yy|aa)\b/i)?.[0] ?? ''}`;
+  // MiCampus writes dates in the language of its headings: month first in English.
+  const english = /\b(Due Date|Date Posted|Start Date)\b/i.test(body);
   return {
     rows,
     singles: single,
     message: messageEl ? clean(messageEl.textContent) : null,
     container: containerEl ? clean(containerEl.textContent) : null,
     dateHint: hint.trim() || null,
+    english,
   };
 }
 
@@ -157,17 +158,23 @@ function emptyOrError(raw, page, expected) {
   ]);
 }
 
-export function parseChargesDue(raw) {
+/** The order the page declares or proves; else the one of the language it is written in. */
+export function pageDateOrder(values, raw) {
+  return dateOrder(values, declaredDateOrder(raw.dateHint), raw.english ? 'MDY' : null);
+}
+
+/** `term` comes from Account Balance, when a single term owes everything. */
+export function parseChargesDue(raw, { term = null } = {}) {
   const page = 'Cargos pendientes';
   if (indexes(raw.rows).length === 0) {
     const { message } = emptyOrError(raw, page, [`${CHARGE_FIELDS.dueOn}$0`, `${CHARGE_FIELDS.amount}$0`]);
     return { charges: [], empty: true, emptyMessage: message };
   }
-  const rows = gridRows(raw, CHARGE_FIELDS, { page, optional: ['term'] });
-  const order = dateOrder(rows.map((row) => row.dueOn), declaredDateOrder(raw.dateHint));
+  const rows = gridRows(raw, CHARGE_FIELDS, { page });
+  const order = pageDateOrder(rows.map((row) => row.dueOn), raw);
   const charges = rows.map((row) => ({
-    description: row.description,
-    term: row.term,
+    description: `Pago a ${row.unit}`,
+    term,
     dueOn: toDayKey(row.dueOn, order),
     ...money(row, page),
   }));
@@ -181,7 +188,7 @@ export function parsePaymentHistory(raw) {
     return { payments: [] };
   }
   const rows = gridRows(raw, PAYMENT_FIELDS, { page });
-  const order = dateOrder(rows.map((row) => row.postedOn), declaredDateOrder(raw.dateHint));
+  const order = pageDateOrder(rows.map((row) => row.postedOn), raw);
   return {
     payments: rows.map((row) => ({ postedOn: toDayKey(row.postedOn, order), description: row.description, ...money(row, page) })),
   };
@@ -189,13 +196,19 @@ export function parsePaymentHistory(raw) {
 
 export function parseAccountBalance(raw) {
   const page = 'Balance de la cuenta';
-  const missing = Object.entries(BALANCE_FIELDS)
-    .filter(([name]) => !raw.singles?.[name])
-    .map(([, id]) => id);
-  if (missing.length) throw new PageShapeError(`${page}: la página no tiene el balance donde se esperaba`, missing);
-  const currency = currencyCode(raw.singles.currency);
-  if (!currency) throw new PageShapeError(`${page}: el balance no dice su moneda`, [BALANCE_FIELDS.currency]);
-  return { balance: { cents: parseAmount(raw.singles.amount), currency } };
+  if (indexes(raw.rows).length === 0) {
+    // Nothing owed: MiCampus says it in words and names no currency; the
+    // accounts of PUCMM are kept in pesos.
+    emptyOrError(raw, page, [`${BALANCE_FIELDS.term}$0`, BALANCE_TOTAL]);
+    return { balance: { cents: 0, currency: 'DOP' }, term: null };
+  }
+  const rows = gridRows(raw, BALANCE_FIELDS, { page });
+  if (!raw.singles?.total) throw new PageShapeError(`${page}: la página no tiene el total donde se esperaba`, [BALANCE_TOTAL]);
+  const currencies = new Set(rows.map((row) => money({ ...row, amount: row.due }, page).currency));
+  if (currencies.size > 1) throw new PageShapeError(`${page}: el total mezcla monedas`, [BALANCE_FIELDS.currency]);
+  const [currency] = currencies;
+  const owing = rows.filter((row) => parseAmount(row.due) !== 0);
+  return { balance: { cents: parseAmount(raw.singles.total), currency }, term: owing.length === 1 ? owing[0].term : null };
 }
 
 // ── Navigation: open and read, nothing else ───────────────────────────────
@@ -246,12 +259,21 @@ const rowsSelector = (fields) => Object.values(fields).map((prefix) => `[id^="${
 
 export async function fetchAccount(page, { userId, timeout } = {}) {
   try {
+    const balancePage = await openSummaryPage(page, ACCOUNT_URLS.balance, {
+      label: 'Balance de la cuenta',
+      ready: [`[id="${BALANCE_TOTAL}"]`, `[id="${ACCOUNT_MESSAGE}"]`],
+      timeout,
+    });
+    const { balance, term } = parseAccountBalance(
+      await balancePage.evaluate(extractFields, { fields: BALANCE_FIELDS, singles: { total: BALANCE_TOTAL }, message: ACCOUNT_MESSAGE })
+    );
+
     const charges = await openSummaryPage(page, ACCOUNT_URLS.chargesDue, {
       label: 'Cargos pendientes',
       ready: [...rowsSelector(CHARGE_FIELDS), `[id="${ACCOUNT_MESSAGE}"]`],
       timeout,
     });
-    const due = parseChargesDue(await charges.evaluate(extractFields, { fields: CHARGE_FIELDS, message: ACCOUNT_MESSAGE }));
+    const due = parseChargesDue(await charges.evaluate(extractFields, { fields: CHARGE_FIELDS, message: ACCOUNT_MESSAGE }), { term });
 
     const history = await openSummaryPage(page, ACCOUNT_URLS.paymentHistory, {
       label: 'Historial de pagos',
@@ -259,13 +281,6 @@ export async function fetchAccount(page, { userId, timeout } = {}) {
       timeout,
     });
     const { payments } = parsePaymentHistory(await history.evaluate(extractFields, { fields: PAYMENT_FIELDS, message: ACCOUNT_MESSAGE }));
-
-    const balancePage = await openSummaryPage(page, ACCOUNT_URLS.balance, {
-      label: 'Balance de la cuenta',
-      ready: Object.values(BALANCE_FIELDS).map((id) => `[id="${id}"]`),
-      timeout,
-    });
-    const { balance } = parseAccountBalance(await balancePage.evaluate(extractFields, { singles: BALANCE_FIELDS }));
 
     // Counts only: the amounts never reach the log.
     logSync({ userId, kind: 'account', status: 'ok', detail: `${due.charges.length} cargo(s), ${payments.length} pago(s)`, rows: due.charges.length + payments.length });

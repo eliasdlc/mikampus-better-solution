@@ -63,11 +63,9 @@ export function Tramites() {
               <Card title="Evaluación profesoral">
                 <p className="text-pv-ink m-0 text-lg leading-[26px] font-semibold">Todavía no leo tu evaluación profesoral.</p>
                 <p className="text-pv-body m-0 text-base leading-6">
-                  {truth === 'gated'
-                    ? 'Esta lectura se enciende después de una primera prueba en vivo. Hasta entonces no sé si tienes evaluaciones pendientes, y no lo supongo.'
-                    : page.sources.evaluations?.paused
-                      ? 'Aún no se ha guardado ninguna lectura.'
-                      : 'Aún no se ha guardado ninguna lectura. Se lee con la próxima sincronización.'}{' '}
+                  {page.sources.evaluations?.paused
+                    ? 'Aún no se ha guardado ninguna lectura.'
+                    : 'Aún no se ha guardado ninguna lectura. Se lee con la próxima sincronización.'}{' '}
                   Se llena en MiCampus.
                 </p>
                 <Key href={MICAMPUS_STUDENT_CENTER} className="self-start">
