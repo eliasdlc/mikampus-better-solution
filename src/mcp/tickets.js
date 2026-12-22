@@ -129,7 +129,11 @@ export function describe(payload) {
     case 'pva_submit_for_grading':
       return {
         summary: `Entregar "${payload.assignmentName}" en firme para que la califiquen.`,
-        effects: ['Cierra la entrega en la PVA', 'No se puede deshacer sin que el profesor la reabra'],
+        effects: [
+          'Cierra la entrega en la PVA',
+          'No se puede deshacer sin que el profesor la reabra',
+          'Si la tarea exige la declaración de autoría, no se envía: eso lo aceptas tú',
+        ],
         reversible: false,
       };
     case 'pva_forum_reply':
