@@ -270,7 +270,8 @@ el MCP no responde: es un cambio de "la base vive conmigo" a "la base vive allá
 
 ### Lo que puede leer
 
-Estas herramientas están siempre, y ninguna escribe. Todas devuelven el mismo
+Estas herramientas están siempre en la lista, y ninguna escribe. Cada una
+contesta solo si su área está permitida ([área por área](#lo-que-le-permites-área-por-área)). Todas devuelven el mismo
 sobre: `data`, `freshness` (qué tan viejo es lo que estás leyendo), `warnings` y
 `unknown` (lo que **no** se sabe y por qué). Ese último campo es lo que hace
 estructuralmente imposible que el agente rellene un hueco con un invento.
@@ -411,8 +412,11 @@ terminar, mikampus relee la plataforma y dice si el cambio quedó.
 | `micampus_remove_from_cart` | Quita una materia del carrito | MiCampus |
 | `micampus_enroll` | Inscribe **todo** el carrito; no se deshace | MiCampus |
 | `micampus_drop` | Da de baja una materia; puede dejar una W | MiCampus |
-| `micampus_schedule_enroll` | Deja programada la inscripción del carrito a una hora | MiCampus, a esa hora |
-| `micampus_watch` | Vigila el cupo; con `autoEnroll` inscribe sin volver a preguntar | MiCampus, solo con `autoEnroll` |
+| `micampus_watch` | Vigila el cupo y te avisa; nunca inscribe | Los ajustes de mikampus |
+
+Ningún agente inscribe por su cuenta: no hay inscripción programada ni
+automática por el MCP, y el carril de escritura la rechaza aunque se la pidan
+directo. Inscribir lo preparas con `micampus_enroll` y lo confirmas tú.
 
 **Elegir qué te avisa**
 
@@ -450,6 +454,47 @@ Ese push necesita las llaves VAPID (`MIKAMPUS_VAPID_PUBLIC` y
 del directorio desde el que arranque el proceso, que no tiene por qué ser el
 repo: si tu cliente no las hereda, pasáselas con `-e` al agregarlo. El carril de
 lectura no las necesita para nada.
+
+### Lo que le permites, área por área
+
+Encima de los tokens y los carriles, tú decides qué puede hacer cada agente, por
+área y por conexión: `laptop` es el cliente por stdio en esta máquina y
+`connector` es el conector por HTTP. Cada herramienta pertenece a una sola área.
+Una herramienta sin permiso sigue en la lista, pero su llamada vuelve con un
+error que nombra el área y te dice dónde darla. Se revisa en **cada** llamada,
+así que quitar un permiso rige desde la llamada siguiente.
+
+| Área | Clave | Qué cubre | Vence |
+| --- | --- | --- | --- |
+| Horario y clases | `schedule` | Horario, lo que viene, el ciclo de fechas | No |
+| Tareas y notas | `tasks_grades` | La PVA entera y tus notas oficiales | No |
+| Correo y Teams | `mail_teams` | Todavía ninguna herramienta | No |
+| Pénsum e inscripción | `curriculum_enrollment` | Pénsum, secciones, carrito, holds | No |
+| Pagos | `payments` | Todavía ninguna herramienta | No |
+| Borradores de correo | `mail_drafts` | Todavía ninguna herramienta | A los 7 días |
+| Recordatorios | `calendar_reminders` | Qué avisos de la PVA te llegan al teléfono | A los 7 días |
+| Tarjetas de Hoy | `panel_cards` | Todavía ninguna herramienta | A los 7 días |
+| Escribir en la PVA | `pva_write` | Entregas, foros, mensajes, avisos leídos | A los 7 días |
+| Escribir en MiCampus | `micampus_write` | Carrito, inscribir, dar de baja, vigía, carril de acción | A los 7 días |
+
+Al actualizar, mikampus conserva lo que ya funcionaba: las áreas de lectura
+quedan permitidas para las dos conexiones, menos Pagos. Ninguna de escritura
+queda encendida, aunque la conexión tenga el token de escritura: la das tú. El
+permiso nunca reemplaza el token, el preview ni el `confirmToken`; los suma.
+Vencido, quitado, ausente o ilegible es un no.
+
+Solo tú das y quitas permisos: en la app, en Ajustes, Agentes de IA, o con el
+CLI, que es el camino en un equipo sin navegador. Ninguna herramienta del MCP ni
+el token del agente llega a esas rutas.
+
+```bash
+mikampus permisos                                  # qué tiene cada conexión
+mikampus permisos dar connector pva_write          # 7 días
+mikampus permisos quitar connector pva_write       # desde la próxima llamada
+```
+
+El detalle, con la lista de herramientas de cada área, está en
+[docs/permisos-de-agentes.md](docs/permisos-de-agentes.md).
 
 ## Garantías y límites operativos
 

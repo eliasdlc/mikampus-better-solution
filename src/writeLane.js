@@ -682,78 +682,34 @@ export const ACTIONS = {
     },
   },
 
-  micampus_schedule_enroll: {
-    title: 'Programar la inscripción a una hora',
-    schema: z.object({ atISO: z.string().nullable() }),
-    prepare(ctx, args) {
-      const current = scheduler.getState(ctx.userId).schedule;
-      const blockers = args.atISO ? mutationBlockers() : [];
-      if (args.atISO) {
-        const at = new Date(args.atISO).getTime();
-        if (Number.isNaN(at) || at <= Date.now()) blockers.push('La hora tiene que ser futura y válida (ISO con zona, ej. 2027-01-08T08:30:00-04:00).');
-      }
-      const cart = readCart(ctx.userId);
-      return {
-        blockers,
-        warnings: args.atISO && cart.rows.length === 0 ? ['El carrito local está vacío hoy: si sigue así a esa hora, el disparo no inscribe nada.'] : [],
-        reversible: 'yes',
-        undo: 'Se cancela llamando esta misma herramienta con atISO: null antes de la hora. Lo que se inscriba a esa hora ya no se deshace.',
-        preview: {
-          destino: 'mikampus, disparo programado',
-          antes: current?.atISO ?? null,
-          despues: args.atISO ? new Date(args.atISO).toISOString() : null,
-          efecto: args.atISO
-            ? 'A esa hora mikampus inscribe TODO lo que haya en el carrito en ese momento (hoy hay estas materias), sin volver a preguntar.'
-            : 'Cancela el disparo programado.',
-          carritoHoy: cart.rows.map((row) => `${row.courseCode} ${row.section ?? ''} (${row.classNbr})`.trim()),
-        },
-        bind: { antes: current?.atISO ?? null },
-      };
-    },
-    async execute(ctx, args) {
-      if (args.atISO) scheduler.scheduleFixedTime(ctx.userId, args.atISO);
-      else scheduler.cancelSchedule(ctx.userId);
-      return { ok: true, portalResponse: args.atISO ? `programada para ${new Date(args.atISO).toISOString()}` : 'disparo cancelado', detail: {} };
-    },
-    async verify(ctx, args) {
-      const schedule = scheduler.getState(ctx.userId).schedule;
-      const ok = args.atISO ? schedule?.atISO === new Date(args.atISO).toISOString() : !schedule;
-      return { verified: ok, state: schedule, note: 'Estado del disparo leído del agente (no es una escritura en el portal).' };
-    },
-  },
-
+  // Un agente no inscribe por su cuenta (AGENT_REFUSED abajo): el vigía solo
+  // avisa. Inscribir es micampus_enroll, con su preview y el sí del estudiante.
   micampus_watch: {
-    title: 'Vigilar cupo (y opcionalmente inscribir solo)',
-    schema: z.object({
-      enabled: z.boolean(),
-      autoEnroll: z.boolean().default(false),
-      appointmentAt: z.string().nullable().default(null),
-      scope: z.enum(['seats', 'groups', 'both']).default('both'),
-    }),
+    title: 'Vigilar cupo y avisar',
+    schema: z
+      .object({
+        enabled: z.boolean(),
+        scope: z.enum(['seats', 'groups', 'both']).default('both'),
+      })
+      .strict(),
     prepare(ctx, args) {
       const state = scheduler.getState(ctx.userId);
       return {
-        blockers: args.enabled && args.autoEnroll ? mutationBlockers() : [],
+        blockers: [],
         reversible: 'yes',
-        undo: 'Se apaga con enabled: false. Si autoEnroll inscribió algo mientras estuvo encendido, eso ya no se deshace.',
+        undo: 'Se apaga con enabled: false.',
         preview: {
           destino: 'mikampus, vigía de cupo',
-          antes: state.watcher ? { status: state.watcher.status, autoEnroll: state.watcher.autoEnroll, scope: state.watcher.scope } : null,
-          despues: args.enabled ? { autoEnroll: args.autoEnroll, scope: args.scope, appointmentAt: args.appointmentAt } : 'apagado',
-          efecto: !args.enabled
-            ? 'Apaga el vigía.'
-            : args.autoEnroll
-              ? 'Revisa el cupo de lo que está en el carrito y, cuando haya, INSCRIBE solo, sin volver a preguntar.'
-              : 'Revisa el cupo y avisa. No inscribe nada.',
+          antes: state.watcher ? { status: state.watcher.status, scope: state.watcher.scope } : null,
+          despues: args.enabled ? { scope: args.scope } : 'apagado',
+          efecto: args.enabled ? 'Revisa el cupo y avisa. No inscribe nada.' : 'Apaga el vigía.',
         },
         bind: { antes: state.watcher?.status ?? null },
       };
     },
     async execute(ctx, args) {
       if (args.enabled) {
-        const appointment = args.appointmentAt ? new Date(args.appointmentAt) : null;
-        if (appointment && Number.isNaN(appointment.getTime())) throw laneError('appointmentAt no es una fecha válida');
-        scheduler.startWatcher(ctx.userId, { autoEnroll: args.autoEnroll, appointmentAt: appointment?.toISOString() ?? null, scope: args.scope });
+        scheduler.startWatcher(ctx.userId, { autoEnroll: false, appointmentAt: null, scope: args.scope });
       } else {
         scheduler.stopWatcher(ctx.userId);
       }
@@ -810,7 +766,24 @@ export const ACTION_KINDS = Object.keys(ACTIONS);
 
 // ── prepare y execute ──────────────────────────────────────────────────────
 
+// Lo que un agente nunca pide por este carril, aunque llame directo con el
+// token del agente: que mikampus inscriba solo, a una hora o al aparecer cupo.
+// Inscribir lo confirma el estudiante, uno por uno, con micampus_enroll.
+const AGENT_NO_AUTO_ENROLL =
+  'Un agente no inscribe por su cuenta: ni a una hora programada ni al aparecer cupo. Prepara la inscripción con micampus_enroll y el estudiante la confirma.';
+export const AGENT_REFUSED_KINDS = ['micampus_schedule_enroll'];
+const AGENT_REFUSED_INPUTS = { micampus_watch: ['autoEnroll', 'appointmentAt'] };
+
+function refuseForAgents(kind, args) {
+  if (AGENT_REFUSED_KINDS.includes(kind)) throw laneError(AGENT_NO_AUTO_ENROLL, 403);
+  const refused = AGENT_REFUSED_INPUTS[kind] ?? [];
+  if (args && typeof args === 'object' && refused.some((key) => Object.hasOwn(args, key))) {
+    throw laneError(AGENT_NO_AUTO_ENROLL, 403);
+  }
+}
+
 function parseArgs(kind, args) {
+  refuseForAgents(kind, args);
   const action = ACTIONS[kind];
   if (!action) throw laneError(`Acción desconocida: ${kind}`, 404);
   const parsed = action.schema.safeParse(args ?? {});

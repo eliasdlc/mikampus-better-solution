@@ -798,6 +798,9 @@ const PERSONAL_TABLES = [
   // The account and the professor evaluation of MiCampus: the amounts are the
   // most private rows of the app.
   'account_charges', 'account_payments', 'account_balance', 'professor_evaluations',
+  // What each AI agent may do. A new account starts with no grant at all: an
+  // agent the previous person allowed is refused until the new one decides.
+  'agent_grant',
 ];
 // Los `kind` de sync_log de esos mismos datos: hay que borrarlos también, o el
 // StalenessTag seguiría diciendo "actualizado hace 2h" sobre tablas ya vacías.
