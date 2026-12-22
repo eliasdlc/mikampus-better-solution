@@ -3,6 +3,7 @@ import {
   AREAS,
   CONNECTIONS,
   CONNECTION_LABELS,
+  decideCall,
   expiryFor,
   isAreaKey,
   isConnection,
@@ -31,6 +32,18 @@ function validate(connection, area) {
 
 function rowsOf(userId) {
   return db.prepare('SELECT connection, area, granted_at, expires_at FROM agent_grant WHERE user_id = ?').all(userId);
+}
+
+/**
+ * Judges a call that reached the agent through the write lane
+ * (src/writeLane.js), with the same rule as the MCP gate.
+ */
+export function checkLaneCall(userId, { connection, name, args = {}, now = Date.now() }) {
+  const readGrant = (from, area) =>
+    db
+      .prepare('SELECT connection, area, granted_at, expires_at FROM agent_grant WHERE user_id = ? AND connection = ? AND area = ?')
+      .get(userId, from, area);
+  return decideCall({ connection, name, args, now, readGrant });
 }
 
 /** Every area for every connection, with its tools and whether it is granted now. */

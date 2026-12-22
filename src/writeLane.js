@@ -41,6 +41,8 @@ import {
   refetchNotificationReads,
 } from './moodle/messages.js';
 import { ALERT_KINDS, alertPrefs, setAlertPrefs } from './moodle/alerts.js';
+import { checkLaneCall } from './permissions.js';
+import { CONNECTION_HEADER, own } from './shared/permissions.ts';
 
 // El carril de ESCRITURA que usa el MCP, dentro del agente.
 //
@@ -126,6 +128,16 @@ export function consumeToken(token, kind, digest, { now = Date.now() } = {}) {
       409
     );
   }
+}
+
+// The student's grants, judged here too: the agent token opens this lane, and
+// it does not say what the student allowed. `name` is the MCP tool of the call.
+function assertGranted(req, name, args) {
+  const verdict = checkLaneCall(req.lane.userId, { connection: req.headers[CONNECTION_HEADER], name, args });
+  if (verdict.allowed) return;
+  // A refused execute burns its token: granting again needs a new preview.
+  tokens.delete(sha256(String(req.body?.confirmToken ?? '')));
+  throw laneError(verdict.message, 403);
 }
 
 function laneError(message, status = 400, extra = {}) {
@@ -776,16 +788,21 @@ const AGENT_REFUSED_INPUTS = { micampus_watch: ['autoEnroll', 'appointmentAt'] }
 
 function refuseForAgents(kind, args) {
   if (AGENT_REFUSED_KINDS.includes(kind)) throw laneError(AGENT_NO_AUTO_ENROLL, 403);
-  const refused = AGENT_REFUSED_INPUTS[kind] ?? [];
+  const refused = own(AGENT_REFUSED_INPUTS, kind) ?? [];
   if (args && typeof args === 'object' && refused.some((key) => Object.hasOwn(args, key))) {
     throw laneError(AGENT_NO_AUTO_ENROLL, 403);
   }
 }
 
-function parseArgs(kind, args) {
+function actionOf(kind, args) {
   refuseForAgents(kind, args);
-  const action = ACTIONS[kind];
+  const action = own(ACTIONS, kind);
   if (!action) throw laneError(`Acción desconocida: ${kind}`, 404);
+  return action;
+}
+
+function parseArgs(kind, args) {
+  const action = actionOf(kind, args);
   const parsed = action.schema.safeParse(args ?? {});
   if (!parsed.success) throw laneError(`Argumentos inválidos: ${parsed.error.issues.map((issue) => `${issue.path.join('.') || '(raíz)'} ${issue.message}`).join('; ')}`);
   return { action, args: parsed.data };
@@ -924,8 +941,9 @@ export function laneGuard(req, res, next) {
   next();
 }
 
-function reply(res, promise) {
-  promise
+function reply(res, run) {
+  Promise.resolve()
+    .then(run)
     .then((body) => res.json(body))
     .catch((err) => res.status(err.status ?? 500).json({ error: err.message, blockers: err.blockers ?? null, code: err.code ?? null }));
 }
@@ -944,26 +962,40 @@ export function createWriteLaneRouter() {
   router.post('/sync', (req, res) => {
     const parsed = syncSchema.safeParse(req.body ?? {});
     if (!parsed.success) return res.status(400).json({ error: parsed.error.message });
-    reply(res, syncNow(req.lane, parsed.data));
+    reply(res, () => {
+      assertGranted(req, 'sync_now', parsed.data);
+      return syncNow(req.lane, parsed.data);
+    });
   });
 
-  router.post('/prepare', (req, res) => reply(res, prepareAction(req.lane, String(req.body?.kind ?? ''), req.body?.args)));
+  router.post('/prepare', (req, res) =>
+    reply(res, () => {
+      const kind = String(req.body?.kind ?? '');
+      actionOf(kind, req.body?.args);
+      assertGranted(req, kind);
+      return prepareAction(req.lane, kind, req.body?.args);
+    })
+  );
 
   router.post('/execute', (req, res) =>
-    reply(res, executeAction(req.lane, String(req.body?.kind ?? ''), req.body?.args, req.body?.confirmToken))
+    reply(res, () => {
+      const kind = String(req.body?.kind ?? '');
+      actionOf(kind, req.body?.args);
+      assertGranted(req, kind);
+      return executeAction(req.lane, kind, req.body?.args, req.body?.confirmToken);
+    })
   );
 
   // Lectura en vivo, sin efecto: las discusiones de un foro para saber a qué
   // postId responder.
   router.post('/foro/discusiones', (req, res) => {
     const forumId = Number(req.body?.forumId);
-    reply(
-      res,
-      listDiscussions(req.lane.userId, forumId).then((data) => {
-        if (!data) throw laneError('Ese foro no está en el aula sincronizada', 404);
-        return data;
-      })
-    );
+    reply(res, async () => {
+      assertGranted(req, 'get_pva_discussions');
+      const data = await listDiscussions(req.lane.userId, forumId);
+      if (!data) throw laneError('Ese foro no está en el aula sincronizada', 404);
+      return data;
+    });
   });
 
   router.use((req, res) => res.status(404).json({ error: 'no existe en el carril de escritura' }));

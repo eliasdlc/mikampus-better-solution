@@ -28,7 +28,22 @@ README, "Lo que le permites, área por área".
   asks for the code on the phone.
 - A refused tool stays listed. Its call returns a tool error in Spanish that
   names the area and says the student grants it in Ajustes, Agentes de IA, or
-  with `mikampus permisos`.
+  with `mikampus permisos`. When the grants cannot be read because this
+  database is not updated yet, it says to open mikampus once instead.
+- Tools answer with pieces of several areas. Each piece follows the grant of
+  its own area (`src/mcp/scope.js`): what is not granted is left out, and one
+  `sin_permiso` note in `unknown` says so.
+- The write lane inside the agent (`src/writeLane.js`) judges the call again,
+  with the same rule. The MCP names its connection in the
+  `x-mikampus-connection` header; a call without a known one is refused. A
+  refusal at `/execute` voids its `confirmToken`.
+
+Two limits, known and accepted:
+
+- Whoever holds the agent token can say it is `laptop`. It gets what the
+  student granted to `laptop` and nothing else.
+- The 7 days use the clock of the machine. Moving it back after a grant
+  stretches them.
 
 ## Where it lives
 
@@ -38,10 +53,12 @@ README, "Lo que le permites, área por área".
 | The table `agent_grant` and its seed (migration 22) | `src/migrations.js`, `createAgentGrantTable` |
 | The gate, the one place every call is checked | `src/mcp/permissions.js`, `checkToolCall` |
 | Where the gate wraps every handler of the three lanes | `src/mcp/server.js`, `gated` |
+| Which pieces of an answer go out | `src/mcp/scope.js`, `withinScope` |
+| The same check inside the write lane | `src/writeLane.js`, `assertGranted` |
 | Listing, granting and revoking (the student's side) | `src/permissions.js` |
 | Web API behind the session and CSRF guard | `src/permissionsApi.js`, mounted at `/api/agentes/permisos` |
 | CLI | `mikampus permisos` in `src/cli.js` |
-| Tests | `scripts/test-permissions.mjs`, `scripts/test-mcp-write.mjs` |
+| Tests | `scripts/test-permissions.mjs`, `scripts/test-permissions-pieces.mjs`, `scripts/test-permissions-lanes.mjs`, `scripts/test-mcp-write.mjs` |
 
 ### Web API
 
@@ -92,8 +109,10 @@ datos" remove every grant.
   reads or lists the grants, and the MCP process only reads the table through
   its read-only connection.
 - No MCP tool and no agent token reaches `/api/agentes/permisos`. The action
-  lane, which opens its own short web session, refuses that route by name
-  (`assertAgentRoute` in `src/mcp/actions.js`).
+  lane, which opens its own short web session, only sends the routes it uses
+  (the allowlist of `assertAgentRoute` in `src/mcp/actions.js`).
+- A name that comes from an agent (a tool, a source, a ticket kind) is looked
+  up with `own()`: `__proto__` or `constructor` is an unknown name.
 - No agent enrolls by itself. `micampus_schedule_enroll` is gone from the MCP,
   `micampus_watch` only notifies, and `src/writeLane.js` refuses the scheduled
   enrollment and the `autoEnroll` and `appointmentAt` inputs with 403, also

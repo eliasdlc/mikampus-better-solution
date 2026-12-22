@@ -82,16 +82,21 @@ async function withLocalSession(run) {
   }
 }
 
-// This lane opens a short web session of its own, so the permission routes are
-// shut here by name: an agent never grants itself anything.
+// This lane opens a short web session of its own, which could reach the whole
+// API of the app. Only the routes `execute` uses go out, so an agent never
+// touches its own grants, its record or anything else the student does.
+const AGENT_ROUTES = new Set([...Object.values(SYNC_ROUTES), '/api/search/add', '/api/enroll', '/api/my-schedule/drop', '/api/pva/foro/responder']);
+const SUBMISSION_ROUTE = /^\/api\/pva\/tarea\/\d+\/(guardar|entregar)(?![\s\S])/;
+
 export function assertAgentRoute(route) {
-  if (/^\/api\/agentes(\/|$)/.test(route)) throw new Error('Un agente no toca sus permisos: solo el estudiante los cambia.');
+  if (AGENT_ROUTES.has(route) || SUBMISSION_ROUTE.test(route)) return;
+  throw new Error('Un agente no llega a esa parte de mikampus: solo el estudiante la usa. No se ejecutó nada.');
 }
 
-async function callAgent(base, route, body, credentials) {
+export async function callAgent(base, route, body, credentials, fetchImpl = fetch) {
   assertAgentRoute(route);
   const host = new URL(base).host;
-  const response = await fetch(`${base}${route}`, {
+  const response = await fetchImpl(`${base}${route}`, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
@@ -122,7 +127,7 @@ async function execute(payload) {
       case 'sync': {
         const done = [];
         for (const dataset of payload.datasets) {
-          const route = SYNC_ROUTES[dataset];
+          const route = own(SYNC_ROUTES, dataset);
           if (!route) throw new Error(`El agente no expone una sincronización para ${dataset}`);
           await callAgent(base, route, {}, credentials);
           done.push(dataset);

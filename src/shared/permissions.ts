@@ -247,19 +247,127 @@ export function judgeGrant(row: GrantRow | null | undefined, key: AreaKey, conne
   return { granted: true, expiresAt };
 }
 
+// ── One call ────────────────────────────────────────────────────────────────
+
+// Which connection is calling. The MCP sends it to the write lane of the agent
+// (src/writeLane.js), which judges the call again on its own.
+export const CONNECTION_HEADER = 'x-mikampus-connection';
+
+// Why a call did not run.
+//   missing      the student never granted the area, or took it back.
+//   expired      a writing grant passed its 7 days.
+//   unreadable   there is a grant and it makes no sense.
+//   unavailable  the grants cannot be read: this database is not updated yet.
+//   no_area      the tool, source or ticket kind has no area.
+//   no_connection  the caller does not say which connection it is.
+export type RefusalReason = 'missing' | 'expired' | 'unreadable' | 'unavailable' | 'no_area' | 'no_connection';
+
 // The tool error an agent gets when a call is refused. Spanish, names the area
 // and says who grants it and where.
-export function refusalMessage(key: string, connection: Connection | null, reason: 'missing' | 'expired' | 'unreadable' | 'no_area'): string {
-  const where = connection
-    ? `en Ajustes, Agentes de IA, o con \`mikampus permisos dar ${connection} ${key}\``
-    : 'en Ajustes, Agentes de IA, o con `mikampus permisos`';
+export function refusalMessage(key: string, connection: Connection, reason: Exclude<RefusalReason, 'no_connection'>): string {
   if (reason === 'no_area') {
     return `Esta herramienta no tiene un área de permisos (${key}), así que no se ejecutó. Ningún agente puede usarla hasta que mikampus le asigne una.`;
   }
+  if (reason === 'unavailable') {
+    return 'mikampus todavía no ha terminado de actualizarse, así que no puede leer los permisos y no se ejecutó nada. Abre mikampus una vez en esta computadora y vuelve a intentarlo.';
+  }
   const label = isAreaKey(key) ? areaOf(key).label : key;
-  const what =
-    reason === 'expired'
-      ? `El permiso de este agente para “${label}” (${key}) venció.`
-      : `Este agente no tiene permiso para “${label}” (${key}).`;
-  return `${what} No se ejecutó nada. Solo el estudiante lo da, ${where}.`;
+  const what = {
+    missing: `Este agente no tiene permiso para “${label}” (${key}).`,
+    expired: `El permiso de este agente para “${label}” (${key}) venció.`,
+    unreadable: `El permiso guardado de este agente para “${label}” (${key}) no se puede leer, así que hay que darlo de nuevo.`,
+  }[reason];
+  return `${what} No se ejecutó nada. Solo el estudiante lo da, en Ajustes, Agentes de IA, o con \`mikampus permisos dar ${connection} ${key}\`.`;
+}
+
+const NO_CONNECTION = 'Esta conexión de mikampus no dice si es la de la laptop o la del conector, así que no se ejecutó nada.';
+
+// A call whose arguments cannot be placed in an area, with the reason to give.
+class UnplacedCall extends Error {}
+
+type CallArgs = { datasets?: unknown; catalog?: unknown; payload?: { kind?: unknown } | null; ticketId?: unknown };
+export type CallLookups = { ticketKind?: (ticketId: unknown) => string | null };
+
+/**
+ * The areas one call needs. Its tool's area, plus what its arguments reach:
+ * the sources sync_now refreshes, the ticket kind of the action lane. Returns
+ * null when the call cannot be placed in an area, which decideCall refuses.
+ */
+export function areasForCall(name: string, args: CallArgs = {}, { ticketKind = () => null }: CallLookups = {}): AreaKey[] | null {
+  const home = own(TOOL_AREAS, name);
+  if (!home) return null;
+  if (name === 'sync_now') {
+    const areas = new Set<AreaKey>([home]);
+    for (const key of Array.isArray(args.datasets) ? args.datasets : []) {
+      const area = own(SYNC_SOURCE_AREAS, key);
+      if (!area) {
+        throw new UnplacedCall(
+          `La fuente ${String(key)} no existe o no tiene un área de permisos, así que no se ejecutó nada. Las que hay: ${Object.keys(SYNC_SOURCE_AREAS).join(', ')}.`
+        );
+      }
+      areas.add(area);
+    }
+    if (Array.isArray(args.catalog) && args.catalog.length) areas.add(CATALOG_AREA);
+    return [...areas];
+  }
+  if (name === 'propose_action') {
+    const area = own(ACTION_KIND_AREAS, args.payload?.kind);
+    return area ? [area] : null;
+  }
+  if (name === 'confirm_action' || name === 'cancel_action') {
+    const kind = ticketKind(args.ticketId);
+    // A ticket that does not exist is not this gate's to judge: the lane
+    // answers it. Without a kind, the tool's own area decides.
+    if (kind == null) return [home];
+    const area = own(ACTION_KIND_AREAS, kind);
+    return area ? [area] : null;
+  }
+  return [home];
+}
+
+export type CallVerdict =
+  | { allowed: true; areas: AreaKey[] }
+  | { allowed: false; area: AreaKey | null; reason: RefusalReason; message: string };
+
+/**
+ * Judges one call against the grants, for the MCP gate and for the write lane:
+ * the two read the table with their own connection and share this rule. Fails
+ * closed: an unknown connection, a tool or source with no area, a missing,
+ * expired or unreadable grant, or a table that cannot be read is a refusal.
+ */
+export function decideCall({
+  connection,
+  name,
+  args,
+  now,
+  lookups,
+  readGrant,
+}: {
+  connection: unknown;
+  name: string;
+  args?: CallArgs | null;
+  now: number;
+  lookups?: CallLookups;
+  readGrant: (connection: Connection, area: AreaKey) => GrantRow | null | undefined;
+}): CallVerdict {
+  if (!isConnection(connection)) return { allowed: false, area: null, reason: 'no_connection', message: NO_CONNECTION };
+  let areas: AreaKey[] | null;
+  try {
+    areas = areasForCall(name, args ?? {}, lookups);
+  } catch (error) {
+    if (!(error instanceof UnplacedCall)) throw error;
+    return { allowed: false, area: null, reason: 'no_area', message: error.message };
+  }
+  if (!areas) return { allowed: false, area: null, reason: 'no_area', message: refusalMessage(name, connection, 'no_area') };
+  for (const area of areas) {
+    let row: GrantRow | null | undefined;
+    try {
+      row = readGrant(connection, area);
+    } catch {
+      return { allowed: false, area, reason: 'unavailable', message: refusalMessage(area, connection, 'unavailable') };
+    }
+    const judged = judgeGrant(row, area, connection, now);
+    if (!judged.granted) return { allowed: false, area, reason: judged.reason, message: refusalMessage(area, connection, judged.reason) };
+  }
+  return { allowed: true, areas };
 }

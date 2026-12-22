@@ -326,10 +326,11 @@ try {
     const watch = writeTools.find((tool) => tool.name === 'micampus_watch');
     assert.ok(watch, 'the seat watch that only notifies stays');
     assert.deepEqual(Object.keys(watch.inputSchema.properties).sort(), ['confirmToken', 'dryRun', 'enabled', 'scope']);
+    grantPermission(USER, 'connector', 'micampus_write');
     const direct = (kind, args) =>
       fetch(`http://127.0.0.1:${lanePort}/api/agente/prepare`, {
         method: 'POST',
-        headers: { ...agentHeader, 'content-type': 'application/json' },
+        headers: { ...agentHeader, 'content-type': 'application/json', 'x-mikampus-connection': 'connector' },
         body: JSON.stringify({ kind, args }),
       });
     for (const [kind, args] of [
