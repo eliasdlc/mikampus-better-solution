@@ -8,7 +8,7 @@ import { EmptyState, OfflineState } from '../ui/States.tsx';
 import { fetchTramites } from '../tramites/api.ts';
 import { DoneFold, EvaluationCard, HoldCard, UnknownEvaluationCard } from '../tramites/Cards.tsx';
 import { HoldsCard } from '../tramites/HoldsCard.tsx';
-import { MICAMPUS_STUDENT_CENTER, evaluationsTruth, holdsOf, isAllClear, readWhen, summaryLine } from '../tramites/rules.ts';
+import { MICAMPUS_STUDENT_CENTER, evaluationsTruth, holdsOf, isAllClear, readAtWords, summaryLine } from '../tramites/rules.ts';
 
 // Trámites (`/tramites`): what the university asks of me that is not studying.
 // Only what is pending, by date, with what MiCampus says about it, and what is
@@ -44,7 +44,7 @@ export function Tramites() {
     <>
       <PageHeader title="Trámites" back={{ to: '/hoy' }} hint={hint} />
       <div className="flex flex-col gap-4">
-        {query.isError && <OfflineState readAt={readWhen(page.sources.evaluations ?? page.sources.holds, now) ?? undefined} action={retry} />}
+        {query.isError && <OfflineState readAt={readAtWords(page.sources.evaluations ?? page.sources.holds, now)} action={retry} />}
         <div className="grid items-start gap-4 min-[1100px]:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
           <div className="flex flex-col gap-4">
             {page.pending.map((item, index) =>
@@ -72,7 +72,11 @@ export function Tramites() {
               </Card>
             )}
             {isAllClear(page) && (
-              <EmptyState title="No le debes ningún trámite a la universidad" next="Leí tus retenciones y tu evaluación profesoral: no hay nada pendiente." />
+              <EmptyState
+                title="No le debes ningún trámite a la universidad"
+                next="Leí tus retenciones y tu evaluación profesoral: no hay nada pendiente. Si MiCampus pone algo nuevo, sale aquí."
+                action={<SecondaryKey to="/inscripcion">Preparar tu inscripción</SecondaryKey>}
+              />
             )}
           </div>
           <div className="flex flex-col gap-4">

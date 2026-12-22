@@ -107,6 +107,11 @@ export function readWhen(source: SourceRead, now: Date): string | null {
   return `${at.toDateString() === now.toDateString() ? 'hoy' : shortDate(at)}, ${time(at)}`;
 }
 
+/** `readWhen` for a sentence the state blocks of ui/States finish themselves: no second period after "p. m.". */
+export function readAtWords(source: SourceRead, now: Date): string | undefined {
+  return readWhen(source, now)?.replace(/\.$/, '');
+}
+
 /** The id a hold carries in its path: `hold:2` is `/tramites/retencion/2`, whatever its place in the list. */
 export function holdPathId(hold: { id: string }): string {
   return hold.id.replace(/^hold:/, '');

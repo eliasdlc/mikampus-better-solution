@@ -49,9 +49,10 @@ export function dueWords(row: Pick<DueRow, 'daysLeft' | 'dueOn'>): string {
 /**
  * The installments of one cycle as a bar: `of` segments, the ones before the
  * first charge still owed filled. Only when every charge is an installment of
- * the same plan and they are consecutive; anything else has no bar rather than
- * a guessed one. Charges Due lists only what is owed, so a paid installment is
- * the one that is no longer on it.
+ * the same plan, consecutive and reaching the last one; anything else has no bar
+ * rather than a guessed one. Charges Due lists only what is owed, so a paid
+ * installment is an earlier one that is no longer on it. A missing later one
+ * could be paid or not billed yet.
  */
 export function installmentBar(rows: readonly DueRow[]): { total: number; paid: number; left: number } | null {
   if (rows.length === 0 || rows.some((row) => row.installment === null)) return null;
@@ -60,6 +61,7 @@ export function installmentBar(rows: readonly DueRow[]): { total: number; paid: 
   const total = rows[0].installment!.of;
   const numbers = rows.map((row) => row.installment!.n).sort((a, b) => a - b);
   if (numbers.some((n, index) => index > 0 && n !== numbers[index - 1] + 1)) return null;
+  if (numbers[numbers.length - 1] !== total) return null;
   return { total, paid: numbers[0] - 1, left: numbers.length };
 }
 
@@ -83,6 +85,16 @@ export function readWhen(source: SourceRead, now: Date): string | null {
   return `${at.toDateString() === now.toDateString() ? 'hoy' : shortDate(at)}, ${time(at)}`;
 }
 
+/**
+ * The same, for a sentence the state blocks of ui/States finish themselves
+ * ("Lo que ves es de hoy, 1:48 p. m."): without the period of "p. m.", so the
+ * sentence does not end in two.
+ */
+export function readAtWords(source: SourceRead, now: Date): string | undefined {
+  return readWhen(source, now)?.replace(/\.$/, '');
+}
+
+/** `leído hoy, 1:48 p. m., de MiCampus`. */
 export function readLine(source: SourceRead, now: Date): string {
   const when = readWhen(source, now);
   return when ? `leído ${when}, de MiCampus` : 'Todavía no se ha leído de MiCampus';

@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { fetchDinero } from '../dinero/api.ts';
 import { EstimateCard, HistoryCard, OwedCard } from '../dinero/Cards.tsx';
-import { dineroState, readLine, readWhen } from '../dinero/rules.ts';
+import { dineroState, readAtWords, readLine } from '../dinero/rules.ts';
 import { SecondaryKey } from '../ui/Keys.tsx';
 import { PageHeader } from '../ui/PageHeader.tsx';
 import { Skeleton } from '../ui/Skeleton.tsx';
@@ -23,7 +23,7 @@ export function Dinero() {
   const page = query.data ?? null;
   const now = new Date();
   const state = page ? dineroState(page) : null;
-  const when = page ? readWhen(page.source, now) ?? undefined : undefined;
+  const when = page ? readAtWords(page.source, now) : undefined;
 
   return (
     <>
@@ -40,7 +40,7 @@ export function Dinero() {
               <PartialFailure
                 source="tu cuenta de MiCampus"
                 readAt={when}
-                detail="Lo que ves es lo último que pude leer; puede haber cambiado."
+                detail="Es lo último que pude leer; puede haber cambiado."
               />
             )}
             <div className="grid items-start gap-4 min-[1100px]:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">

@@ -16,6 +16,7 @@ import {
   holdPathId,
   holdsTruth,
   isAllClear,
+  readAtWords,
   readWhen,
   summaryLine,
 } from '../web/src/panel/tramites/rules.ts';
@@ -96,5 +97,6 @@ assert.equal(doneWords('2027-01-18T10:00:00-04:00'), 'Hecha el lun 18 ene.');
 assert.match(doneWords(null), /no sé desde cuándo/);
 assert.match(readWhen(source('ok'), new Date(2027, 0, 19, 14, 0)), /^hoy, \d{1,2}:48 [ap]\. m\.$/);
 assert.equal(readWhen(source('never_synced', null), new Date()), null);
+assert.match(readAtWords(source('ok'), new Date(2027, 0, 19, 14, 0)), /^hoy, \d{1,2}:48 [ap]\. m$/, 'sin el punto de "p. m.": la frase la cierra el bloque de estado');
 
 console.log('✓ panel: Trámites, sus tres verdades sobre las retenciones y cuándo puede decir que no hay nada');

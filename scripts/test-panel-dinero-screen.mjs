@@ -12,6 +12,7 @@ import {
   isOverdue,
   missingWords,
   orderDue,
+  readAtWords,
   readLine,
   recentPayments,
   splitMoney,
@@ -57,7 +58,8 @@ assert.deepEqual(
 
 // ── The installment bar: only when it is known, never guessed ──────────────
 assert.deepEqual(installmentBar([row('Cuota 2 de 3', '2027-01-22', 3, 2, 3), row('Cuota 3 de 3', '2027-02-19', 31, 3, 3)]), { total: 3, paid: 1, left: 2 });
-assert.deepEqual(installmentBar([row('Cuota 1 de 3', '2027-01-22', 3, 1, 3)]), { total: 3, paid: 0, left: 1 });
+assert.deepEqual(installmentBar([row('Cuota 3 de 3', '2027-02-19', 31, 3, 3)]), { total: 3, paid: 2, left: 1 });
+assert.equal(installmentBar([row('Cuota 1 de 3', '2027-01-15', -4, 1, 3), row('Cuota 2 de 3', '2027-02-19', 31, 2, 3)]), null, 'no lista la última cuota: no se sabe si está pagada o sin facturar');
 assert.equal(installmentBar([row('Cuota 2 de 3', '2027-01-22', 3, 2, 3), row('Matrícula', '2027-01-22', 3, null)]), null, 'un cargo que no es cuota: sin barra');
 assert.equal(installmentBar([row('Cuota 1 de 3', '2027-01-22', 3, 1, 3), row('Cuota 3 de 3', '2027-02-19', 31, 3, 3)]), null, 'cuotas que no son seguidas: sin barra');
 assert.equal(installmentBar([row('Cuota 1 de 2', '2027-01-22', 3, 1, 2), row('Cuota 2 de 3', '2027-02-19', 31, 2, 3)]), null, 'planes distintos: sin barra');
@@ -101,6 +103,8 @@ assert.equal(splitMoney(100, null).figure, 'sin dato', 'sin moneda no hay cifra'
 // ── The read line ──────────────────────────────────────────────────────────
 const source = { key: 'account', platform: 'micampus', status: 'ok', lastSuccessAt: '2027-01-19T17:48:00.000Z' };
 assert.match(readLine(source, new Date(2027, 0, 19, 14, 0)), /^leído hoy, \d{1,2}:48 [ap]\. m\., de MiCampus$/);
+assert.match(readAtWords(source, new Date(2027, 0, 19, 14, 0)), /^hoy, \d{1,2}:48 [ap]\. m$/, 'sin el punto de "p. m.": la frase la cierra el bloque de estado');
+assert.equal(readAtWords(null, new Date()), undefined);
 assert.equal(readLine(null, new Date()), 'Todavía no se ha leído de MiCampus');
 assert.equal(readLine({ ...source, lastSuccessAt: null }, new Date()), 'Todavía no se ha leído de MiCampus');
 

@@ -24,8 +24,9 @@ export function HoldsCard({ source, count, now }: { source: SourceRead; count: n
   const sentence = {
     not_read: 'Todavía no he leído tus retenciones.',
     read_empty: `Leí tus retenciones${when ? ` ${when}` : ''} y no tienes ninguna.`,
-    present: `Tienes ${count === 1 ? '1 retención' : `${count} retenciones`}${when ? `, leídas ${when}` : ''}.`,
-    failed: `No pude leer tus retenciones${when ? `. Lo que ves es de ${when}` : ''}.`,
+    // `when` already ends with the period of "p. m.": no second one after it.
+    present: `Tienes ${count === 1 ? '1 retención' : `${count} retenciones`}${when ? `, leídas ${when}` : '.'}`,
+    failed: `No pude leer tus retenciones.${when ? ` Lo que ves es de ${when}` : ''}`,
   }[truth];
 
   return (
