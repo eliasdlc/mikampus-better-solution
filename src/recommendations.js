@@ -2,7 +2,7 @@ import { readCatalog } from './peoplesoft/catalog.js';
 import { readGrades } from './peoplesoft/grades.js';
 import { readRequirementTree, readProfile, readPensum } from './peoplesoft/advisement.js';
 import { recommendCourses } from './shared/recommend.ts';
-import { buildDegreePath } from './shared/degreePath.ts';
+import { buildDegreePath, firstFreeTerm } from './shared/degreePath.ts';
 import { isApproved } from './shared/gpa.ts';
 import { planFor } from './shared/pensum/index.ts';
 
@@ -135,6 +135,13 @@ export function degreePathFor(userId, { maxCredits = DEFAULT_MAX_CREDITS, startT
     }
   }
 
+  // A course in progress already fills its term, and the path takes it as
+  // passed: what is left can only start in the term after it. Between terms the
+  // "next" one is the term the student is already enrolled in.
+  const runningTerms = readGrades(userId)
+    .filter((course) => inProgress.has(course.code) && course.grade == null)
+    .map((course) => course.term);
+
   const officialUnits = requirements?.units?.taken;
   return buildDegreePath({
     requirements,
@@ -145,6 +152,6 @@ export function degreePathFor(userId, { maxCredits = DEFAULT_MAX_CREDITS, startT
       approvedUnits: Number.isFinite(officialUnits ?? NaN) ? Number(officialUnits) : historyUnits,
     },
     maxCredits: Number(maxCredits),
-    startTerm,
+    startTerm: firstFreeTerm(startTerm, runningTerms),
   });
 }

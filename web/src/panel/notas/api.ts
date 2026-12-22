@@ -19,6 +19,8 @@ export type CourseSummary = {
   name: string;
   shortname: string;
   standing: Standing;
+  /** Its end date in the PVA passed two weeks ago: it goes under "Ciclos anteriores". */
+  ended?: boolean;
   /** A grade the student has not opened yet (only the list says it). */
   hasNewGrade?: boolean;
 };

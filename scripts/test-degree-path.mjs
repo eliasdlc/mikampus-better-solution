@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { buildDegreePath, chainLengths, termLabelAfter } from '../src/shared/degreePath.ts';
+import { buildDegreePath, chainLengths, firstFreeTerm, termLabelAfter } from '../src/shared/degreePath.ts';
 import { planFor } from '../src/shared/pensum/index.ts';
 
 // La ruta a graduación: que el número de ciclos salga de colocar lo que falta en
@@ -43,6 +43,11 @@ const plan = (rules, extra = {}) => ({
   assert.equal(termLabelAfter('Enero de 2026', 6), 'Enero de 2028', 'seis ciclos son dos años');
   assert.equal(termLabelAfter(null, 3), null, 'sin ciclo de arranque no se fecha');
   assert.equal(termLabelAfter('un ciclo inventado', 1), null);
+  assert.equal(firstFreeTerm('Enero de 2027', []), 'Enero de 2027', 'nothing runs: it starts where it was asked');
+  assert.equal(firstFreeTerm('Enero de 2027', ['Septiembre de 2026']), 'Enero de 2027', 'what runs now ends before');
+  assert.equal(firstFreeTerm('Enero de 2027', ['Enero de 2027', null]), 'Abril de 2027', 'already enrolled in that term');
+  assert.equal(firstFreeTerm('Enero de 2027', ['Abril de 2027']), 'Septiembre de 2027');
+  assert.equal(firstFreeTerm(null, ['Enero de 2027']), null);
 }
 
 // ── La cadena de prerrequisitos ─────────────────────────────────────────────

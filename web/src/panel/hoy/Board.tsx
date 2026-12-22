@@ -206,7 +206,8 @@ function SoonCard({ card, today }: { card: Card; today: Date }) {
 function LaterRow({ card, today }: { card: Card; today: Date }) {
   const { title, glyph } = META[card.key];
   const to = destination(card);
-  const text = card.state === 'paused' ? 'en pausa, la apagaste en Ajustes' : card.state === 'first_time' || card.state === 'no_data' ? 'sin dato todavía' : laterLine(card, today);
+  const enrolled = card.key === 'inscripcion' ? enrolledLine(card) : null;
+  const text = enrolled ? enrolled : card.state === 'paused' ? 'en pausa, la apagaste en Ajustes' : card.state === 'first_time' || card.state === 'no_data' ? 'sin dato todavía' : laterLine(card, today);
   return (
     <Link
       to={to}
@@ -223,6 +224,15 @@ function LaterRow({ card, today }: { card: Card; today: Date }) {
       </span>
     </Link>
   );
+}
+
+/** Already enrolled in the next term: that is the news, whatever the window says. */
+function enrolledLine(card: Card): string | null {
+  const enrolled = obj(card.summary.enrolled);
+  const term = enrolled ? str(enrolled.term) : null;
+  if (!enrolled || !term) return null;
+  const credits = num(enrolled.credits);
+  return `lista para ${term.toLowerCase()}, ${credits === null ? plural(num(enrolled.courses) ?? 0, 'materia', 'materias') : plural(credits, 'crédito', 'créditos')}`;
 }
 
 function laterLine(card: Card, today: Date): string {

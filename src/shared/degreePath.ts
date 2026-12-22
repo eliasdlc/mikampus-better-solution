@@ -322,6 +322,17 @@ export function termLabelAfter(label: string | null, cycles: number): string | n
   return `${CYCLE_NAMES[index]} de ${year}`;
 }
 
+/**
+ * The term the path can start in: the asked one, unless the student already
+ * has courses running in it or later; then, the one after the last of those.
+ */
+export function firstFreeTerm(startTerm: string | null, runningTerms: readonly (string | null | undefined)[]): string | null {
+  const start = cycleOrdinal(termSortKey(startTerm ?? ''));
+  if (start === null) return startTerm;
+  const last = Math.max(...runningTerms.map((label) => cycleOrdinal(termSortKey(label ?? '')) ?? -Infinity), -Infinity);
+  return last >= start ? termLabelAfter(startTerm, last - start + 1) : startTerm;
+}
+
 // ── El planificador ──────────────────────────────────────────────────────────
 
 export type DegreePathInput = {

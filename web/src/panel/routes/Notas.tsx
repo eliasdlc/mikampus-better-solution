@@ -22,7 +22,10 @@ export function Notas() {
   const wide = useWide();
   const [params, setParams] = useSearchParams();
   const list = useQuery({ queryKey: ['panel', 'notas'], queryFn: fetchNotas, retry: false, staleTime: 60_000 });
-  const courses = sortByUrgency(list.data?.courses ?? []);
+  const sorted = sortByUrgency(list.data?.courses ?? []);
+  const running = sorted.filter((course) => !course.ended);
+  const ended = sorted.filter((course) => course.ended);
+  const courses = [...running, ...ended];
   const chosen = Number(params.get('materia'));
   const selected = courses.find((c) => c.courseId === chosen) ?? courses[0] ?? null;
   const detail = useQuery({
@@ -70,17 +73,31 @@ export function Notas() {
               La barra es lo que llevas de lo evaluado; la línea, lo que necesitas en lo que falta para llegar a 70.
             </p>
             <div className="grid items-start gap-4 min-[1100px]:grid-cols-2">
-              <ul aria-label="Materias" className="m-0 flex list-none flex-col gap-3 p-0">
-                {courses.map((course) => (
-                  <li key={course.courseId}>
-                    <CourseCard
-                      course={course}
-                      selected={wide && selected?.courseId === course.courseId}
-                      onSelect={wide ? (id) => setParams({ materia: String(id) }, { replace: true }) : undefined}
-                    />
-                  </li>
-                ))}
-              </ul>
+              <div className="flex flex-col gap-3">
+                {[
+                  { label: 'Materias', rows: running },
+                  { label: 'Ciclos anteriores', rows: ended },
+                ].map(({ label, rows }) =>
+                  rows.length === 0 ? null : (
+                    <section key={label} aria-label={label} className="flex flex-col gap-3">
+                      {ended.length > 0 && running.length > 0 && rows === ended && (
+                        <h2 className="m-0 mt-2 px-1 text-[17px] leading-6 font-semibold">{label}</h2>
+                      )}
+                      <ul className="m-0 flex list-none flex-col gap-3 p-0">
+                        {rows.map((course) => (
+                          <li key={course.courseId}>
+                            <CourseCard
+                              course={course}
+                              selected={wide && selected?.courseId === course.courseId}
+                              onSelect={wide ? (id) => setParams({ materia: String(id) }, { replace: true }) : undefined}
+                            />
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  )
+                )}
+              </div>
               {wide && (
                 <div className="sticky top-4">
                   {detail.data ? (

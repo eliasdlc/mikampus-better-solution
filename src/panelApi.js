@@ -196,6 +196,29 @@ function readHoldEntries(userId) {
 
 const PLATFORM_OF_KIND = { deadline: 'pva', class: 'micampus', hold: 'micampus' };
 
+// Opening Hoy reads, and nearly every read finds the same thing. Writing it
+// again made the whole server wait for the disk (17 s on a busy one), so an
+// equal read writes nothing, except once a day to renew `read_at`, which the
+// monthly clean-up of deadlines looks at.
+function sameSnapshot(previous, entries, now) {
+  const known = new Map(previous.map((row) => [row.key, row]));
+  const same = entries.every((entry) => {
+    const row = known.get(entry.key);
+    return (
+      row !== undefined &&
+      row.kind === entry.kind &&
+      row.value === entry.value &&
+      row.label === entry.label &&
+      (row.courseId ?? null) === (entry.courseId ?? null) &&
+      now >= row.readAt && now - row.readAt < DAY
+    );
+  });
+  // Classes and holds are replaced whole: one that left is a change.
+  const replaced = new Set(entries.map((entry) => entry.kind).filter((kind) => kind !== 'deadline'));
+  const count = (rows) => rows.filter((row) => replaced.has(row.kind)).length;
+  return same && count(previous) === count(entries);
+}
+
 /**
  * Compares this read with the last one and writes what moved. A kind that came
  * back empty keeps its previous snapshot: an empty read is not a change.
@@ -204,8 +227,9 @@ const PLATFORM_OF_KIND = { deadline: 'pva', class: 'micampus', hold: 'micampus' 
  */
 export function recordSnapshot(userId, entries, now) {
   const previous = db
-    .prepare('SELECT subject_key AS key, kind, value, label, course_id AS courseId FROM panel_snapshot WHERE user_id = ?')
+    .prepare('SELECT subject_key AS key, kind, value, label, course_id AS courseId, read_at AS readAt FROM panel_snapshot WHERE user_id = ?')
     .all(userId);
+  if (sameSnapshot(previous, entries, now)) return [];
   const changes = diffSnapshot(previous, entries);
   const kinds = new Set(entries.map((entry) => entry.kind));
 
@@ -285,7 +309,7 @@ function newGradeItems(userId, now) {
 function readCourses(userId) {
   return db
     .prepare(
-      `SELECT course_id AS courseId, COALESCE(displayname, fullname) AS name, shortname
+      `SELECT course_id AS courseId, COALESCE(displayname, fullname) AS name, shortname, enddate AS endsAt
        FROM pva_course WHERE user_id = ? AND hidden = 0 AND missing_since IS NULL
        ORDER BY COALESCE(displayname, fullname)`
     )
@@ -322,8 +346,19 @@ function courseItems(userId, courseId) {
     }));
 }
 
-function courseSummary(course, items) {
-  return { courseId: course.courseId, name: course.name, shortname: course.shortname, standing: courseStanding(items) };
+// The PVA leaves a course of an earlier term in the list for months. It stays,
+// since the professor may still grade it, but two weeks after its end date it
+// no longer competes with what the student is taking.
+const ENDED_AFTER_MS = 14 * 24 * 60 * 60 * SECOND;
+
+function courseSummary(course, items, now) {
+  return {
+    courseId: course.courseId,
+    name: course.name,
+    shortname: course.shortname,
+    ended: course.endsAt != null && fromSeconds(course.endsAt) + ENDED_AFTER_MS < now,
+    standing: courseStanding(items),
+  };
 }
 
 function courseDetail(userId, course, now) {
@@ -344,7 +379,7 @@ function courseDetail(userId, course, now) {
   const pending = counted
     .filter((item) => item.raw === null || item.hidden)
     .map((item) => ({ id: item.id, name: item.name, dueAt: item.dueAt === null ? null : toLocalIso(item.dueAt), max: item.grademax }));
-  return { ...courseSummary(course, items), graded, pending };
+  return { ...courseSummary(course, items, now), graded, pending };
 }
 
 // ── Dinero and Trámites ────────────────────────────────────────────────────
@@ -365,6 +400,20 @@ export function enrolledCredits(userId, term) {
     .all(userId, ...aliases);
   if (!rows.length || rows.some((row) => row.credits === null)) return null;
   return rows.reduce((sum, row) => sum + Number(row.credits), 0);
+}
+
+// Between terms the enrollment that matters is already done: the next term and
+// its credits. Null when the student is not enrolled in it (or it is unknown).
+function enrolledNext(userId, now) {
+  const next = readTerms(new Date(now)).next;
+  if (!next) return null;
+  const count = db
+    .prepare(
+      `SELECT COUNT(DISTINCT course_id) AS n FROM enrollments
+       WHERE user_id = ? AND status = 'enrolled' AND term IN (?, ?)`
+    )
+    .get(userId, next.code ?? '', next.label ?? '').n;
+  return count > 0 ? { term: next.label, courses: count, credits: enrolledCredits(userId, next) } : null;
 }
 
 // The next term of the curriculum: the first term of the degree path.
@@ -490,7 +539,9 @@ function boardInputs(userId, now, health) {
   const window = readEnrollmentWindows(userId).windows.find((w) => String(w.endsAt).slice(0, 10) >= today) ?? null;
   const windowStart = window ? (window.precision === 'date' ? dayKeyToMs(window.startsAt) : Date.parse(window.startsAt)) : null;
 
-  const courses = readCourses(userId).map((course) => courseSummary(course, courseItems(userId, course.courseId)));
+  const courses = readCourses(userId)
+    .map((course) => courseSummary(course, courseItems(userId, course.courseId), now))
+    .filter((course) => !course.ended);
   const worst = mostUrgent(courses);
 
   const evaluations = evaluationsView(userId, health);
@@ -508,6 +559,7 @@ function boardInputs(userId, now, health) {
         window: window ? { termCode: window.termCode, startsAt: window.startsAt, endsAt: window.endsAt, precision: window.precision } : null,
         blockingHolds: blocking,
         unknownHolds,
+        enrolled: enrolledNext(userId, now),
       },
     },
     {
@@ -711,7 +763,7 @@ export function createPanelRouter({ clock = () => Date.now() } = {}) {
       const fresh = newGradeItems(req.userId, now);
       const courses = readCourses(req.userId).map((course) => {
         const items = courseItems(req.userId, course.courseId);
-        return { ...courseSummary(course, items), hasNewGrade: items.some((item) => fresh.has(item.id)) };
+        return { ...courseSummary(course, items, now), hasNewGrade: items.some((item) => fresh.has(item.id)) };
       });
       const current = readTerms(new Date(now)).current;
       res.json({
