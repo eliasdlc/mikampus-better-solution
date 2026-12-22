@@ -367,10 +367,8 @@ agente de mikampus corriendo, y lo ejecutado queda en `action_log`.
 | Vence en | 10 minutos | 3 minutos |
 
 Ninguno paga ni acepta términos por ti: si al inscribir o dar de baja MiCampus
-pide aceptar algo, se detiene y lo haces tú. Con la declaración de autoría de una
-tarea no son iguales: el de escritura se detiene siempre, y el de acción la envía
-si la propuesta trae `acceptStatement`. El resumen que recibes no lo menciona:
-pregúntaselo a tu agente antes de dictar el código.
+pide aceptar algo, se detiene y lo haces tú. Tampoco aceptan la declaración de
+autoría de una tarea: si la PVA la exige, la entrega no sale y la aceptas tú.
 
 #### El carril de escritura
 
