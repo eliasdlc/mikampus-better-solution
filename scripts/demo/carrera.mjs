@@ -5,7 +5,10 @@
 //
 // It also gives the Notas items the due dates the PVA would, by pointing each
 // graded item at the assignment of the same name (base.mjs leaves `cmid` empty).
-export const seed = ({ db }) => {
+import { saveRequirementTree } from '../../src/peoplesoft/advisement.js';
+
+export const seed = ({ db, user }) => {
+  seedCurriculum(user);
   db.prepare(
     `UPDATE pva_grade_item SET cmid = (
        SELECT a.cmid FROM pva_assignment a WHERE a.user_id = pva_grade_item.user_id
@@ -76,6 +79,42 @@ const periods = [...TAKEN, RUNNING, ...AHEAD.map(([label, rows]) => [label, rows
     ],
   };
 });
+
+// The five courses base.mjs has the student enrolled in, by title.
+const ENROLLED = {
+  'Bases de datos II': 'TST-201',
+  'Ética profesional': 'TST-202',
+  'Métodos numéricos': 'TST-203',
+  'Redes I': 'TST-204',
+  'Ingeniería de software I': 'TST-205',
+};
+
+// The same curriculum as rows, so what is computed from the database (the
+// credits of the next term in Dinero's estimate) has it too. The other courses
+// are renumbered so their codes never collide with the enrolled ones.
+function seedCurriculum(user) {
+  const groups = [];
+  const courses = [];
+  const group = (from, id, parentId, position) => ({
+    id, parentId, position, kind: from.kind, label: from.label, year: from.year, period: from.period,
+    satisfied: from.satisfied, collapsed: false, gpaActual: null,
+    unitsRequired: from.units.required, unitsTaken: from.units.taken, unitsNeeded: from.units.needed,
+    coursesRequired: from.courses.required, coursesTaken: from.courses.taken, coursesNeeded: from.courses.needed,
+  });
+  const { tree } = api['/api/requirements'];
+  groups.push(group(tree, tree.id, null, 0));
+  periods.forEach((period, i) => {
+    const [block] = period.children;
+    // saveRequirementTree finds a parent by its position in the document.
+    groups.push(group(period, period.id, 0, i * 2 + 1), group(block, block.id, i * 2 + 1, i * 2 + 2));
+    for (const item of block.items) {
+      const code = ENROLLED[item.title] ?? `TST-${Number(item.catalogNbr) + 400}`;
+      courses.push({ ...item, groupId: block.id, code, catalogNbr: code.slice(4) });
+    }
+  });
+  const profile = { career: 'Ingeniería de Sistemas', pensumNo: '2022', planLabel: null };
+  saveRequirementTree(user, { profile, groups, courses }, { cohortStartTerm: 'Abril de 2024' });
+}
 
 const readAt = '2027-01-19T17:48:00.000Z';
 
