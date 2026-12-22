@@ -208,6 +208,21 @@ Payment History usa filas `SSF_SS_POST_PAY$0_row_N`:
 pueden modificar estado o mover dinero; el scraper debe limitarse a sus páginas de
 resumen salvo autorización explícita.
 
+Lector: `src/peoplesoft/account.js` (fuente `account`, apagada en `UNVERIFIED_SOURCES`
+hasta la primera lectura en vivo). Abre Charges Due, Payment History y Account Balance
+con `psc` y lee texto; nunca hace clic. Ids que NADIE vio en vivo, a confirmar en esa
+primera lectura:
+
+| Dato | ID supuesto |
+|---|---|
+| Charges Due: vencimiento, concepto, ciclo, monto, moneda | `SSF_DUE_DT$N`, `SSF_ITEM_DESCR$N`, `SSF_ITEM_TERM$N` (opcional), `SSF_AMT_DUE$N`, `SSF_CURRENCY_CD$N` |
+| Account Balance: total y moneda | `SSF_DER_ACBL_FL_SSF_ACCT_BAL`, `SSF_DER_ACBL_FL_CURRENCY_CD` |
+
+Sin filas, "no debes nada" solo vale con el mensaje de vacío en
+`DERIVED_SSF_MSG_SSF_MSG_LONG`; cualquier otra cosa es un error que nombra los ids que
+faltan. Las fechas siguen el formato que la página declara o que sus propios valores
+prueban (un 13 o más); una fecha ambigua es un error.
+
 ## Financial Aid
 
 Ruta: `SFA_STUDENT_FL.SFA_SS_START_PG_FL.GBL` con los parámetros START de la tabla de
@@ -525,6 +540,14 @@ El detalle tiene 17 grupos `PUC_EV_DO_D_WRK_PUC_RESP_QUESTION$N`, con valores 1�
 `PUC_EV_DO_H_WRK_PUC_RSN_INSTR`, comentario `PUC_EV_DO_H_WRK_PUC_COMNT_EVAL`.
 `PUC_EV_DO_H_WRK_SUBMIT_PB` envía y `PUC_EV_DO_H_WRK_PUC_NO_EVAL_PB` rechaza evaluar:
 ambos son acciones irreversibles y quedan fuera de un scraper.
+
+Lector: `src/peoplesoft/evaluations.js` (fuente `evaluations`, apagada en
+`UNVERIFIED_SOURCES` hasta la primera lectura en vivo). Lee solo el texto de la lista:
+no sigue `VINCULO$N`, no lee su enlace (la ruta con el id del estudiante nunca se arma,
+se guarda ni se registra) y no lee el nombre del docente. Los ids de celda son
+supuestos, `PUC_EVA_DOC_ALU_` más `CLASS_NBR`, `DESCR`, `SSR_COMPONENT`, `TERM_DESCR`,
+`START_DT`, `END_DT` y `STATUS`, con `$N`; se confirman en esa primera lectura. Un
+estado que no dice pendiente ni completada queda como desconocido, nunca como hecho.
 
 ### Historia Académica Estudiante
 
