@@ -264,7 +264,7 @@ export function Landing() {
           </div>
           <p className="hero-seq text-muted mt-7 max-w-xl text-base leading-7" style={{ animationDelay: '300ms' }}>
             El portal de siempre sigue ahí abajo — mikampus se le sienta encima y hace el trabajo sucio: busca materias
-            al instante, arma tu horario, se inscribe a la hora exacta y te muestra todo sin un solo spinner de
+            al instante, arma tu horario, te avisa cuando abre un cupo y te muestra todo sin un solo spinner de
             PeopleSoft.
           </p>
           <div

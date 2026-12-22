@@ -368,24 +368,11 @@ export async function dropScheduleCourse(input: {
   return dropResultSchema.parse(await send('/api/my-schedule/drop', 'POST', input));
 }
 
-export function scheduleAt(input: { atISO: string }) {
-  return send('/api/schedule', 'POST', input);
-}
-export function cancelSchedule() {
-  return send('/api/schedule', 'DELETE');
-}
 // Qué mira el watcher: el cupo de TU sección, los grupos nuevos que abra la
-// universidad, o las dos cosas. Ver src/scheduler.js para por qué "groups" no
-// puede auto-inscribir.
+// universidad, o las dos cosas. Ninguna inscribe: avisa y tú confirmas.
 export type WatcherScope = 'seats' | 'groups' | 'both';
 
-export function setWatcher(input: {
-  enabled: boolean;
-  autoEnroll?: boolean;
-  appointmentAt?: string | null;
-  scope?: WatcherScope;
-  intervalMs?: number;
-}) {
+export function setWatcher(input: { enabled: boolean; scope?: WatcherScope; intervalMs?: number }) {
   return send('/api/watch', 'POST', input);
 }
 
@@ -741,12 +728,9 @@ const statusSchema = z.object({
       nextCheckAt: z.string().nullable(),
       consecutiveFailures: z.number(),
       pauseReason: z.string().nullable(),
-      autoEnroll: z.boolean(),
-      appointmentAt: z.string().nullable(),
       scope: z.enum(['seats', 'groups', 'both']),
     })
     .nullable(),
-  schedule: z.object({ atISO: z.string(), state: z.string(), lastError: z.string().nullable() }).nullable(),
   monitoringGap: z
     .object({
       from: z.string(),

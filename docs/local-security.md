@@ -161,7 +161,7 @@ lectura contra el `secret-tool` falso de los tests (escrito en Node) unos 35 a
 no lanza ningún proceso.
 
 Un llavero bloqueado NO es "no hay credencial". Saber si hay credencial (el
-middleware de la web, el watcher, el disparo programado, la vinculación de la
+middleware de la web, el watcher, la vinculación de la
 PVA) se decide por el archivo y su índice, sin leer el llavero: nadie queda
 fuera de la sesión, nada se cancela ni se pausa por credencial. Leer el secreto
 de verdad (un re-login, sacar un token) con el llavero bloqueado lanza
@@ -250,8 +250,9 @@ tiene test.
 ### Sesión y trabajo desatendido
 
 Entrar es siempre el formulario, que emite la cookie de mikampus; esa cookie
-vale solo mientras haya credencial guardada. Watcher y disparos programados usan
-esa misma credencial y se detienen si desaparece. Un rechazo de password borra
+vale solo mientras haya credencial guardada. El watcher usa esa misma
+credencial y se detiene si desaparece. Nada se inscribe solo: no hay
+inscripción programada ni automática. Un rechazo de password borra
 esa contraseña y cierra la sesión; MFA, CAPTCHA o portal caído detienen la
 automatización sin tocarla. No se realizan reintentos de login en bucle.
 

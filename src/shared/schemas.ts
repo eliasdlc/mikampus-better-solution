@@ -986,9 +986,9 @@ export const holdsResponseSchema = z.object({
 });
 export type HoldsResponse = z.infer<typeof holdsResponseSchema>;
 
-// Estado del scheduler + watcher (GET /api/state).
+// Estado del watcher (GET /api/state). Nothing enrolls by itself, so there is
+// no schedule, no automatic enrollment and no FIFO queue to report.
 export const appStateSchema = z.object({
-  schedule: z.object({ atISO: z.string(), prewarmAtISO: z.string(), prewarmed: z.boolean() }).nullable(),
   // El ritmo configurado existe con el watcher apagado: se puede elegir cada
   // cuánto vigilar ANTES de encenderlo. `tickMs` es lo que se configura;
   // `effectiveIntervalMs` es lo que de verdad le toca a cada materia cuando hay
@@ -1009,19 +1009,15 @@ export const appStateSchema = z.object({
       intervalMs: z.number(),
       tickMs: z.number().default(45_000),
       lastCheckAt: z.string().nullable().default(null),
-      autoEnroll: z.boolean().default(false),
       // Qué hechos del portal interrumpen a esta persona. El default 'both' es
       // el comportamiento histórico, así que un estado servido por una versión
       // anterior se lee sin romperse.
       scope: z.enum(['seats', 'groups', 'both']).default('both'),
-      activationOrder: z.number().int().nullable().default(null),
-      appointmentAt: z.string().nullable().default(null),
       status: z.enum(['running', 'paused', 'offline', 'credentials-required', 'backing-off', 'stopped', 'monitoring-gap']).default('running'),
       nextCheckAt: z.string().nullable().default(null),
       consecutiveFailures: z.number().int().default(0),
       pauseReason: z.string().nullable().default(null),
       lastState: z.string().nullable().default(null),
-      queue: z.array(z.object({ courseCode: z.string(), position: z.number().int(), total: z.number().int() })).default([]),
     })
     .nullable(),
 });

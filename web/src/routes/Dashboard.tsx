@@ -94,8 +94,7 @@ export function Dashboard() {
     puedeInscribir ||
     nextEnrolled.length > 0 ||
     nextPlans.length > 0 ||
-    (cart.data?.rows.length ?? 0) > 0 ||
-    Boolean(state.data?.schedule?.atISO);
+    (cart.data?.rows.length ?? 0) > 0;
   // El watcher se muestra si está trabajando o si vigilar todavía sirve. Nunca
   // apagado y sin nada que vigilar: eso es una fila que enseña a ignorar la
   // columna entera.
@@ -148,7 +147,6 @@ export function Dashboard() {
               enrolled={nextEnrolled.length}
               planes={nextPlans.length}
               cartCount={cart.data?.rows.length ?? 0}
-              scheduledAt={state.data?.schedule?.atISO ?? null}
               enrollmentWindow={enrollmentWindows.data?.windows[0] ?? null}
             />
           )}
@@ -335,14 +333,12 @@ function NextCycleCard({
   enrolled,
   planes,
   cartCount,
-  scheduledAt,
   enrollmentWindow,
 }: {
   term: TermInfo | null;
   enrolled: number;
   planes: number;
   cartCount: number;
-  scheduledAt: string | null;
   enrollmentWindow: EnrollmentWindow | null;
 }) {
   // Una línea que resume dónde estás parado para el ciclo que viene, en orden
@@ -363,30 +359,23 @@ function NextCycleCard({
         <TermBadge label={term?.label ?? null} />
       </div>
       <div className="font-display mt-2 text-lg font-semibold tracking-tight">{estado}</div>
-      {scheduledAt ? (
-        <div className="border-line mt-3 border-t pt-3">
-          <Countdown toISO={scheduledAt} size="sm" />
-          <div className="text-muted mt-0.5 text-xs">para el disparo de inscripción</div>
-        </div>
-      ) : (
-        <div className="text-muted border-line mt-3 border-t pt-3 text-xs">
-          {enrollmentWindow ? (
-            <>
-              <span className="text-fg tabular font-mono">
-                {new Date(`${enrollmentWindow.startsAt}T12:00:00`).toLocaleDateString('es-DO', {
-                  day: 'numeric',
-                  month: 'short',
-                })}
-              </span>{' '}
-              · {enrollmentWindow.precision === 'date' ? 'hora no publicada' : 'abre inscripción'}
-            </>
-          ) : cartCount > 0 ? (
-            'carrito listo · sin disparo programado'
-          ) : (
-            'sin disparo programado'
-          )}
-        </div>
-      )}
+      <div className="text-muted border-line mt-3 border-t pt-3 text-xs">
+        {enrollmentWindow ? (
+          <>
+            <span className="text-fg tabular font-mono">
+              {new Date(`${enrollmentWindow.startsAt}T12:00:00`).toLocaleDateString('es-DO', {
+                day: 'numeric',
+                month: 'short',
+              })}
+            </span>{' '}
+            · {enrollmentWindow.precision === 'date' ? 'hora no publicada' : 'abre inscripción'}
+          </>
+        ) : cartCount > 0 ? (
+          'carrito listo, lo confirmas tú'
+        ) : (
+          'fecha de inscripción sin leer'
+        )}
+      </div>
       {ofrecerRecomendacion && (
         <div className="text-accent border-line mt-3 border-t pt-3 text-xs font-medium">
           Generar un plan desde tu trayectoria →
