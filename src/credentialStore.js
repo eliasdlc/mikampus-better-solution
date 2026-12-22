@@ -146,26 +146,127 @@ function writeText(file, text) {
   fs.chmodSync(file, 0o600);
 }
 
-// Reescribe el archivo conservando cualquier línea ajena a las llaves que se
-// cambian. Una llave nuestra repetida a mano se colapsa en una sola: si no,
-// vaciar dejaría viva la copia de abajo.
-function upsert(file, values) {
-  const existing = readText(file);
-  const lines = existing == null ? [HEADER] : existing.replace(/\n$/, '').split('\n');
-  const pending = new Map(Object.entries(values));
-  const out = [];
-  for (const line of lines) {
-    const key = line.trim().split('=', 1)[0]?.trim();
-    if (!(key in values)) {
-      out.push(line);
-    } else if (pending.has(key)) {
-      out.push(`${key}=${quote(pending.get(key))}`);
-      pending.delete(key);
+// ── El lock entre procesos ────────────────────────────────────────────────
+
+// Varios procesos escriben este archivo: el agente, la CLI, el timer de
+// aula-a-kino, el MCP. Sin un lock, dos escrituras a la vez leen el mismo índice
+// viejo y la segunda borra lo que agregó la primera: el secreto queda en el
+// llavero sin que nadie sepa que está ahí. Cada cambio del archivo toma este
+// lock, vuelve a leer el archivo y aplica SOLO su propio cambio.
+//
+// Es un archivo creado con O_EXCL (`wx`), lo único que Node trae y que funciona
+// igual en Linux, macOS y Windows. Nunca se tiene durante una llamada al
+// llavero (hasta 5 s cada una): solo mientras se lee y se escribe el archivo,
+// que son milisegundos. Un lock de un proceso muerto se detecta por su pid, y
+// uno de un proceso vivo pero colgado vence a los LOCK_STALE_MS: ninguno
+// bloquea un login más que eso. Las lecturas no toman el lock: la escritura es
+// un rename, así que nunca ven un archivo a medias.
+export const LOCK_STALE_MS = 10_000;
+const LOCK_POLL_MS = 15;
+
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function processAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === 'EPERM';
+  }
+}
+
+// Devuelve el contenido del lock si está vencido o es de un proceso muerto, o
+// null si hay que esperar. Se compara el contenido antes de borrarlo, para no
+// borrar el lock nuevo de otro proceso que llegó primero.
+function staleLockContent(lockFile, deadlinePassed) {
+  let content;
+  let mtime;
+  try {
+    content = fs.readFileSync(lockFile, 'utf8');
+    mtime = fs.statSync(lockFile).mtimeMs;
+  } catch (err) {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  }
+  if (deadlinePassed) return content;
+  let info = null;
+  try {
+    info = JSON.parse(content);
+  } catch {
+    // Recién creado y todavía sin contenido: su edad la dice el mtime.
+  }
+  const at = Number(info?.at) || mtime;
+  if (Date.now() - at > LOCK_STALE_MS) return content;
+  if (info && !processAlive(Number(info.pid))) return content;
+  return null;
+}
+
+function withFileLock(file, fn) {
+  const lockFile = `${file}.lock`;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const token = crypto.randomBytes(8).toString('hex');
+  const deadline = Date.now() + LOCK_STALE_MS;
+  for (;;) {
+    try {
+      fs.writeFileSync(lockFile, JSON.stringify({ pid: process.pid, at: Date.now(), token }), { flag: 'wx', mode: 0o600 });
+      break;
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+    }
+    const stale = staleLockContent(lockFile, Date.now() > deadline);
+    if (stale !== null) {
+      try {
+        if (fs.readFileSync(lockFile, 'utf8') === stale) fs.rmSync(lockFile);
+      } catch {
+        // Otro proceso lo quitó primero: se reintenta.
+      }
+      continue;
+    }
+    sleepSync(LOCK_POLL_MS);
+  }
+  try {
+    return fn();
+  } finally {
+    try {
+      if (fs.readFileSync(lockFile, 'utf8').includes(token)) fs.rmSync(lockFile);
+    } catch {
+      // Ya no está: alguien lo dio por vencido.
     }
   }
-  for (const [key, value] of pending) out.push(`${key}=${quote(value)}`);
-  writeText(file, `${out.join('\n')}\n`);
+}
+
+// Aplica un cambio al archivo bajo el lock, sobre una lectura fresca.
+// `change(values, exists)` devuelve las llaves a escribir, o null para no
+// escribir nada. Se conserva cualquier línea ajena; una llave nuestra repetida a
+// mano se colapsa en una sola, porque si no, vaciar dejaría viva la de abajo.
+function mutate(file, change) {
+  withFileLock(file, () => {
+    const existing = readText(file);
+    const values = change(existing == null ? {} : parse(existing), existing != null);
+    if (!values || Object.keys(values).length === 0) return;
+    const lines = existing == null ? [HEADER] : existing.replace(/\n$/, '').split('\n');
+    const pending = new Map(Object.entries(values));
+    const out = [];
+    for (const line of lines) {
+      const key = line.trim().split('=', 1)[0]?.trim();
+      if (!(key in values)) {
+        out.push(line);
+      } else if (pending.has(key)) {
+        out.push(`${key}=${quote(pending.get(key))}`);
+        pending.delete(key);
+      }
+    }
+    for (const [key, value] of pending) out.push(`${key}=${quote(value)}`);
+    writeText(file, `${out.join('\n')}\n`);
+  });
   invalidateCache(file);
+}
+
+function upsert(file, values) {
+  mutate(file, () => values);
 }
 
 // ── El índice del llavero ─────────────────────────────────────────────────
@@ -195,9 +296,29 @@ function indexUpdate(values, index, pendingDelete) {
 }
 
 // La instancia separa dos instalaciones en el mismo llavero (un data dir de
-// prueba no pisa al de verdad): es un hash de la ruta del archivo.
+// prueba no pisa al de verdad): es un hash de la ruta real de la carpeta, así
+// que el mismo archivo visto por un enlace simbólico es la misma instancia.
+// A propósito NO sigue a una carpeta movida o copiada: si lo hiciera, cerrar
+// sesión en una copia borraría la contraseña del original. Mover la carpeta es
+// volver a iniciar sesión (docs/local-security.md).
 export function keychainInstance(file = credentialFilePath()) {
-  return crypto.createHash('sha256').update(path.resolve(file)).digest('hex').slice(0, 16);
+  // Se resuelve el ancestro más cercano que exista, para que la instancia sea
+  // la misma antes y después de crear la carpeta.
+  const resolved = path.resolve(file);
+  let existing = path.dirname(resolved);
+  const rest = [path.basename(resolved)];
+  for (;;) {
+    try {
+      existing = fs.realpathSync(existing);
+      break;
+    } catch {
+      const parent = path.dirname(existing);
+      if (parent === existing) break;
+      rest.unshift(path.basename(existing));
+      existing = parent;
+    }
+  }
+  return crypto.createHash('sha256').update(path.join(existing, ...rest)).digest('hex').slice(0, 16);
 }
 
 // ── Caché y estado del llavero en este proceso ────────────────────────────
@@ -233,7 +354,7 @@ function noteResult(result) {
     lastSuccessAt = Date.now();
     lastFailure = null;
   } else if (result.state !== 'off') {
-    lastFailure = { state: result.state, detail: result.detail ?? null, at: Date.now() };
+    lastFailure = { state: result.state, reason: result.reason ?? null, at: Date.now() };
   }
   return result;
 }
@@ -257,7 +378,7 @@ function readKeychainValue(file, stamp, key) {
   const hit = cache.get(id);
   if (hit && hit.stamp === stamp && Date.now() - hit.at < CACHE_TTL_MS) return hit.value;
   const blocked = keychainBlocked();
-  if (blocked) throw new KeychainUnreadableError(key, blocked, lastFailure?.detail ?? null);
+  if (blocked) throw new KeychainUnreadableError(key, blocked, lastFailure?.reason ?? null);
   const result = noteResult(keychainGet(keychainInstance(file), key));
   // El índice dice "llavero" y el llavero dice "no está" (alguien la borró por
   // fuera): eso sí es no tener credencial.
@@ -265,7 +386,7 @@ function readKeychainValue(file, stamp, key) {
     cache.set(id, { value: '', stamp, at: Date.now() });
     return '';
   }
-  if (result.state !== 'ok') throw new KeychainUnreadableError(key, result.state, result.detail ?? null);
+  if (result.state !== 'ok') throw new KeychainUnreadableError(key, result.state, result.reason ?? null);
   cache.set(id, { value: result.value, stamp, at: Date.now() });
   return result.value;
 }
@@ -277,7 +398,9 @@ function readKeychainValue(file, stamp, key) {
  * Solo le dice al estudiante que desbloquee el llavero.
  */
 export class KeychainUnreadableError extends Error {
-  constructor(key, state, detail = null) {
+  // `reason` es de la lista cerrada de keychain.js (REASONS): nunca texto de la
+  // herramienta.
+  constructor(key, state, reason = null) {
     const why =
       state === 'locked' || state === 'timeout'
         ? 'El llavero del sistema está bloqueado o no responde'
@@ -287,7 +410,7 @@ export class KeychainUnreadableError extends Error {
     this.keychainUnreadable = true;
     this.key = key;
     this.state = state;
-    this.detail = detail;
+    this.reason = reason;
   }
 }
 
@@ -346,37 +469,47 @@ function storeVerified(file, key, value) {
   if (stored.state !== 'ok') return { ...stored, mayHaveWritten: ['timeout', 'error'].includes(stored.state) };
   const back = noteResult(keychainGet(instance, key));
   if (back.state !== 'ok') return { ...back, mayHaveWritten: true };
-  if (back.value !== value) return { state: 'error', detail: 'el llavero devolvió otro valor al leerlo', mayHaveWritten: true };
+  if (back.value !== value) return { state: 'error', reason: 'readback-mismatch', mayHaveWritten: true };
   return { state: 'ok' };
 }
 
 // Escribe secretos. Cada uno va al llavero si se puede; si el llavero falla, va
 // al archivo, porque perder la credencial es peor que guardarla en claro, y
 // `credentialInfo` dice que pasó.
+//
+// El llavero se llama primero, sin lock. Después, bajo el lock y sobre el
+// archivo recién leído, se aplica solo el cambio de estas llaves: una escritura
+// de otro proceso que pasó en medio sigue ahí.
 function writeSecrets(file, secrets) {
-  const state = readState(file);
-  const index = listOf(state?.values, KEYCHAIN_INDEX_KEY);
-  const pendingDelete = listOf(state?.values, KEYCHAIN_PENDING_KEY);
-  const update = {};
-  const stored = new Map();
+  const results = new Map();
   for (const [key, value] of Object.entries(secrets)) {
-    const result = keychainBlocked() ? null : storeVerified(file, key, value);
-    if (result?.state === 'ok') {
-      update[key] = '';
-      index.add(key);
-      pendingDelete.delete(key);
-      stored.set(key, value);
-    } else {
-      update[key] = value;
-      // Lo que quedó en el llavero de antes, o lo que se alcanzó a escribir
-      // sin verificar, ya no es la verdad: se borra.
-      if (index.delete(key) || result?.mayHaveWritten) pendingDelete.add(key);
-    }
+    results.set(key, keychainBlocked() ? null : storeVerified(file, key, value));
   }
-  upsert(file, { ...update, ...indexUpdate(state?.values, index, pendingDelete) });
+  let pendingAfter = 0;
+  mutate(file, (values) => {
+    const index = listOf(values, KEYCHAIN_INDEX_KEY);
+    const pendingDelete = listOf(values, KEYCHAIN_PENDING_KEY);
+    const update = {};
+    for (const [key, value] of Object.entries(secrets)) {
+      if (results.get(key)?.state === 'ok') {
+        update[key] = '';
+        index.add(key);
+        pendingDelete.delete(key);
+      } else {
+        update[key] = value;
+        // Lo que quedó en el llavero de antes, o lo que se alcanzó a escribir
+        // sin verificar, ya no es la verdad: se borra.
+        if (index.delete(key) || results.get(key)?.mayHaveWritten) pendingDelete.add(key);
+      }
+    }
+    pendingAfter = pendingDelete.size;
+    return { ...update, ...indexUpdate(values, index, pendingDelete) };
+  });
   const stamp = stampOf(file);
-  for (const [key, value] of stored) cache.set(cacheKey(file, key), { value, stamp, at: Date.now() });
-  if (pendingDelete.size) sweepPendingDeletes(file);
+  for (const [key, value] of Object.entries(secrets)) {
+    if (results.get(key)?.state === 'ok') cache.set(cacheKey(file, key), { value, stamp, at: Date.now() });
+  }
+  if (pendingAfter) sweepPendingDeletes(file);
 }
 
 // Borra secretos de los dos lugares. Primero el archivo (vaciar la llave y
@@ -387,22 +520,37 @@ function writeSecrets(file, secrets) {
 // una escritura interrumpida). Si el llavero está bloqueado o falla, quedan
 // pendientes; si no hay servicio de llavero en esta sesión, no hay nada que
 // anotar.
+//
+// Tres pasos, y solo el primero y el último tocan el archivo (bajo el lock):
+// 1. vaciar las llaves y pasar al pendiente las que estaban en el índice;
+// 2. borrarlas del llavero, sin lock;
+// 3. quitar del pendiente las que se borraron, y anotar las que no.
 function clearSecrets(file, keys) {
-  const state = readState(file);
-  const index = listOf(state?.values, KEYCHAIN_INDEX_KEY);
-  const pendingDelete = listOf(state?.values, KEYCHAIN_PENDING_KEY);
-  const update = {};
-  for (const key of keys) {
-    update[key] = '';
-    if (index.delete(key)) pendingDelete.add(key);
-  }
-  for (const key of keys) {
-    if (pendingDelete.has(key)) continue;
-    const outcome = tryKeychainDelete(file, key);
-    if (outcome === 'stuck') pendingDelete.add(key);
-  }
-  if (state || pendingDelete.size) upsert(file, { ...update, ...indexUpdate(state?.values, index, pendingDelete) });
-  if (pendingDelete.size) sweepPendingDeletes(file);
+  mutate(file, (values, exists) => {
+    if (!exists) return null;
+    const index = listOf(values, KEYCHAIN_INDEX_KEY);
+    const pendingDelete = listOf(values, KEYCHAIN_PENDING_KEY);
+    const update = {};
+    for (const key of keys) {
+      update[key] = '';
+      if (index.delete(key)) pendingDelete.add(key);
+    }
+    return { ...update, ...indexUpdate(values, index, pendingDelete) };
+  });
+  const outcomes = new Map(keys.map((key) => [key, tryKeychainDelete(file, key)]));
+  mutate(file, (values, exists) => {
+    const index = listOf(values, KEYCHAIN_INDEX_KEY);
+    const pendingDelete = listOf(values, KEYCHAIN_PENDING_KEY);
+    for (const [key, outcome] of outcomes) {
+      if (outcome === 'done') pendingDelete.delete(key);
+      // Si otro proceso la volvió a escribir mientras tanto, la copia del
+      // llavero es la suya y ya no hay nada que borrar.
+      else if (outcome === 'stuck' && !index.has(key)) pendingDelete.add(key);
+    }
+    if (!exists && pendingDelete.size === 0) return null;
+    return indexUpdate(values, index, pendingDelete);
+  });
+  sweepPendingDeletes(file);
 }
 
 // 'done' si se borró o no había, 'stuck' si pudo haber algo y no se pudo
@@ -419,31 +567,42 @@ function tryKeychainDelete(file, key) {
 // Reintenta borrar del llavero lo que quedó pendiente. Lo que no se pueda
 // sigue anotado, y `mikampus llavero estado` lo enseña.
 function sweepPendingDeletes(file) {
-  const state = readState(file);
-  const pendingDelete = listOf(state?.values, KEYCHAIN_PENDING_KEY);
-  if (!pendingDelete.size || keychainBlocked()) return [...pendingDelete];
+  const snapshot = listOf(readState(file)?.values, KEYCHAIN_PENDING_KEY);
+  if (!snapshot.size || keychainBlocked()) return [...snapshot];
   const instance = keychainInstance(file);
-  for (const key of [...pendingDelete]) {
+  const done = [];
+  for (const key of snapshot) {
     const result = noteResult(keychainDelete(instance, key));
-    if (['ok', 'missing'].includes(result.state)) pendingDelete.delete(key);
-    else break;
+    if (!['ok', 'missing'].includes(result.state)) break;
+    done.push(key);
   }
-  const index = listOf(state.values, KEYCHAIN_INDEX_KEY);
-  upsert(file, indexUpdate(state.values, index, pendingDelete));
-  return [...pendingDelete];
+  let remaining = [];
+  mutate(file, (values) => {
+    const index = listOf(values, KEYCHAIN_INDEX_KEY);
+    const pendingDelete = listOf(values, KEYCHAIN_PENDING_KEY);
+    for (const key of done) pendingDelete.delete(key);
+    remaining = [...pendingDelete];
+    return done.length ? indexUpdate(values, index, pendingDelete) : null;
+  });
+  return remaining;
 }
 
 // ── API pública (la misma de antes) ───────────────────────────────────────
 
 export function ensureCredentialFile(file = credentialFilePath()) {
   if (readText(file) != null) return file;
-  upsert(file, {
-    [USER_KEY]: '',
-    [PASSWORD_KEY]: '',
-    [PVA_PASSWORD_KEY]: '',
-    [PVA_TOKEN_KEY]: '',
-    [PVA_ACCESS_KEY_KEY]: '',
-  });
+  // Bajo el lock se vuelve a mirar: otro proceso pudo crearlo con contenido.
+  mutate(file, (values, exists) =>
+    exists
+      ? null
+      : {
+          [USER_KEY]: '',
+          [PASSWORD_KEY]: '',
+          [PVA_PASSWORD_KEY]: '',
+          [PVA_TOKEN_KEY]: '',
+          [PVA_ACCESS_KEY_KEY]: '',
+        }
+  );
   return file;
 }
 
@@ -562,7 +721,7 @@ export function eraseAllSecrets(file = credentialFilePath()) {
   // Sin archivo igual se prueba el llavero: puede quedar algo de una
   // instalación cuyo archivo ya se borró. Si algo no se deja borrar, el
   // archivo se crea solo para anotarlo.
-  if (readText(file) != null) upsert(file, { [USER_KEY]: '' });
+  mutate(file, (values, exists) => (exists ? { [USER_KEY]: '' } : null));
   clearSecrets(file, SECRET_KEYS);
   if (readText(file) == null) return [];
   return [...listOf(readState(file)?.values, KEYCHAIN_PENDING_KEY)];
@@ -583,7 +742,8 @@ export function keychainStatus() {
     mode,
     backend,
     state,
-    detail: lastFailure?.detail ?? null,
+    // Una razón de la lista cerrada de keychain.js, nunca el stderr.
+    reason: lastFailure?.reason ?? null,
     checkedAt: lastFailure ? new Date(lastFailure.at).toISOString() : lastSuccessAt ? new Date(lastSuccessAt).toISOString() : null,
   };
 }
@@ -637,9 +797,9 @@ export function credentialInfo(file = credentialFilePath()) {
  */
 export function moveSecretsToKeychain(file = credentialFilePath()) {
   const state = readState(file);
-  if (!state) return { ok: false, state: 'empty', moved: [], reason: 'no hay archivo de credenciales' };
-  if (keychainMode() === 'off') return { ok: false, state: 'off', moved: [], reason: 'MIKAMPUS_KEYCHAIN=off' };
-  if (!keychainBackend()) return { ok: false, state: 'unsupported', moved: [], reason: 'este sistema no tiene llavero compatible' };
+  if (!state) return { ok: false, state: 'empty', moved: [], reason: null };
+  if (keychainMode() === 'off') return { ok: false, state: 'off', moved: [], reason: 'keychain-off' };
+  if (!keychainBackend()) return { ok: false, state: 'unsupported', moved: [], reason: 'no-backend' };
   const candidates = SECRET_KEYS.filter((key) => (state.values[key] ?? '').trim());
   const written = [];
   // Deshace lo escrito. Lo que el llavero no deje borrar queda anotado como
@@ -649,39 +809,49 @@ export function moveSecretsToKeychain(file = credentialFilePath()) {
     const instance = keychainInstance(file);
     const stuck = keys.filter((key) => !['ok', 'missing'].includes(noteResult(keychainDelete(instance, key)).state));
     if (stuck.length === 0) return;
-    const current = readState(file);
-    const pendingDelete = listOf(current?.values, KEYCHAIN_PENDING_KEY);
-    for (const key of stuck) pendingDelete.add(key);
-    upsert(file, indexUpdate(current?.values, listOf(current?.values, KEYCHAIN_INDEX_KEY), pendingDelete));
+    mutate(file, (values) => {
+      const index = listOf(values, KEYCHAIN_INDEX_KEY);
+      const pendingDelete = listOf(values, KEYCHAIN_PENDING_KEY);
+      for (const key of stuck) if (!index.has(key)) pendingDelete.add(key);
+      return indexUpdate(values, index, pendingDelete);
+    });
   };
   for (const key of candidates) {
     const result = storeVerified(file, key, state.values[key]);
     if (result.state !== 'ok') {
       // La que falló también, si pudo quedar escrita aunque no se verificara.
       rollback(result.mayHaveWritten ? [...written, key] : written);
-      return { ok: false, state: result.state, failedKey: key, moved: [], reason: result.detail ?? null };
+      return { ok: false, state: result.state, failedKey: key, moved: [], reason: result.reason ?? null };
     }
     written.push(key);
   }
-  // Si el archivo cambió mientras se copiaba (otro proceso escribió), no se
-  // vacía nada: se vaciaría un valor que no es el que se verificó.
-  if (stampOf(file) !== state.stamp) {
-    rollback(written);
-    return { ok: false, state: 'changed', moved: [], reason: 'el archivo cambió mientras se movía; repítelo' };
-  }
-  const index = listOf(state.values, KEYCHAIN_INDEX_KEY);
-  const pendingDelete = listOf(state.values, KEYCHAIN_PENDING_KEY);
-  const update = {};
-  for (const key of candidates) {
-    update[key] = '';
-    index.add(key);
-    pendingDelete.delete(key);
-  }
-  if (candidates.length || pendingDelete.size !== listOf(state.values, KEYCHAIN_PENDING_KEY).size) {
-    upsert(file, { ...update, ...indexUpdate(state.values, index, pendingDelete) });
-  }
+  // Se vacía del archivo, bajo el lock y sobre una lectura fresca, solo lo que
+  // sigue valiendo lo mismo que se copió. Si otro proceso cambió una llave
+  // mientras tanto, esa no se toca: la copia que dejó mover en el llavero queda
+  // pendiente de borrar, salvo que el otro proceso la haya indexado (entonces
+  // la entrada es la suya, y se avisa para verificarla).
+  const moved = [];
+  const conflicts = [];
+  mutate(file, (values) => {
+    const index = listOf(values, KEYCHAIN_INDEX_KEY);
+    const pendingDelete = listOf(values, KEYCHAIN_PENDING_KEY);
+    const update = {};
+    for (const key of candidates) {
+      if ((values[key] ?? '') === state.values[key]) {
+        update[key] = '';
+        index.add(key);
+        pendingDelete.delete(key);
+        moved.push(key);
+      } else if (index.has(key)) {
+        conflicts.push(key);
+      } else {
+        pendingDelete.add(key);
+      }
+    }
+    return candidates.length ? { ...update, ...indexUpdate(values, index, pendingDelete) } : null;
+  });
   const pending = sweepPendingDeletes(file);
-  return { ok: true, state: 'ok', moved: candidates, pendingDelete: pending };
+  return { ok: true, state: 'ok', moved, conflicts, pendingDelete: pending };
 }
 
 /**

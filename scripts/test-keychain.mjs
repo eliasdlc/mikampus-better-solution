@@ -8,6 +8,7 @@
 // bloqueado no resucita; mover es todo o nada; y sin llavero todo sigue en el
 // archivo, como antes.
 import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -33,6 +34,10 @@ const input = args[0] === 'store' ? fs.readFileSync(0, 'utf8') : '';
 fs.appendFileSync(path.join(dir, 'calls.jsonl'), JSON.stringify({ tool: 'secret-tool', args, stdin: input.length }) + '\\n');
 const mode = fs.existsSync(path.join(dir, 'mode')) ? fs.readFileSync(path.join(dir, 'mode'), 'utf8').trim() : 'ok';
 if (mode === 'hang') { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000); process.exit(0); }
+// 'slow': cada llamada tarda, para que dos procesos se pisen a propósito.
+if (mode === 'slow') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+// 'echo': una herramienta indiscreta que repite en stderr lo que recibió.
+if (mode === 'echo') { process.stderr.write('falló con: ' + input + ' ' + args.join(' ') + '\\n'); process.exit(1); }
 if (mode === 'locked') { process.stderr.write('Cannot create an item in a locked collection\\n'); process.exit(1); }
 if (mode === 'noclear' && args[0] === 'clear') { process.stderr.write('Cannot create an item in a locked collection\\n'); process.exit(1); }
 if (mode === 'unavailable') { process.stderr.write('The name org.freedesktop.secrets was not provided by any .service files\\n'); process.exit(1); }
@@ -368,6 +373,132 @@ try {
     }
     const perCall = Number(process.hrtime.bigint() - t0) / 1e6 / rounds;
     console.log(`lectura del llavero sin caché: ${perCall.toFixed(1)} ms por llamada (secret-tool falso en Node)`);
+  }
+
+  if (process.platform === 'linux') {
+    // ── R2-F1. Procesos que escriben a la vez no pierden secretos del índice. ──
+    // Cada uno es un proceso de verdad y el llavero falso tarda 300 ms por
+    // llamada, así que las escrituras se solapan siempre, no por suerte.
+    const childFile = path.join(dir, 'child.mjs');
+    fs.writeFileSync(
+      childFile,
+      `const store = await import(${JSON.stringify(path.resolve('src/credentialStore.js'))});
+const [op, value] = process.argv.slice(2);
+if (op === 'token') store.writePvaToken(value);
+if (op === 'access') store.writePvaAccessKey(value);
+if (op === 'login') store.writeCredential({ username: 'ana', password: value });
+if (op === 'pva') store.writePvaPassword(value);
+if (op === 'forget') store.forgetPvaToken();
+if (op === 'unlink') store.deletePvaCredential();
+if (op === 'erase') store.eraseAllSecrets();
+if (op === 'move') store.moveSecretsToKeychain();
+`
+    );
+    const childEnv = { ...process.env };
+    const runAll = (ops) =>
+      Promise.all(
+        ops.map(
+          ([op, value]) =>
+            new Promise((resolve, reject) => {
+              const child = spawn(process.execPath, [childFile, op, value ?? ''], { env: childEnv, stdio: ['ignore', 'ignore', 'pipe'] });
+              let err = '';
+              child.stderr.on('data', (chunk) => (err += chunk));
+              child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`${op} salió con ${code}: ${err}`))));
+            })
+        )
+      );
+    // Cada secreto está o legible por el índice, o anotado para borrar.
+    const assertNoOrphans = (when) => {
+      credentials.resetKeychainMemory();
+      const { locations, pendingDelete } = credentials.credentialLocations();
+      for (const key of credentials.SECRET_KEYS) {
+        setMode('ok');
+        const inKeychain = keychain.keychainGet(credentials.keychainInstance(credentialFile), key).state === 'ok';
+        if (inKeychain) {
+          assert.ok(locations[key] === 'keychain' || pendingDelete.includes(key), `${when}: ${key} quedó en el llavero sin índice ni pendiente`);
+        }
+      }
+    };
+
+    setMode('ok');
+    fs.writeFileSync(credentialFile, 'OTRA_COSA=1\nMIKAMPUS_PORTAL_USER=ana\n');
+    for (const entry of fs.readdirSync(store)) fs.rmSync(path.join(store, entry));
+    setMode('slow');
+    await runAll([
+      ['token', 'token-a'],
+      ['access', 'llave-b'],
+      ['login', 'clave-c'],
+      ['pva', 'clave-pva-d'],
+    ]);
+    setMode('ok');
+    credentials.resetKeychainMemory();
+    assert.equal(credentials.readPvaToken(), 'token-a', 'el token de un proceso sobrevive a la escritura de otro');
+    assert.equal(credentials.readPvaAccessKey(), 'llave-b', 'y la llave de acceso del otro también');
+    assert.deepEqual(credentials.readCredential(), { username: 'ana', password: 'clave-c' }, 'y el login que cayó en medio');
+    assert.equal(credentials.readPvaCredential()?.password, 'clave-pva-d');
+    assert.match(fileText(), /^OTRA_COSA=1$/m, 'una línea ajena sobrevive');
+    assertNoOrphans('escrituras a la vez');
+
+    setMode('slow');
+    await runAll([['unlink'], ['token', 'token-e'], ['forget'], ['login', 'clave-f'], ['access', 'llave-g']]);
+    assert.match(fileText(), /^MIKAMPUS_PORTAL_USER=ana$/m, 'el usuario sobrevive a borrados y escrituras a la vez');
+    assert.match(fileText(), /^OTRA_COSA=1$/m);
+    assertNoOrphans('borrados y escrituras a la vez');
+
+    fs.writeFileSync(credentialFile, fileText().replace(/^MIKAMPUS_PVA_PASSWORD=.*$/m, 'MIKAMPUS_PVA_PASSWORD=en-el-archivo'));
+    setMode('slow');
+    await runAll([['erase'], ['access', 'llave-h'], ['move'], ['token', 'token-i']]);
+    assertNoOrphans('borrar todo, mover y escribir a la vez');
+
+    // ── R2-F1. Un lock de un proceso muerto no bloquea un login. ──
+    setMode('ok');
+    const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' });
+    fs.writeFileSync(`${credentialFile}.lock`, JSON.stringify({ pid: Number(dead.stdout), at: Date.now(), token: 'muerto' }));
+    let t = Date.now();
+    credentials.writeCredential({ username: 'ana', password: 'tras-un-muerto' });
+    assert.ok(Date.now() - t < 2000, 'el lock de un proceso muerto se detecta enseguida');
+    assert.equal(fs.existsSync(`${credentialFile}.lock`), false, 'y no queda lock después');
+    // Uno vivo pero viejo (un proceso colgado) caduca.
+    fs.writeFileSync(`${credentialFile}.lock`, JSON.stringify({ pid: process.ppid, at: Date.now() - 60_000, token: 'viejo' }));
+    t = Date.now();
+    credentials.writePvaToken('tras-un-viejo');
+    assert.ok(Date.now() - t < 2000, 'un lock vencido no espera');
+    credentials.resetKeychainMemory();
+    assert.equal(credentials.readPvaToken(), 'tras-un-viejo');
+
+    // ── R2-F3. El mismo archivo por un enlace simbólico es la misma instancia. ──
+    const linked = path.join(dir, 'enlace');
+    fs.symlinkSync(path.dirname(credentialFile), linked);
+    assert.equal(
+      credentials.keychainInstance(path.join(linked, 'credenciales.env')),
+      credentials.keychainInstance(credentialFile),
+      'un symlink al data dir no crea otra instancia'
+    );
+
+    // ── R2-F4. Lo que la herramienta escribe en stderr no sale a ninguna parte. ──
+    const leaked = 'secreto-que-no-sale-42';
+    setMode('echo');
+    credentials.resetKeychainMemory();
+    const direct = keychain.keychainSet(instance, 'MIKAMPUS_PVA_TOKEN', leaked);
+    assert.ok(!JSON.stringify(direct).includes(leaked), 'el resultado de keychain.js no trae el stderr');
+    credentials.writePvaToken(leaked);
+    assert.ok(!JSON.stringify(credentials.credentialStoreInfo()).includes(leaked), 'el estado no trae el stderr');
+    assert.ok(!JSON.stringify(credentials.keychainStatus()).includes(leaked));
+    assert.ok(typeof credentials.keychainStatus().reason === 'string', 'trae una razón con nombre');
+    fs.writeFileSync(credentialFile, fileText().replace(/^MIKAMPUS_PVA_TOKEN=.*$/m, 'MIKAMPUS_PVA_TOKEN='));
+    fs.appendFileSync(credentialFile, 'MIKAMPUS_LLAVERO=MIKAMPUS_PVA_TOKEN\n');
+    credentials.resetKeychainMemory();
+    try {
+      credentials.readPvaToken();
+    } catch (err) {
+      assert.ok(!`${err.message} ${JSON.stringify(err)}`.includes(leaked), 'el error no trae el stderr');
+    }
+    fs.writeFileSync(credentialFile, fileText().replace(/^MIKAMPUS_PVA_TOKEN=.*$/m, `MIKAMPUS_PVA_TOKEN=${leaked}`));
+    const cli = spawnSync(process.execPath, [path.resolve('bin/mikampus.mjs'), 'llavero', 'mover'], { env: childEnv, encoding: 'utf8' });
+    assert.ok(!`${cli.stdout}${cli.stderr}`.includes(leaked), 'mover no lo imprime');
+    const estado = spawnSync(process.execPath, [path.resolve('bin/mikampus.mjs'), 'llavero', 'estado'], { env: childEnv, encoding: 'utf8' });
+    assert.ok(!`${estado.stdout}${estado.stderr}`.includes(leaked), 'estado tampoco');
+    setMode('ok');
   }
 
   // ── 13. MIKAMPUS_KEYCHAIN=off: todo en el archivo, ninguna llamada. ──
