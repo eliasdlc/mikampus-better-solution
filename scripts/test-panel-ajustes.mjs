@@ -74,9 +74,6 @@ assert.equal(s.connectionsLine(never, ok, reading(['coursework'])).text, 'Al dí
 assert.deepEqual(s.cardsLine({ cards: [{ key: 'dinero', visible: true }, { key: 'notas', visible: true }, { key: 'tramites', visible: true }, { key: 'inscripcion', visible: true }] }), { text: 'Las 4 a la vista', asks: false });
 assert.equal(s.cardsLine({ cards: [{ key: 'dinero', visible: true }, { key: 'notas', visible: false }, { key: 'tramites', visible: true }, { key: 'inscripcion', visible: true }] }).text, '1 oculta, 3 a la vista');
 
-assert.equal(s.agentsLine({ areas: [{ kind: 'write', grants: { duet: { granted: true }, codex: { granted: false } } }, { kind: 'read', grants: { duet: { granted: true } } }] }).text, '1 permiso para escribir');
-assert.equal(s.agentsLine({ areas: [] }).text, 'Ninguno puede escribir');
-
 assert.deepEqual(s.dataLine({ lastSuccessfulAt: at(3, 30), due: false }, now), { text: 'Última copia hoy, 3:30 a. m.', asks: false });
 assert.equal(s.dataLine({ lastSuccessfulAt: null, due: true }, now).asks, true, 'sin copia, pide una');
 assert.equal(s.dataLine({ lastSuccessfulAt: at(3, 30, 17), due: true }, now).text, 'Falta la copia de hoy; la última, el dom 17 ene, 3:30 a. m.');

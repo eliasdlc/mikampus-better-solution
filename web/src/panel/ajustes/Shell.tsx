@@ -4,8 +4,11 @@ import { useQuery } from '@tanstack/react-query';
 import { fetchStatus } from '../../lib/api.ts';
 import { Icon, type IconName } from '../ui/Icon.tsx';
 import { PageHeader } from '../ui/PageHeader.tsx';
-import { fetchCards, fetchGrants, fetchReading, fetchSync } from './api.ts';
-import { accountState, agentsLine, cardsLine, connectionsLine, dataLine, type IndexLine } from './status.ts';
+import { PERMISSIONS_KEY, fetchPermissions } from './agentes/api.ts';
+import { agentsLine } from './agentes/rules.ts';
+import { fetchCards, fetchReading, fetchSync } from './api.ts';
+import { fetchAvisos } from './avisos/api.ts';
+import { accountState, avisosLine, cardsLine, connectionsLine, dataLine, type IndexLine } from './status.ts';
 
 // The shell of Ajustes (DESIGN.md, "Ajustes (ronda 4)"). On the phone, an index
 // whose sections open as pushed pages with "Atrás"; from 1024 px, the index on
@@ -49,14 +52,15 @@ function useIndexLines(): Record<Slug, IndexLine> {
   const sync = useQuery({ queryKey: ['ajustes', 'sync'], queryFn: fetchSync, retry: false });
   const reading = useQuery({ queryKey: ['ajustes', 'reading'], queryFn: fetchReading, retry: false });
   const cards = useQuery({ queryKey: ['ajustes', 'cards'], queryFn: fetchCards, retry: false });
-  const grants = useQuery({ queryKey: ['ajustes', 'grants'], queryFn: fetchGrants, retry: false });
+  const permissions = useQuery({ queryKey: PERMISSIONS_KEY, queryFn: fetchPermissions, retry: false });
+  const avisos = useQuery({ queryKey: ['avisos'], queryFn: fetchAvisos, retry: false });
   const pva = sync.data ? accountState(sync.data.sources, sync.data.pvaHold, 'pva') : null;
   const micampus = sync.data ? accountState(sync.data.sources, sync.data.hold, 'micampus') : null;
   return {
     conexiones: connectionsLine(pva, micampus, reading.data ?? null),
-    agentes: agentsLine(grants.data ?? null),
+    agentes: agentsLine(permissions.data ?? null),
     tarjetas: cardsLine(cards.data ?? null),
-    avisos: { text: 'Notificaciones y aviso antes de clase', asks: false },
+    avisos: avisosLine(avisos.data?.settings ?? null),
     datos: dataLine(status.data?.backup ?? null, now),
     mas: { text: 'Tema, sesión, actualizaciones y diagnósticos', asks: false },
   };

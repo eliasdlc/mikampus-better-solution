@@ -209,6 +209,23 @@ export function toolsOfArea(key: AreaKey): string[] {
     .sort();
 }
 
+// The tools of the action lane, which only the laptop has (src/mcp/actions.js).
+// Every other writing tool is of the write lane, which only the connector has
+// (src/mcp/write.js).
+const ACTION_LANE_TOOLS: readonly string[] = ['propose_action', 'confirm_action', 'cancel_action', 'list_pending_actions'];
+
+/**
+ * Whether granting this area to this connection changes anything today. Ajustes
+ * offers no switch that does nothing: an area no tool needs yet, or whose tools
+ * the connection does not have. A reading area also acts through the sources it
+ * covers (payments has no tool, and decides the text of the holds).
+ */
+export function areaActsOn(key: AreaKey, connection: Connection): boolean {
+  if (areaOf(key).kind === 'read') return Object.values(TOOL_AREAS).includes(key) || Object.values(SYNC_SOURCE_AREAS).includes(key);
+  if (connection === 'laptop') return Object.values(ACTION_KIND_AREAS).includes(key);
+  return Object.entries(TOOL_AREAS).some(([tool, area]) => area === key && !ACTION_LANE_TOOLS.includes(tool));
+}
+
 // ── Grants ──────────────────────────────────────────────────────────────────
 
 // A row of agent_grant, as SQLite hands it over. Times in ms.
@@ -425,8 +442,6 @@ export function agentLogValues(row: Partial<Record<keyof LogRow, unknown>> & { u
     text(row.actor),
   ];
 }
-
-const ACTION_LANE_TOOLS: readonly string[] = ['propose_action', 'confirm_action', 'cancel_action', 'list_pending_actions'];
 
 /** The names of one call that the record keeps, taken from its arguments. */
 export function loggedCall(name: string, args: CallArgs & { dryRun?: unknown }, { ticketKind = () => null }: CallLookups = {}): Pick<LogRow, 'tool' | 'action' | 'phase'> {
