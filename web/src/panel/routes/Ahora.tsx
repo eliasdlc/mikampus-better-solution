@@ -5,7 +5,7 @@ import { fetchFocus, finishTask, startTask, undoFocus, type Focus } from '../aho
 import { NowCard } from '../ahora/NowCard.tsx';
 import { afterNow, chooseTask, fullTitle, progressToday, safeUrl, tasksFrom, type Task } from '../ahora/tasks.ts';
 import { clockOf } from '../ahora/time.ts';
-import { useNow, usePanelQuery } from '../ahora/usePanelQuery.ts';
+import { keepReading, useNow, usePanelQuery } from '../ahora/usePanelQuery.ts';
 import { fetchCambios } from '../cambios/api.ts';
 import { sinceYesterdayLine } from '../cambios/text.ts';
 import { longDate } from '../format.ts';
@@ -49,7 +49,7 @@ export function Ahora() {
   const [chosen, setChosen] = useState<string | null>(null);
 
   // Every answer of the focus routes is the whole new state: put it in the cache.
-  const keep = (focus: Focus) => client.setQueryData(['panel', 'ahora'], focus);
+  const keep = (focus: Focus) => keepReading(client, 'ahora', focus);
   const start = useMutation({ mutationFn: startTask, onSuccess: keep });
   const finish = useMutation({ mutationFn: finishTask, onSuccess: keep });
   const undo = useMutation({ mutationFn: undoFocus, onSuccess: keep });

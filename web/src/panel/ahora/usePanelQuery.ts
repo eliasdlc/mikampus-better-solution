@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, type QueryClient } from '@tanstack/react-query';
 
 // One read of the Panel with the last reading kept. When the connection to
 // mikampus drops, the screen keeps what it had and says when that was read
@@ -26,6 +26,12 @@ function writeSaved<T>(key: string, data: T): void {
   }
 }
 
+/** For an action whose answer is the whole new state: the cache and the kept reading move together. */
+export function keepReading<T>(client: QueryClient, key: string, data: T): void {
+  client.setQueryData(['panel', key], data);
+  writeSaved(key, data);
+}
+
 export function usePanelQuery<T>(key: string, load: () => Promise<T>, refreshMs = 60_000) {
   const saved = readSaved<T>(key);
   const query = useQuery({
@@ -37,6 +43,9 @@ export function usePanelQuery<T>(key: string, load: () => Promise<T>, refreshMs 
     },
     initialData: saved?.data,
     initialDataUpdatedAt: saved?.savedAt,
+    // A kept reading only covers the gap: a screen that opens always asks again,
+    // or a reload would show for a while what changed just before it.
+    refetchOnMount: 'always',
     refetchInterval: refreshMs,
     refetchOnWindowFocus: true,
     retry: 1,
