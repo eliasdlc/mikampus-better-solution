@@ -206,13 +206,15 @@ export function EnrollmentContext({
       {/* ── 2. Tu hora personal ────────────────────────────────────────── */}
       <Card
         title="Tu hora de inscripción"
-        source={portalAppointment ? 'confirmada por PeopleSoft' : 'no publicada por el portal'}
+        source={portalAppointment ? 'confirmada por PeopleSoft' : enrollmentWindow ? 'no publicada por el portal' : 'sin leer'}
       >
         {portalAppointment ? (
           <p className="text-sm">{new Date(portalAppointment).toLocaleString('es-DO')}</p>
-        ) : (
+        ) : enrollmentWindow ? (
           // A day without an hour is not an hour: mikampus does not guess one.
           <p className="text-muted text-xs">El portal publica la fecha pero no la hora. Tu escuela te la comunica.</p>
+        ) : (
+          <p className="text-muted text-xs">Se sabe al leer el período de este ciclo.</p>
         )}
         <p className="text-muted text-xs">
           mikampus no inscribe por su cuenta: la inscripción la confirmas tú desde el carrito.
@@ -363,7 +365,7 @@ export function EnrollmentContext({
               ))}
             </fieldset>
 
-            <p className="text-muted text-xs">El vigía solo avisa: la inscripción la confirmas tú.</p>
+            <p className="text-muted text-xs">El watcher solo avisa: la inscripción la confirmas tú.</p>
           </>
         )}
         {watch.error && <p className="text-closed text-xs">{(watch.error as Error).message}</p>}
