@@ -791,7 +791,7 @@ const PERSONAL_TABLES = [
   'pva_course_pref',
   // The Panel: which cards are hidden, the last reading it compares against,
   // the changes found and which ones were seen.
-  'panel_card_pref', 'panel_snapshot', 'panel_change', 'panel_change_seen',
+  'panel_card_pref', 'panel_snapshot', 'panel_change', 'panel_change_seen', 'panel_focus',
 ];
 // Los `kind` de sync_log de esos mismos datos: hay que borrarlos también, o el
 // StalenessTag seguiría diciendo "actualizado hace 2h" sobre tablas ya vacías.
