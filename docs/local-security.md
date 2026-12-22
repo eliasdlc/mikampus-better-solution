@@ -123,8 +123,10 @@ a la herramienta por stdin y vuelve por stdout. Cada llamada tiene un timeout de
 **Una instalación que ya existía no se mueve sola.** Sus secretos siguen en el
 archivo, y se leen de ahí, hasta que la persona corre `mikampus llavero mover`:
 escribe cada uno en el llavero, lo lee de vuelta, compara, y solo si todos salen
-bien los vacía del archivo en una sola escritura. Ante cualquier falla el
-archivo queda idéntico y lo que alcanzó a escribirse en el llavero se borra.
+bien los vacía del archivo en una sola escritura. Ante cualquier falla los
+secretos del archivo quedan como estaban y lo que alcanzó a escribirse en el
+llavero se borra; si el llavero tampoco deja borrar eso, se anota en
+`MIKAMPUS_LLAVERO_POR_BORRAR` (la única línea que cambia) y se reintenta.
 `mikampus llavero estado` dice dónde vive cada uno y comprueba que los del
 llavero de verdad estén, sin enseñar ninguno. `mikampus status` y la pantalla de
 Ajustes (`credentialStore` en el estado) dicen qué almacén está en uso.
@@ -145,8 +147,9 @@ Por llave: si el archivo tiene un valor, manda el archivo. Si está vacío y el
 una contraseña a mano en el archivo sigue aplicando en la próxima operación,
 sin reiniciar.
 
-Lo que cambia con el llavero: leerlo lanza un proceso, y el middleware de la web
-lee la contraseña en cada request. Por eso un valor leído del llavero se guarda
+Lo que cambia con el llavero: leerlo lanza un proceso. El middleware de la web
+ya no lee la contraseña en cada request (le basta saber que está guardada), pero
+un re-login o una sincronización sí la leen. Por eso un valor leído del llavero se guarda
 en la memoria del proceso hasta que el archivo cambie (toda escritura o borrado
 de cualquier proceso de mikampus, sea el agente, la CLI o el MCP, reescribe el
 archivo y cambia su inode) o pasen 60 s, que es el techo para un cambio hecho
@@ -157,21 +160,33 @@ lectura contra el `secret-tool` falso de los tests (escrito en Node) unos 35 a
 55 ms; el costo contra un llavero real no está medido. Lo que está en el archivo
 no lanza ningún proceso.
 
-Un llavero bloqueado se lee como "no hay credencial": la web pide iniciar
-sesión otra vez y la sincronización desatendida (`deploy/aula-a-kino`, el
-watcher) se detiene sin borrar nada. No se reintenta en bucle.
+Un llavero bloqueado NO es "no hay credencial". Saber si hay credencial (el
+middleware de la web, el watcher, el disparo programado, la vinculación de la
+PVA) se decide por el archivo y su índice, sin leer el llavero: nadie queda
+fuera de la sesión, nada se cancela ni se pausa por credencial. Leer el secreto
+de verdad (un re-login, sacar un token) con el llavero bloqueado lanza
+`KeychainUnreadableError`, que le pide al estudiante desbloquear el llavero y
+nunca borra la credencial ni cuenta como contraseña rechazada. La sincronización
+desatendida (`deploy/aula-a-kino`) falla esa corrida con ese mensaje y la
+siguiente vuelve a intentar. Si la marca de "la PVA rechazó esta contraseña" no
+se puede leer, no se intenta vincular la PVA con la contraseña del portal: no se
+gasta un intento a ciegas.
 
 ### Borrar
 
-Cerrar sesión, un rechazo de contraseña y "borrar todo" vacían el secreto en los
-dos lugares. El orden importa: primero se saca del índice en el archivo, en una
+Cerrar sesión, un rechazo de contraseña y "borrar todo" vacían sus secretos en
+el archivo y piden al llavero borrar cada una de sus llaves, estén o no en el
+índice. El orden importa: primero se saca del índice en el archivo, en una
 escritura atómica, y después se borra del llavero. Si el llavero no deja borrar
 (bloqueado), la llave queda anotada en `MIKAMPUS_LLAVERO_POR_BORRAR` y se
 reintenta en el próximo borrado o con `mikampus llavero mover`, pero ya no se
 lee nunca: una contraseña rechazada no puede volver cuando el llavero se
-desbloquea y gastar un intento contra una cuenta que se bloquea. Por la misma
-razón, `mikampus erase-data --yes` conserva el archivo si el llavero no soltó
-algo, porque es el único registro de qué quedó allá. Las entradas del llavero
+desbloquea y gastar un intento contra una cuenta que se bloquea. Lo mismo pasa
+con una copia que se escribió en el llavero pero no se pudo verificar. Donde no
+hay servicio de llavero en la sesión no hay nada que anotar. "Borrar todo" (la
+web y `mikampus erase-data --yes`) borra lo demás igual, pero responde con un
+error que nombra los secretos que quedaron en vez de decir que terminó, y
+conserva el archivo, porque es el único registro de qué quedó allá. Las entradas del llavero
 llevan un hash de la ruta del archivo, así que un data dir de prueba nunca pisa
 las del de verdad.
 
