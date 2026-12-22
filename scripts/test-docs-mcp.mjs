@@ -1,11 +1,10 @@
-// La lista de herramientas MCP del README contra las que el servidor registra.
-// El README es lo que lee un estudiante antes de encender un carril que escribe
-// en su matrícula: una herramienta que falta, una inventada o una que escribe y
-// no lo dice es un error, no un detalle de redacción.
+// The tool list of docs/mcp.md against the tools the server registers.
+// A student reads that page before turning on a lane that writes on their
+// enrollment: a missing tool, an invented one, or one that writes and does not
+// say so is a defect, not wording.
 //
-// Los nombres salen de un servidor en memoria con los tres carriles puestos, no
-// de una lista copiada acá, así que una herramienta nueva rompe este test hasta
-// que tenga su fila.
+// The names come from an in-memory server with its three lanes on, never from a
+// copied list, so a new tool breaks this test until it has its row.
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -13,36 +12,28 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const dir = await mkdtemp(path.join(tmpdir(), 'mikampus-readme-mcp-'));
+const dir = await mkdtemp(path.join(tmpdir(), 'mikampus-docs-mcp-'));
 process.env.MIKAMPUS_DB = path.join(dir, 'test.db');
 process.env.MIKAMPUS_DATA_DIR = dir;
 process.env.MIKAMPUS_SILENT = '1';
 
-const SECTION = '## Tu agente de IA (MCP)';
-// Nombres con forma de herramienta que el README cita y no lo son.
+const PAGE = 'docs/mcp.md';
+// Names shaped like a tool that the page quotes and are not one.
 // Permission area keys look like tool names too.
 const { AREA_KEYS } = await import('../src/shared/permissions.ts');
 const NOT_TOOLS = new Set(['action_log', ...AREA_KEYS]);
 const LANES = {
-  '### Lo que puede leer': 'read',
-  '#### El carril de escritura': 'write',
-  '#### El carril de acción': 'action',
+  '## Lo que puede leer': 'read',
+  '### El carril de escritura': 'write',
+  '### El carril de acción': 'action',
 };
 
-function sectionOf(readme) {
-  const start = readme.indexOf(`${SECTION}\n`);
-  assert.notEqual(start, -1, `README.md no tiene la sección "${SECTION}"`);
-  const end = readme.indexOf('\n## ', start + SECTION.length);
-  return readme.slice(start, end === -1 ? undefined : end);
-}
-
-// Una fila de herramienta es la que abre con un nombre entre backticks. El
-// carril sale del encabezado bajo el que está.
+// A tool row opens with a name in backticks; its lane is the heading above it.
 function documentedTools(section) {
   const rows = [];
   let lane = null;
   for (const line of section.split('\n')) {
-    if (/^#{3,4} /.test(line)) lane = LANES[line.trim()] ?? null;
+    if (/^#{2,3} /.test(line)) lane = LANES[line.trim()] ?? null;
     const name = line.match(/^\| `([a-z_]+)` \|/)?.[1];
     if (!name) continue;
     const cells = line.split('|').slice(1, -1).map((cell) => cell.trim());
@@ -61,7 +52,7 @@ try {
   const writeNames = new Set(await registerWrites(server));
   const actionNames = new Set(await registerActions(server));
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-  const client = new Client({ name: 'test-readme', version: '1.0.0' });
+  const client = new Client({ name: 'test-docs-mcp', version: '1.0.0' });
   await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
   const { tools } = await client.listTools();
   await client.close();
@@ -76,34 +67,34 @@ try {
       },
     ])
   );
-  const section = sectionOf(await readFile(path.join(root, 'README.md'), 'utf8'));
+  const section = await readFile(path.join(root, PAGE), 'utf8');
   const rows = documentedTools(section);
   const documented = new Set(rows.map((row) => row.name));
 
   const missing = [...registered.keys()].filter((name) => !documented.has(name));
-  assert.deepEqual(missing, [], `README.md, "${SECTION}": falta la fila de ${missing.join(', ')}. Agrégala en la tabla de su carril.`);
+  assert.deepEqual(missing, [], `${PAGE}: falta la fila de ${missing.join(', ')}. Agrégala en la tabla de su carril.`);
 
-  // También en la prosa: un nombre viejo en un párrafo engaña igual que en una fila.
+  // In the prose too: an old name in a paragraph misleads as much as in a row.
   const quoted = [...section.matchAll(/`([a-z]+(?:_[a-z]+)+)`/g)].map((match) => match[1]);
   const invented = [...new Set([...documented, ...quoted])].filter((name) => !registered.has(name) && !NOT_TOOLS.has(name));
-  assert.deepEqual(invented, [], `README.md, "${SECTION}": ${invented.join(', ')} no existe en src/mcp. Quítala o corrige el nombre.`);
+  assert.deepEqual(invented, [], `${PAGE}: ${invented.join(', ')} no existe en src/mcp. Quítala o corrige el nombre.`);
 
-  assert.equal(rows.length, documented.size, 'README.md: una herramienta tiene más de una fila');
+  assert.equal(rows.length, documented.size, `${PAGE}: una herramienta tiene más de una fila`);
 
   for (const row of rows) {
     const tool = registered.get(row.name);
-    assert.equal(row.lane, tool.lane, `README.md: ${row.name} es del carril "${tool.lane}" y está en la tabla de "${row.lane}"`);
-    assert.ok(row.what, `README.md: ${row.name} no dice qué hace`);
-    // Las tablas de lectura no tienen columna "Escribe en": ninguna escribe.
+    assert.equal(row.lane, tool.lane, `${PAGE}: ${row.name} es del carril "${tool.lane}" y está en la tabla de "${row.lane}"`);
+    assert.ok(row.what, `${PAGE}: ${row.name} no dice qué hace`);
+    // Reading tables have no "Escribe en" column: none of them writes.
     const saysReadOnly = row.lane === 'read' ? row.writes === null : row.writes === 'Nada';
     assert.equal(
       saysReadOnly,
       tool.readOnly,
-      `README.md: ${row.name} tiene readOnlyHint ${tool.readOnly} y la columna "Escribe en" dice "${row.writes ?? '(sin columna)'}"`
+      `${PAGE}: ${row.name} tiene readOnlyHint ${tool.readOnly} y la columna "Escribe en" dice "${row.writes ?? '(sin columna)'}"`
     );
   }
 
-  console.log(`✓ README y MCP: ${registered.size} herramientas, las mismas en los dos`);
+  console.log(`✓ docs/mcp.md y MCP: ${registered.size} herramientas, las mismas en los dos`);
 } finally {
   db.close();
   await rm(dir, { recursive: true, force: true });

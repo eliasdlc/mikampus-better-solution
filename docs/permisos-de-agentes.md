@@ -2,8 +2,8 @@
 
 What an AI agent may do through the MCP is decided by area, by the student.
 This page is for whoever changes the MCP or the permissions: what the rule is,
-where it lives, and what must stay true. The student-facing summary is in the
-README, "Lo que le permites, área por área".
+where it lives, and what must stay true. The student-facing summary is in
+[mcp.md](mcp.md), "Lo que le permites, área por área".
 
 ## The rule
 
