@@ -287,6 +287,15 @@ try {
   const denied = await call(READ, 'pva_alerts', { enabled: false });
   assert.ok(denied.error || denied.result?.isError, 'con el token de lectura la herramienta de escritura no existe');
 
+  // The write token alone is not enough: writing areas start off, and the tool
+  // stays listed but refuses until the student grants its area.
+  assert.ok(writeTools.some((tool) => tool.name === 'pva_alerts'), 'a refused tool stays listed');
+  const ungranted = await call(WRITE, 'pva_alerts', { enabled: false });
+  assert.equal(ungranted.result.isError, true, 'without the grant, no preview');
+  assert.match(ungranted.result.content[0].text, /calendar_reminders.*Ajustes, Agentes de IA.*mikampus permisos/);
+  const { grantPermission, revokePermission } = await import('../src/permissions.js');
+  grantPermission(USER, 'connector', 'calendar_reminders');
+
   const preview = await call(WRITE, 'pva_alerts', { enabled: false });
   assert.equal(preview.result.isError, undefined, preview.result.content?.[0]?.text);
   const token = preview.result.structuredContent.confirmToken;
@@ -299,6 +308,45 @@ try {
   assert.match(done.result.content[0].text, /VERIFICADO/);
   const reused = await call(WRITE, 'pva_alerts', { enabled: false, dryRun: false, confirmToken: token });
   assert.equal(reused.result.isError, true, 'el mismo token no ejecuta dos veces');
+
+  // A revoke between the preview and the execution wins: the check runs on
+  // every call, not when the session opens.
+  {
+    const again = await call(WRITE, 'pva_alerts', { enabled: true });
+    const pending = again.result.structuredContent.confirmToken;
+    revokePermission(USER, 'connector', 'calendar_reminders');
+    const afterRevoke = await call(WRITE, 'pva_alerts', { enabled: true, dryRun: false, confirmToken: pending });
+    assert.equal(afterRevoke.result.isError, true, 'a revoke is immediate');
+    assert.match(afterRevoke.result.content[0].text, /no tiene permiso/);
+  }
+
+  // No agent enrolls by itself: neither the MCP nor the lane offers it.
+  {
+    assert.ok(!writeTools.some((tool) => tool.name === 'micampus_schedule_enroll'), 'no scheduled enrollment in the MCP');
+    const watch = writeTools.find((tool) => tool.name === 'micampus_watch');
+    assert.ok(watch, 'the seat watch that only notifies stays');
+    assert.deepEqual(Object.keys(watch.inputSchema.properties).sort(), ['confirmToken', 'dryRun', 'enabled', 'scope']);
+    const direct = (kind, args) =>
+      fetch(`http://127.0.0.1:${lanePort}/api/agente/prepare`, {
+        method: 'POST',
+        headers: { ...agentHeader, 'content-type': 'application/json' },
+        body: JSON.stringify({ kind, args }),
+      });
+    for (const [kind, args] of [
+      ['micampus_schedule_enroll', { atISO: '2027-01-08T08:30:00-04:00' }],
+      ['micampus_schedule_enroll', { atISO: null }],
+      ['micampus_watch', { enabled: true, autoEnroll: true }],
+      ['micampus_watch', { enabled: true, autoEnroll: false }],
+      ['micampus_watch', { enabled: true, appointmentAt: '2027-01-08T08:30:00-04:00' }],
+    ]) {
+      const response = await direct(kind, args);
+      assert.equal(response.status, 403, `${kind} ${JSON.stringify(args)} is refused even when called directly`);
+      assert.match((await response.json()).error, /no inscribe por su cuenta/);
+    }
+    const notifyOnly = await direct('micampus_watch', { enabled: true });
+    assert.equal(notifyOnly.status, 200, 'the watch that only notifies prepares');
+    assert.match((await notifyOnly.json()).preview.efecto, /No inscribe nada/);
+  }
 
   // ── sync_now: fuerza las fuentes pedidas con la sesión del agente y dice qué pasó ──
   {
@@ -314,7 +362,8 @@ try {
     assert.match(synced.result.content[0].text, /actualizadas.*pvaForums: updated/);
     const bad = await call(WRITE, 'sync_now', { datasets: ['inventada'] });
     assert.equal(bad.result.isError, true);
-    assert.match(bad.result.content[0].text, /Fuentes desconocidas/);
+    // The gate refuses a source with no area before the lane sees it.
+    assert.match(bad.result.content[0].text, /La fuente inventada no existe o no tiene un área de permisos/);
     const readSync = await call(READ, 'sync_now', { datasets: ['pvaForums'] });
     assert.ok(readSync.error || readSync.result?.isError, 'sync_now no existe con el token de lectura');
   }
