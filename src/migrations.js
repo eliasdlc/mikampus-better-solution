@@ -308,6 +308,13 @@ export const MIGRATIONS = [
     minCompatibleVersion: 1,
     up: createAccountTables,
   },
+  {
+    version: 24,
+    name: 'panel-foco',
+    // Tabla nueva y nada más: una app de esquema 23 no la conoce y no la toca.
+    minCompatibleVersion: 1,
+    up: createPanelFocusTable,
+  },
 ];
 
 
@@ -1791,5 +1798,31 @@ export function createAccountTables(db) {
       read_at     INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_professor_evaluations_user ON professor_evaluations (user_id, closes_on);
+  `);
+}
+
+/**
+ * Lo que Ahora recuerda entre recargas (src/panelFocus.js): la tarea que el
+ * estudiante empezó y las que marcó "Listo" hoy.
+ *
+ * Es solo una marca dentro de mikampus: "Listo" nunca entrega nada en la PVA.
+ * Por eso la fila guarda el título y la materia tal como se vieron, no una
+ * referencia a una tabla pva_*. Las horas van en milisegundos (Date.now()),
+ * como el resto de panel_*. Un índice único parcial garantiza que solo hay
+ * una tarea en curso por persona.
+ */
+export function createPanelFocusTable(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS panel_focus (
+      focus_id     INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id      INTEGER NOT NULL,
+      task_key     TEXT    NOT NULL,
+      title        TEXT    NOT NULL,
+      course_label TEXT,
+      started_at   INTEGER NOT NULL,
+      finished_at  INTEGER
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_panel_focus_active ON panel_focus (user_id) WHERE finished_at IS NULL;
+    CREATE INDEX IF NOT EXISTS idx_panel_focus_recent ON panel_focus (user_id, finished_at DESC);
   `);
 }
