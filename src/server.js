@@ -1851,18 +1851,13 @@ app.get('/api/actions', (req, res) => {
   res.json({ actions: readActions(req.userId) });
 });
 
+// Fixed-time enrollment no longer exists (DESIGN.md, Inscripción ronda 4).
+// 410 Gone, so an old client learns why instead of a bare 404.
 app.post('/api/schedule', (req, res) => {
-  try {
-    requireScraperMutationSupport();
-    const at = new Date(req.body?.atISO).getTime();
-    if (Number.isNaN(at) || at <= Date.now()) throw new Error('La hora debe ser futura y válida');
-    scheduler.scheduleFixedTime(req.userId, req.body.atISO);
-    res.json({ ok: true });
-  } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
+  res.status(410).json({ error: scheduler.SCHEDULE_RETIRED_NOTICE });
 });
 
+// Still clears what an old version left.
 app.delete('/api/schedule', (req, res) => {
   scheduler.cancelSchedule(req.userId);
   res.json({ ok: true });
@@ -1870,27 +1865,15 @@ app.delete('/api/schedule', (req, res) => {
 
 app.post('/api/watch', (req, res) => {
   try {
-    const {
-      enabled,
-      autoEnroll = false,
-      appointmentAt = null,
-      scope = scheduler.DEFAULT_WATCHER_SCOPE,
-      intervalMs,
-    } = req.body ?? {};
+    // Refuses autoEnroll or appointmentAt out loud, never in silence.
+    const { enabled, scope, intervalMs } = scheduler.parseWatchRequest(req.body);
     // El ritmo se aplica antes de arrancar para que el primer tick ya use el
     // valor nuevo, y también cuando se apaga: quedarse con la preferencia
     // guardada es lo esperable al volver a encenderlo.
     if (intervalMs !== undefined) scheduler.setWatcherTickMs(intervalMs);
     if (enabled) {
       if (!scheduler.WATCHER_SCOPES.includes(scope)) throw new Error(`Alcance de watcher desconocido: ${scope}`);
-      if (autoEnroll) requireScraperMutationSupport();
-      const parsedAppointment = appointmentAt ? new Date(appointmentAt) : null;
-      if (appointmentAt && Number.isNaN(parsedAppointment.getTime())) throw new Error('La hora de inscripción no es válida');
-      scheduler.startWatcher(req.userId, {
-        autoEnroll: Boolean(autoEnroll),
-        appointmentAt: parsedAppointment?.toISOString() ?? null,
-        scope,
-      });
+      scheduler.startWatcher(req.userId, { scope });
     } else {
       scheduler.stopWatcher(req.userId);
     }
@@ -1900,7 +1883,7 @@ app.post('/api/watch', (req, res) => {
   }
 });
 
-// Solo el ritmo, sin tocar el encendido ni la auto-inscripción.
+// Solo el ritmo, sin tocar el encendido.
 app.patch('/api/watch', (req, res) => {
   try {
     const tickMs = scheduler.setWatcherTickMs(req.body?.intervalMs);

@@ -554,6 +554,19 @@ function disarmSharedWatcherIfIdle() {
 
 export const WATCHER_ENROLLS_NOTHING = 'El vigía solo avisa: la inscripción la confirmas tú.';
 
+/**
+ * The body of POST /api/watch. A client that still sends autoEnroll or
+ * appointmentAt (even false or null) gets a 400 that says why, so an old
+ * screen cannot believe it armed something.
+ */
+export function parseWatchRequest(body) {
+  const value = body ?? {};
+  if (Object.hasOwn(value, 'autoEnroll') || Object.hasOwn(value, 'appointmentAt')) {
+    throw new Error(`${WATCHER_ENROLLS_NOTHING} Quita autoEnroll y appointmentAt de la petición.`);
+  }
+  return { enabled: value.enabled, scope: value.scope ?? DEFAULT_WATCHER_SCOPE, intervalMs: value.intervalMs };
+}
+
 export function startWatcher(userId, { autoEnroll = false, appointmentAt = null, scope = DEFAULT_WATCHER_SCOPE } = {}) {
   if (!WATCHER_SCOPES.includes(scope)) throw new Error(`Alcance de watcher desconocido: ${scope}`);
   // The write lane still passes autoEnroll: false and appointmentAt: null.
