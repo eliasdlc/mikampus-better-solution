@@ -27,7 +27,7 @@ export type Task = {
 };
 
 // Text from the platforms is data: only a web link is ever offered as a link.
-function safeUrl(url: string | null): string | null {
+export function safeUrl(url: string | null): string | null {
   if (!url) return null;
   try {
     const parsed = new URL(url);
@@ -73,6 +73,11 @@ export function tasksFrom(hoy: Pick<Hoy, 'agenda' | 'week'>, now: number): Task[
   for (const day of hoy.week.days) day.items.forEach(fromWeek);
   hoy.week.rescue.forEach(fromWeek);
   return [...found.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.key.localeCompare(b.key));
+}
+
+/** `Taller 3 de Bases de datos II`: the title with its course, as the student names it. */
+export function fullTitle(task: Pick<Task, 'title' | 'courseLabel'>): string {
+  return task.courseLabel ? `${task.title} de ${task.courseLabel}` : task.title;
 }
 
 export const MAX_OTHERS = 3;

@@ -48,3 +48,8 @@ export function readAtLabel(raw: string | null | undefined): string | null {
   const date = parseServerDate(raw);
   return Number.isNaN(date.getTime()) ? null : time(date);
 }
+
+/** `la 1:48 p. m.` or `las 11:05 a. m.`: the article that goes with an hour. */
+export function atWords(clock: string): string {
+  return /^1:/.test(clock) ? `la ${clock}` : `las ${clock}`;
+}
