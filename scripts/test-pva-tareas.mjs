@@ -243,6 +243,14 @@ try {
     assert.equal(log.status, 'ok', 'con una guardada el lote no es un fallo');
     assert.equal(log.detail, '1 estado(s) al día, 1 con error: tarea 900001 (nopermission)', 'el sync_log dice cuál y por qué');
 
+    // Un error de permiso marca la tarea como inaccesible para que no vuelva a
+    // ocupar turno. Se borra para que el caso siguiente vea las dos tareas.
+    const marcada = db
+      .prepare('SELECT course_id AS courseId, warningcode FROM pva_assignment_inaccessible WHERE user_id = ? AND cmid = 910001')
+      .get(USER);
+    assert.deepEqual({ ...marcada }, { courseId: 800101, warningcode: 'nopermission' }, 'nopermission registra la tarea');
+    db.prepare('DELETE FROM pva_assignment_inaccessible WHERE user_id = ? AND cmid = 910001').run(USER);
+
     // Todo el lote falla: el log queda en error y el detalle sigue diciendo por qué.
     db.prepare("UPDATE pva_submission SET fetched_at = 0 WHERE assignment_id IN (900001, 900006)").run();
     const todo = await syncSubmissions(USER, {
@@ -254,6 +262,118 @@ try {
     assert.equal(todo.saved, 0);
     assert.equal(todo.failed, 2);
     assert.match(todo.detail, /^0 estado\(s\) al día, 2 con error: tarea \d+ \(se cayó todo\)/);
+  }
+
+  // ── Tareas de ciclos pasados sin acceso no le quitan el turno a las actuales ──
+  //
+  // El síntoma real: "0 estado(s) al día, 25 con error: tarea 527289
+  // (requireloginerror), ...". Treinta tareas de un curso viejo (hidden = 1)
+  // que ya vencieron llenaban el cupo de 25 por fecha en cada vuelta, y la
+  // tarea del curso actual nunca refrescaba su estado.
+  {
+    const OTRO = 2;
+    const ahora = Math.floor(AHORA / 1000);
+    const curso = db.prepare(
+      `INSERT INTO pva_course (course_id, user_id, shortname, fullname, hidden, first_seen_at, last_seen_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    );
+    curso.run(700001, OTRO, 'VIEJA-01', 'Materia de un ciclo pasado', 1, ahora, ahora);
+    curso.run(700002, OTRO, 'ACTUAL-01', 'Materia del ciclo actual', 0, ahora, ahora);
+    const tarea = (id, cmid, course, duedate) => ({ id, cmid, course, name: `Tarea ${id}`, duedate, intro: '', configs: [] });
+    const viejas = Array.from({ length: 30 }, (_, i) => tarea(600001 + i, 610001 + i, 700001, ahora - 200 * 86400 + i * 3600));
+    const actual = tarea(600100, 610100, 700002, ahora + 3 * 86400);
+    saveAssignments(
+      OTRO,
+      { courses: [{ id: 700001, assignments: viejas }, { id: 700002, assignments: [actual] }] },
+      { now: AHORA }
+    );
+    const viejaIds = new Set(viejas.map((v) => v.id));
+    const registradas = () =>
+      db
+        .prepare("SELECT course_id AS courseId, cmid, warningcode FROM pva_assignment_inaccessible WHERE user_id = ?")
+        .all(OTRO);
+
+    // Un error de red o de token no dice nada del acceso al curso: no marca.
+    for (const err of [
+      new MoodleError('fetch failed', { kind: 'network', wsfunction: 'mod_assign_get_submission_status' }),
+      new MoodleError('Invalid token', { kind: 'token', errorcode: 'invalidtoken' }),
+    ]) {
+      const fallo = await syncSubmissions(OTRO, {
+        call: async () => {
+          throw err;
+        },
+        now: AHORA,
+      });
+      assert.equal(fallo.saved, 0);
+      assert.equal(fallo.failed, 25, `un ${err.kind} falla el lote entero`);
+      assert.equal(registradas().length, 0, `un error de ${err.kind} no registra la tarea como inaccesible`);
+    }
+
+    const sinAcceso = async (fn, args) => {
+      if (viejaIds.has(args.assignid)) {
+        throw new MoodleError('Course or activity not accessible. (Not logged in)', {
+          kind: 'wsexception',
+          errorcode: 'requireloginerror',
+          wsfunction: fn,
+        });
+      }
+      return notGraded;
+    };
+
+    const vuelta = await syncSubmissions(OTRO, { call: sinAcceso, now: AHORA });
+    assert.equal(vuelta.saved, 1, 'la tarea del curso actual entra en la primera vuelta');
+    const estado = db.prepare('SELECT fetched_at AS fetchedAt FROM pva_submission WHERE assignment_id = 600100').get();
+    assert.equal(estado?.fetchedAt, ahora, 'la tarea actual queda al día');
+    assert.equal(vuelta.failed, 24, 'el resto del cupo lo prueban las viejas');
+    assert.ok(
+      registradas().every((row) => row.courseId === 700001 && row.warningcode === 'requireloginerror'),
+      'se registran con su curso y el errorcode'
+    );
+    assert.equal(registradas().length, 24, 'cada vieja que falló sin acceso queda registrada');
+
+    const segunda = await syncSubmissions(OTRO, { call: sinAcceso, now: AHORA });
+    assert.equal(segunda.failed, 6, 'la segunda vuelta solo prueba las seis viejas que faltaban');
+    assert.equal(registradas().length, 30, 'las 30 viejas quedan registradas');
+
+    const pendientes = assignmentsNeedingStatus(OTRO, { now: AHORA + 7 * 3600 * 1000 });
+    assert.deepEqual(pendientes, [600100], 'pasado el TTL solo vuelve la actual: las viejas no ocupan turno');
+  }
+
+  // ── El orden: cursos actuales y lo que vence pronto, primero ──
+  {
+    const OTRO = 3;
+    const ahora = Math.floor(AHORA / 1000);
+    const curso = db.prepare(
+      `INSERT INTO pva_course (course_id, user_id, shortname, fullname, hidden, first_seen_at, last_seen_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    );
+    curso.run(710001, OTRO, 'VIEJA-02', 'Materia vieja', 1, ahora, ahora);
+    curso.run(710002, OTRO, 'ACTUAL-02', 'Materia actual', 0, ahora, ahora);
+    const tarea = (id, course, duedate) => ({ id, cmid: id + 10000, course, name: `Tarea ${id}`, duedate, intro: '', configs: [] });
+    saveAssignments(
+      OTRO,
+      {
+        courses: [
+          { id: 710001, assignments: [tarea(620001, 710001, ahora - 300 * 86400), tarea(620002, 710001, ahora + 86400)] },
+          {
+            id: 710002,
+            assignments: [
+              tarea(620011, 710002, 0),
+              tarea(620012, 710002, ahora - 30 * 86400),
+              tarea(620013, 710002, ahora - 2 * 86400),
+              tarea(620014, 710002, ahora + 10 * 86400),
+              tarea(620015, 710002, ahora + 86400),
+            ],
+          },
+        ],
+      },
+      { now: AHORA }
+    );
+    assert.deepEqual(
+      assignmentsNeedingStatus(OTRO, { now: AHORA }),
+      [620015, 620014, 620013, 620012, 620011, 620002, 620001],
+      'actuales primero; dentro, lo que vence antes, luego lo vencido más reciente y al final sin fecha'
+    );
   }
 
   // ── La lectura une tarea, entrega y nota ──
