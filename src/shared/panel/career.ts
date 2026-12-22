@@ -102,6 +102,11 @@ function cycleOf(label: string | null | undefined): { cycle: string; sortKey: st
   return period ? { cycle: `${sortKey.slice(0, 4)}-${period}`, sortKey } : null;
 }
 
+/** `Enero de 2028` to `2028-1`; null when the label is not one of the three cycles. */
+export function cycleLabel(label: string | null | undefined): string | null {
+  return cycleOf(label)?.cycle ?? null;
+}
+
 function commonYear(years: (number | null)[]): number | null {
   const counts = new Map<number, number>();
   for (const year of years) if (year != null) counts.set(year, (counts.get(year) ?? 0) + 1);
