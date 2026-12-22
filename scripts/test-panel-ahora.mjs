@@ -24,6 +24,18 @@ assert.equal(clockOf(null), 'sin hora');
 assert.match(readAtLabel('2027-01-19 17:48:00') ?? '', /^\d{1,2}:\d{2} [ap]\. m\.$/);
 assert.equal(readAtLabel(null), null);
 
+// ── An action's answer survives a reload: the cache and the kept reading move together ──
+{
+  const { keepReading } = await import('../web/src/panel/ahora/usePanelQuery.ts');
+  const stored = new Map();
+  const cached = new Map();
+  globalThis.window = { sessionStorage: { getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, v) } };
+  keepReading({ setQueryData: (key, data) => cached.set(key.join('/'), data) }, 'ahora', { taskKey: 'event:2' });
+  assert.deepEqual(cached.get('panel/ahora'), { taskKey: 'event:2' });
+  assert.deepEqual(JSON.parse(stored.get('mikampus-panel:ahora')).data, { taskKey: 'event:2' }, 'a reload right after starting a task still shows it');
+  delete globalThis.window;
+}
+
 // ── Tasks: what is pending, soonest first ───────────────────────────────────
 const item = (kind, id, title, at, extra = {}) => ({
   kind, id, title, courseLabel: 'Redes I', at, dueAt: at, cutoffAt: null, opensAt: null, dateChanged: false, attempts: null, url: `https://pva.test/${id}`, ...extra,
