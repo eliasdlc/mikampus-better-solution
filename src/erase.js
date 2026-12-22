@@ -2,6 +2,25 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { dataPaths } from './paths.js';
 import { diagnosticsDir } from './diagnostics.js';
+import { eraseAllSecrets, SECRET_LABELS } from './credentialStore.js';
+
+/**
+ * El borrado terminó todo lo demás, pero el llavero no soltó estos secretos.
+ * Se lanza AL FINAL para que quien llama (la web, la CLI) no diga "listo": el
+ * mensaje nombra qué quedó y qué hacer.
+ */
+export class SecretsNotErasedError extends Error {
+  constructor(pending, removed) {
+    super(
+      `El llavero del sistema no dejó borrar: ${pending.map((key) => SECRET_LABELS[key] ?? key).join(', ')}. ` +
+        'Lo demás se borró. Desbloquea el llavero y corre `mikampus llavero mover` para reintentarlo.'
+    );
+    this.name = 'SecretsNotErasedError';
+    this.secretsNotErased = true;
+    this.pending = pending;
+    this.removed = removed;
+  }
+}
 
 // Salir tiene que ser tan claro como entrar (Fase 4 §9). "Borrar mis datos" no
 // puede significar "borré la tabla y dejé la contraseña en el keychain, las
@@ -34,7 +53,7 @@ function sizeOf(target) {
  * puede preservar si el usuario lo pide (sus copias). `runtimeSafe` marca lo que
  * se puede borrar con el agente vivo: la base abierta y el runtime del proceso
  * no lo son, y por eso el borrado desde la UI limpia filas mientras que el de la
- * CLI —que primero detiene el agente— borra los archivos.
+ * CLI (que primero detiene el agente) borra los archivos.
  */
 export function eraseTargets(env = process.env) {
   const paths = dataPaths(env);
@@ -42,7 +61,7 @@ export function eraseTargets(env = process.env) {
     { id: 'db', label: 'Base de datos local', path: paths.db, purpose: 'Notas, horario, avance, planes e historial' },
     { id: 'db-wal', label: 'Journal WAL', path: `${paths.db}-wal`, purpose: 'Escrituras pendientes de la base' },
     { id: 'db-shm', label: 'Memoria compartida SQLite', path: `${paths.db}-shm`, purpose: 'Índice del WAL' },
-    { id: 'credentials', label: 'Archivo de credencial', path: paths.credentials, purpose: 'Contraseñas del portal y de la PVA, y el token de la PVA, en claro' },
+    { id: 'credentials', label: 'Archivo de credencial', path: paths.credentials, purpose: 'Usuario, índice del llavero y, donde no hay llavero, las contraseñas y el token de la PVA en claro' },
     { id: 'pva-files', label: 'Archivos del aula', path: paths.pvaFiles, purpose: 'Copia local de los materiales de la PVA (PDF, presentaciones, páginas)', keepable: true, runtimeSafe: true },
     { id: 'backups', label: 'Copias de seguridad', path: paths.backups, purpose: 'Copias diarias y pre-upgrade', keepable: true, runtimeSafe: true },
     { id: 'diagnostics', label: 'Diagnósticos', path: diagnosticsDir, purpose: 'Capturas y textos de fallas (pueden contener PII del portal)', runtimeSafe: true },
@@ -66,6 +85,11 @@ export function eraseTargets(env = process.env) {
 // usuario tiene que verlos en el preview.
 export function externalErasures() {
   return [
+    {
+      id: 'keychain',
+      label: 'Secretos en el llavero del sistema',
+      purpose: 'Contraseñas del portal y de la PVA, token y llave de acceso de la PVA, si mikampus los guardó ahí',
+    },
     { id: 'push', label: 'Suscripciones push', purpose: 'Endpoints de notificación registrados por cada navegador' },
     { id: 'sessions', label: 'Sesiones de mikampus', purpose: 'Cookies emitidas a los navegadores de este equipo' },
   ];
@@ -106,13 +130,21 @@ export function erasePreview(env = process.env) {
  * respetan (por ejemplo `backups` en una desinstalación que conserva datos).
  */
 export function eraseLocalArtifacts({ keep = [], onlyRuntimeSafe = false, env = process.env } = {}) {
+  // Los secretos primero, y siempre, también en caliente: vaciarlos es lo mismo
+  // que hace cerrar sesión con el agente vivo. Salen del archivo y del llavero.
+  // Si el llavero no deja borrar alguno, el archivo se conserva: es el único
+  // registro de qué quedó allá, y `mikampus llavero estado` lo reintenta.
+  const credentialFile = dataPaths(env).credentials;
+  const stuckInKeychain = eraseAllSecrets(credentialFile);
   const removed = [];
   for (const target of eraseTargets(env)) {
     if (keep.includes(target.id)) continue;
     if (onlyRuntimeSafe && !target.runtimeSafe) continue;
     if (!target.exists) continue;
+    if (target.id === 'credentials' && stuckInKeychain.length > 0) continue;
     fs.rmSync(target.path, { recursive: true, force: true, maxRetries: 1 });
     removed.push(target.path);
   }
+  if (stuckInKeychain.length > 0) throw new SecretsNotErasedError(stuckInKeychain, removed);
   return removed;
 }

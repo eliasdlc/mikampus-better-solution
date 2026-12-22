@@ -28,6 +28,7 @@ export const CLI_COMMANDS = [
   'teams-login',
   'teams-status',
   'teams-sync',
+  'llavero',
 ];
 
 export function isCliCommand(value) {

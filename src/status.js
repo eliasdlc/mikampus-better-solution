@@ -1,6 +1,6 @@
 import { db, schemaState } from './db.js';
 import { readAgentLock, processIsAlive } from './runtime.js';
-import { credentialInfo } from './credentialStore.js';
+import { credentialInfo, credentialStoreInfo } from './credentialStore.js';
 import { backupState } from './backups.js';
 import { runtimeMode } from './onboarding.js';
 import { currentVersion, lastUpdateCheck, updatePolicy, updateState } from './updates.js';
@@ -107,6 +107,9 @@ export function fullStatus(userId, { now = new Date() } = {}) {
     monitoringGap: monitoringGap(now),
     sourceProblems: readSourceProblems(userId, { now: now.getTime() }),
     credential,
+    // Dónde viven los secretos (llavero, archivo o mezcla) y cómo está el
+    // llavero, aunque no haya credencial guardada: Ajustes lo enseña siempre.
+    credentialStore: credentialStoreInfo(),
     backup: backupState(now),
     update: { policy: updatePolicy(), lastCheck: lastUpdateCheck(), inProgress: updateState() },
     power: {

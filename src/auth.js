@@ -3,7 +3,7 @@ import { db, deleteAllUserData } from './db.js';
 import { LOCAL_USER_ID, adoptLocalUsername, getUser, touchLastLogin } from './users.js';
 import { verifyPortalCredentials, adoptSession, resetSession } from './session.js';
 import {
-  readCredential,
+  hasCredential,
   writeCredential,
   deleteCredential,
   pvaAutolinkRejected,
@@ -191,7 +191,16 @@ export async function linkPvaOnLogin({ username, portalPassword, pvaPassword = n
   if (hasPvaCredential()) return { linked: true, reason: null, mode: 'guardada' };
 
   const fingerprint = passwordFingerprint(username, portalPassword);
-  if (pvaAutolinkRejected() === fingerprint) {
+  let rejected;
+  try {
+    rejected = pvaAutolinkRejected();
+  } catch (err) {
+    // Sin poder leer la marca no se sabe si esta contraseña ya fue rechazada:
+    // no se gasta un intento contra una cuenta que se bloquea.
+    if (err?.keychainUnreadable) return { linked: false, reason: 'sin-respuesta', mode: 'misma' };
+    throw err;
+  }
+  if (rejected === fingerprint) {
     return { linked: false, reason: 'misma-clave-rechazada', mode: 'misma' };
   }
   try {
@@ -312,7 +321,9 @@ export function localRequestGuard(req, res, next) {
 export function authMiddleware(req, res, next) {
   if (PUBLIC_API.has(req.path)) return next();
 
-  if (!readCredential()) return res.status(401).json({ error: 'No hay credencial guardada: iniciá sesión' });
+  // Presencia, sin leer el llavero: un llavero bloqueado no saca a nadie, y el
+  // middleware no lanza un proceso por request.
+  if (!hasCredential()) return res.status(401).json({ error: 'No hay credencial guardada: iniciá sesión' });
 
   const token = cookieValue(req.headers.cookie, SESSION_COOKIE);
   const session = sessionFor(token);
