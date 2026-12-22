@@ -5,6 +5,13 @@
 mikampus es una herramienta local y single-user: tus datos, tu cuenta y tu
 hardware. No se incluye ni se soporta un despliegue hosted o multiusuario.
 
+Es local por una razón legal, no de gusto. Un servicio que inicia sesión como
+otros estudiantes y guarda sus contraseñas y datos los expone a la Ley 53-07
+(Crímenes de Alta Tecnología: acceder a una cuenta ajena por automatización) y a
+la Ley 172-13 (Protección de Datos: custodiar datos de terceros). Corriendo cada
+quien con su cuenta en su equipo, nadie custodia credenciales ni datos ajenos;
+queda el riesgo de términos de uso, que asume cada usuario.
+
 El proyecto no está afiliado, autorizado ni respaldado por PUCMM. Úsalo solo
 con tu propia cuenta y bajo tu responsabilidad. La automatización puede violar
 los términos de PUCMM o causar consecuencias académicas; la licencia MIT no
@@ -25,7 +32,7 @@ solicitadas o consentidas por el operador.
 | --- | --- | --- |
 | PUCMM | Activado cuando el operador inicia una operación | Credenciales y tráfico académico estrictamente necesarios |
 | CDN de Playwright | Solo durante instalación/actualización explícita del browser | Versión, plataforma e IP de descarga; nunca credenciales PUCMM |
-| GitHub Releases, npm, Vercel | Solo con `mikampus update` o el botón de Ajustes; nunca en automático | Versión, plataforma e IP de descarga; nunca datos académicos |
+| GitHub Releases, npm | Solo con `mikampus update` o el botón de Ajustes; nunca en automático | Versión, plataforma e IP de descarga; nunca datos académicos |
 | Webhook, push, ntfy u otros adaptadores | Desactivado; se agregan apagados | Solo payload mínimo declarado y con opt-in explícito |
 
 Cualquier destino adicional requiere actualizar este contrato, una prueba de

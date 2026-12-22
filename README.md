@@ -12,13 +12,10 @@ respaldada por PUCMM. Usarla puede violar términos institucionales y tener
 consecuencias académicas; la licencia MIT no garantiza legalidad ni seguridad.
 No uses ni compartas credenciales de otra persona.
 
-El plan vigente está en [`PLAN-LOCAL-OPENSOURCE.md`](./PLAN-LOCAL-OPENSOURCE.md).
-La política de privacidad, egress, amenazas y fixtures está en
-[`docs/local-security.md`](./docs/local-security.md).
+La política de privacidad, egress, amenazas y fixtures, y por qué mikampus es
+local y single-user, está en [`docs/local-security.md`](./docs/local-security.md).
 
-La [landing de releases](./landing/) es estática: lee un manifest generado por
-el workflow del tag, no llama a una API de GitHub desde el navegador. Consulta
-la [matriz de plataformas](./docs/platform-support.md), la
+Consulta la [matriz de plataformas](./docs/platform-support.md), la
 [guía de Home Server](./deploy/home-server/README.md), la
 [guía de release](./docs/releasing.md), la [política de fixtures](./docs/fixtures-policy.md)
 y la [guía de contribución](./CONTRIBUTING.md) antes de instalar o aportar.
@@ -41,7 +38,7 @@ Hoy funciona:
    (índice MiniSearch en el cliente, insensible a acentos).
 6. **Actividad en vivo** — cada operación Playwright reporta su progreso por SSE.
 7. **Tu agente de IA** — un servidor MCP de solo lectura sobre la base local, con
-   dieciocho herramientas mapeadas a preguntas y no a tablas. Ver
+   herramientas mapeadas a preguntas y no a tablas. Ver
    [Tu agente de IA (MCP)](#tu-agente-de-ia-mcp).
 
 Dos cosas que el portal no puede hacer, porque no corre en tu máquina y no
@@ -268,7 +265,7 @@ el MCP no responde: es un cambio de "la base vive conmigo" a "la base vive allá
 
 ### Qué contesta
 
-Dieciocho herramientas mapeadas a preguntas, no a tablas. Todas devuelven el
+Herramientas mapeadas a preguntas, no a tablas. Todas devuelven el
 mismo sobre: `data`, `freshness` (qué tan viejo es lo que estás leyendo),
 `warnings` y `unknown` (lo que **no** se sabe y por qué). Ese último campo es lo
 que hace estructuralmente imposible que el agente rellene un hueco con un
@@ -330,7 +327,7 @@ lectura no las necesita para nada.
 | Desktop local | El agente sigue al cerrar la pestaña y muestra gaps/estado. | No vigila si el equipo duerme, se apaga, se queda sin red o el agente se detiene. |
 | Home Server | Puede continuar en un equipo tuyo encendido, con datos en su volumen. | Solo es continuo si ese hardware sigue encendido y conectado; no expongas el servicio a Internet. |
 | Credenciales | Usuario y contraseña quedan en un archivo `.env` del usuario (solo legible por él) que la app lee en cada operación. | MFA, CAPTCHA o contraseña rechazada detienen el trabajo; un rechazo vacía el archivo y cierra la sesión. No reintenta logins en bucle. |
-| Red y updates | PUCMM es el destino de runtime; browser/updates son explícitos y verificables. | GitHub, npm, Vercel y CDN de Playwright reciben datos normales de distribución (IP/plataforma), nunca datos académicos. |
+| Red y updates | PUCMM es el destino de runtime; browser/updates son explícitos y verificables. | GitHub, npm y CDN de Playwright reciben datos normales de distribución (IP/plataforma), nunca datos académicos. |
 | Salida | Puedes parar el agente, hacer/exportar copias y previsualizar el borrado. | Un backup en el mismo disco no salva de robo, incendio o fallo físico. |
 
 Para recuperar datos, ejecutá `mikampus backup --to <otro-disco>` antes de
@@ -358,7 +355,6 @@ node scripts/bench-search.mjs                    # keystroke → resultados < 16
 npm run smoke                                    # 7 rutas × 390/768/1440px, ⌘K por teclado, PWA e impresión; falla si algo desborda
 npm run smoke:lifecycle                          # agente real: primer uso sin terminal, origen ajeno rechazado, datos en app-data
 npm run smoke:package                            # artifact compilado: SPA, SQLite en app-data, payload mínimo
-npm run test:release-manifest                    # contrato del manifiesto que consume la landing
 ```
 
 `npm test` corre los parsers contra fixtures sanitizados y revisados (sin tokens

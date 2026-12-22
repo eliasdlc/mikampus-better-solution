@@ -40,18 +40,14 @@ jobs:
       - run: npm ci
       - run: npm run build:distribution
       - run: npm run smoke:distribution
-      - run: node scripts/generate-release-manifest.mjs
-      - run: node scripts/test-release-manifest.mjs --manifest landing/public/releases/latest.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-linux-x64
-          path: |
-            release/
-            landing/public/releases/latest.json
+          path: release/
           if-no-files-found: error
 
   publish:
-    name: Publish GitHub Release, npm and landing
+    name: Publish GitHub Release and npm
     needs: artifacts
     runs-on: ubuntu-24.04
     environment: release
@@ -68,11 +64,11 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-linux-x64
+          # Con una sola ruta subida, el artefacto no trae la carpeta release/.
+          path: release
       - run: npm ci
-      - name: Verify tag and generated manifest
-        run: |
-          test "${GITHUB_REF_NAME}" = "v$(node -p "require('./package.json').version")"
-          node scripts/test-release-manifest.mjs
+      - name: Verify tag matches package.json
+        run: test "${GITHUB_REF_NAME}" = "v$(node -p "require('./package.json').version")"
       - name: Create a draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -85,14 +81,3 @@ jobs:
         run: |
           gh release upload "$GITHUB_REF_NAME" release/* --clobber
           gh release edit "$GITHUB_REF_NAME" --draft=false
-      - name: Deploy static landing to Vercel
-        working-directory: landing
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
-        run: |
-          test -n "$VERCEL_TOKEN"
-          npx --yes vercel@48.11.0 pull --yes --environment=production --token="$VERCEL_TOKEN"
-          npx --yes vercel@48.11.0 build --prod --token="$VERCEL_TOKEN"
-          npx --yes vercel@48.11.0 deploy --prebuilt --prod --token="$VERCEL_TOKEN"
