@@ -502,7 +502,7 @@ function enrollmentTerm() {
 }
 
 // El carrito importa cuando hay inscripción en juego: ya hay materias adentro,
-// hay una ventana que no cerró, o hay un watcher/disparo esperando algo.
+// hay una ventana que no cerró, o hay un watcher vigilando un cupo.
 function cartIsRelevant() {
   const hasRows = db.prepare('SELECT 1 FROM cart_rows LIMIT 1').get();
   if (hasRows) return true;
@@ -510,9 +510,7 @@ function cartIsRelevant() {
     .prepare("SELECT 1 FROM enrollment_windows WHERE ends_at >= date('now', '-1 day') LIMIT 1")
     .get();
   if (openWindow) return true;
-  const watching = db.prepare("SELECT 1 FROM watchers WHERE status = 'running' LIMIT 1").get();
-  if (watching) return true;
-  return Boolean(db.prepare('SELECT 1 FROM schedules LIMIT 1').get());
+  return Boolean(db.prepare("SELECT 1 FROM watchers WHERE status = 'running' LIMIT 1").get());
 }
 
 // ── Orden por dependencias ──────────────────────────────────────────────────

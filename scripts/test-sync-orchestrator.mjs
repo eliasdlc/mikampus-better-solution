@@ -188,6 +188,10 @@ try {
   restores.push(orchestrator.setSessionProbe(() => true));
   restores.push(orchestrator.setPvaProbe(() => true));
   stubAll();
+  // Enrollment is open, so the cart applies and only the hold can stop it.
+  db.prepare(
+    "INSERT INTO enrollment_windows (term_code, session, starts_at, ends_at, user_id) VALUES ('1930', 'Regular Academic Session', date('now', '-1 day'), date('now', '+5 days'), ?)"
+  ).run(USER);
   db.prepare("INSERT INTO schedules (user_id, at_iso, state) VALUES (?, ?, 'submitting')").run(
     USER,
     new Date(Date.now() + 3_600_000).toISOString()
@@ -213,9 +217,11 @@ try {
   );
   assert.equal(orchestrator.portalHold(USER), null, 'una fila programada vieja no le quita el turno a nadie');
 
-  // Con un disparo guardado, el carrito SÍ pasa a ser relevante.
-  const conDisparo = orchestrator.syncState(USER).sources.find((source) => source.key === 'cart');
-  assert.equal(conDisparo.relevant, true, 'con una inscripción en juego el carrito vuelve a importar');
+  // The open window makes the cart relevant; the leftover row alone does not.
+  const cartSource = () => orchestrator.syncState(USER).sources.find((source) => source.key === 'cart');
+  assert.equal(cartSource().relevant, true, 'con la inscripción abierta el carrito importa');
+  db.prepare('DELETE FROM enrollment_windows WHERE user_id = ?').run(USER);
+  assert.equal(cartSource().relevant, false, 'una fila programada vieja no manda a leer el carrito');
 
   // ── Reanudar tras un hueco hace UNA pasada, no el replay de los ticks ────
   db.prepare('DELETE FROM schedules WHERE user_id = ?').run(USER);

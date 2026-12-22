@@ -517,14 +517,6 @@ export function readWatcher(userId = LOCAL_USER_ID) {
   );
 }
 
-export function readScheduledEnroll(userId = LOCAL_USER_ID) {
-  return readRow(
-    `SELECT sc.at_iso AS atIso, sc.state, sc.last_error AS lastError FROM schedules sc WHERE sc.user_id = ?`,
-    [userId],
-    { sc: 'schedules' }
-  );
-}
-
 // Un evento de runtime abierto significa que el agente arrancó y no cerró: o
 // está vivo ahora, o se cayó. Quién de los dos lo decide el healthcheck, no la
 // base.

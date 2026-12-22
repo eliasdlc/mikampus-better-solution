@@ -4,7 +4,7 @@
 //
 // La guarda de la inscripción es la razón de ser de este archivo: la sesión de
 // Playwright es una sola y está en fila (session.js), así que un barrido de 20
-// minutos por delante del disparo de las 7am te deja fuera de la materia. Un
+// minutos por delante de la que confirmas te deja fuera de la materia. Un
 // catálogo viejo se arregla; una inscripción perdida espera al otro
 // cuatrimestre.
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -35,19 +35,14 @@ try {
   assert.equal(nextRun({ hour: 3, minute: 0 }, mediodia).getDate(), 17, 'las 03:00 ya pasaron: mañana');
   assert.equal(nextRun({ hour: 12, minute: 0 }, mediodia).getDate(), 17, 'la hora exacta actual ya pasó: mañana');
 
-  // La guarda dura, versión multi-usuario (§5.7): los watchers ya no bloquean
-  // (con N usuarios siempre hay alguno y cada quien tiene su context); lo
-  // sagrado es el disparo — uno inminente de CUALQUIER usuario frena el barrido.
-  assert.equal(blockedBecause(), null, 'sin disparos programados, vía libre');
-  db.prepare('INSERT INTO schedules (user_id, at_iso) VALUES (2, ?)').run(
-    new Date(Date.now() + 10 * 60_000).toISOString()
-  );
-  assert.match(blockedBecause(), /disparo/, 'un disparo en 10 minutos frena el barrido (pre-warm incluido)');
-  db.exec('DELETE FROM schedules');
-  db.prepare('INSERT INTO schedules (user_id, at_iso) VALUES (2, ?)').run(
-    new Date(Date.now() + 3 * 3600_000).toISOString()
-  );
-  assert.equal(blockedBecause(), null, 'un disparo en 3 horas no frena el barrido nocturno');
+  // The hard guard: only an enrollment on its way holds the sweep. A row the old
+  // scheduled enrollment left behind, retired, must not hold it every night.
+  assert.equal(blockedBecause(), null, 'nothing under way, the sweep runs');
+  const leftover = db.prepare('INSERT INTO schedules (user_id, at_iso, state) VALUES (1, ?, ?)');
+  leftover.run(new Date(Date.now() - 86_400_000).toISOString(), 'submitting');
+  assert.match(blockedBecause(), /inscripción en curso/, 'an enrollment on its way holds the sweep');
+  db.exec("UPDATE schedules SET state = 'retired'");
+  assert.equal(blockedBecause(), null, 'a retired row holds nothing');
   db.exec('DELETE FROM schedules');
 
   // Qué refrescar: lo que te falta cursar, del pénsum local (sin tocar el portal).

@@ -1814,7 +1814,7 @@ export const READ_TOOLS = [
     config: {
       title: 'Qué viene',
       description:
-        'Lista plana de fechas próximas con id estable, precisión y procedencia: clases, inicio y fin de ciclo, apertura y cierre de inscripción, inscripciones programadas, y tareas y foros del aula sin entregar. Úsala para alimentar un calendario o un asistente de recordatorios, porque el id no cambia entre llamadas; lo vencido, los cuestionarios y los anuncios están en get_pending, y el retiro y la modificación en get_cycle. Si allDay es true no hay hora publicada, y no cabe un recordatorio a hora fija.',
+        'Lista plana de fechas próximas con id estable, precisión y procedencia: clases, inicio y fin de ciclo, apertura y cierre de inscripción, y tareas y foros del aula sin entregar. Úsala para alimentar un calendario o un asistente de recordatorios, porque el id no cambia entre llamadas; lo vencido, los cuestionarios y los anuncios están en get_pending, y el retiro y la modificación en get_cycle. Si allDay es true no hay hora publicada, y no cabe un recordatorio a hora fija.',
       inputSchema: { horizonDays: z.number().int().min(1).max(120).optional().describe('Días hacia adelante; por defecto 14') },
       outputSchema: upcomingEnvelopeSchema,
     },

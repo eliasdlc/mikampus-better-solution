@@ -13,6 +13,7 @@ import {
 } from '../../lib/api.ts';
 import { useAuth } from '../../lib/auth.tsx';
 import { resolveTheme, setTheme, type Theme } from '../../lib/theme.ts';
+import { watcherLabel } from '../../lib/watcherLabel.ts';
 import { QuietButton, SecondaryKey } from '../ui/Keys.tsx';
 import { Skeleton } from '../ui/Skeleton.tsx';
 import { Switch } from '../ui/Switch.tsx';
@@ -232,8 +233,7 @@ function Agente() {
     ['Modo', data.mode === 'home-server' ? 'Servidor en casa' : 'En esta laptop'],
     ['Versión', `${data.agent.version}, esquema ${data.schema.version}`],
   ];
-  if (data.watcher) facts.push(['Vigilancia de cupos', data.watcher.pauseReason ? `En pausa: ${data.watcher.pauseReason}` : data.watcher.status]);
-  if (data.schedule) facts.push(['Inscripción programada', data.schedule.state]);
+  if (data.watcher) facts.push(['Vigilancia de cupos', data.watcher.pauseReason ? `En pausa: ${data.watcher.pauseReason}` : watcherLabel(data.watcher.status)]);
   return (
     <Group title="Estado del agente" hint={data.power.note}>
       <Panel className="[&>*+*]:shadow-[0_-1px_0_var(--pv-ln)]">

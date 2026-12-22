@@ -373,10 +373,9 @@ db.exec(`
     finished_at  TEXT
   );
 
-  -- El disparo programado y el watcher de cada usuario, PERSISTIDOS: si el
-  -- server se reinicia a las 5:59am, el disparo de las 6:00 tiene que
-  -- sobrevivir (§0). Antes vivían en memoria (scheduler.js); ahora la memoria
-  -- solo tiene los setTimeout, que se rearman desde acá al arrancar.
+  -- What an old version scheduled to enroll by itself. Nothing writes here
+  -- any more: scheduler.js retires a pending row at start and reconciles one
+  -- that was cut in the middle of a submit.
   CREATE TABLE IF NOT EXISTS schedules (
     user_id     INTEGER PRIMARY KEY,
     at_iso      TEXT NOT NULL,

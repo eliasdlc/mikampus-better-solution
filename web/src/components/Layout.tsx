@@ -1,12 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { CommandPalette } from './CommandPalette.tsx';
-import { AgentStatusBar } from './AgentStatus.tsx';
 import { PanelShell } from '../panel/shell/PanelShell.tsx';
 
 // The shell of the app is the Panel navigation (web/src/panel/shell): a 248 px
 // sidebar from 1024 px, a floating bar of four destinations below it, keys 1 to
-// 4. This file keeps what is not navigation: the command palette (Ctrl+K) and the
-// agent status bar, and hands the rest to the shell.
+// 4. This file keeps what is not navigation: the command palette
+// (Ctrl+K), and hands the rest to the shell. The state of the agent is in Ajustes,
+// Más opciones.
 //
 // Mounting a screen is not a reason to go to the portal: the agent tick decides
 // what is stale and the sync state in the shell is the explicit gesture.
@@ -28,7 +28,6 @@ export function Layout({ children }: { children: ReactNode }) {
 
   return (
     <PanelShell onSearch={() => setPaletteOpen(true)}>
-      <AgentStatusBar />
       {children}
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
     </PanelShell>

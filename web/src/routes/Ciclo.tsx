@@ -152,7 +152,6 @@ function procedencia(sources: readonly TermEventSource[]): string | null {
 const CAPACIDADES = {
   'mandar-al-carrito': { label: 'Mandar materias al carrito', donde: '/inscripcion' },
   inscribir: { label: 'Inscribir el carrito', donde: '/inscripcion' },
-  'programar-inscripcion': { label: 'Programar la inscripción a una hora', donde: '/inscripcion' },
   'vigilar-cupo': { label: 'Vigilar un cupo', donde: '/inscripcion' },
   'dar-de-baja': { label: 'Dar de baja una materia', donde: '/horario' },
   'retiro-total': { label: 'Retirar el ciclo completo', donde: null },

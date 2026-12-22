@@ -21,7 +21,7 @@ import { readTerms } from './terms.js';
 //      ninguna noche se coma una hora de portal.
 //   4. Jamás mientras haya inscripción en juego. Es la regla dura: la sesión de
 //      Playwright es UNA y está en fila (ver session.js), así que un barrido de
-//      20 minutos por delante del disparo de las 7am te deja fuera de la
+//      20 minutos por delante de la que confirmas te deja fuera de la
 //      materia. Un catálogo desactualizado se arregla; una inscripción perdida
 //      espera al otro cuatrimestre.
 
@@ -89,15 +89,11 @@ export function stalestSubject(subjects, term = syncTerm()) {
     .sort((a, b) => (a.at ?? '') .localeCompare(b.at ?? ''))[0]?.subject ?? null;
 }
 
-// El disparo del operador es lo sagrado: si hay una inscripción dentro de la
-// ventana (pre-warm incluido), el barrido cede la única sesión del portal.
-const FIRE_WINDOW_MS = 20 * 60_000;
-
-export function blockedBecause(now = Date.now()) {
-  const horizon = new Date(now + FIRE_WINDOW_MS).toISOString();
-  const inminentes = db.prepare('SELECT COUNT(*) AS n FROM schedules WHERE at_iso <= ?').get(horizon).n;
-  if (inminentes > 0) return 'hay un disparo de inscripción inminente: el portal queda para los que inscriben';
-  return null;
+// An enrollment the student confirmed goes first: the sweep gives up the only
+// portal session. Nothing enrolls at a fixed time, so a row an old version left
+// in `schedules` holds nothing once it is retired.
+export function blockedBecause() {
+  return scheduler.portalPriorityHold(LOCAL_USER_ID);
 }
 
 async function run() {
