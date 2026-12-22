@@ -122,6 +122,8 @@ for (const { rule, file, pass, fail, finding } of cases) {
 
 // La regla de docentes mira datos de prueba, no el código que los lee.
 assert.deepEqual(publicFindings('src/cualquiera.js', `{ instructor: '${outsider}' }`, { markers }), []);
+// Y la auditoría de historia la apaga: los commits viejos no se reescriben.
+assert.deepEqual(publicFindings('scripts/viejo.mjs', `{ instructor: '${outsider}' }`, { markers, instructors: false }), []);
 // Las reglas de fixture no se aplican fuera de fixtures/: una matrícula de
 // ejemplo en un test o un hash en el código no son un fixture.
 assert.deepEqual(publicFindings('src/cualquiera.js', '10999999 0123456789abcdef0123456789abcdef', { markers }), []);

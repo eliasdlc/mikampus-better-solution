@@ -43,7 +43,7 @@ imprime el valor encontrado, solo el archivo y la regla.
 | Llaves privadas, tokens de GitHub y AWS, secretos en `.env*` | Todo el repo |
 | Correos `@pucmm.edu.do` y `@ce.pucmm.edu.do` | Todo el repo |
 | Valor de `PS_TOKEN`, `PS_LOGINLIST` o `MoodleSession` (cabecera o storageState, 16 caracteres o más) | Todo el repo |
-| Docente que no sigue `Docente Prueba N` o `D. N`: campos `instructor` e `instr`, la columna `instructor` de un INSERT de secciones y los nodos `MTG_INSTR` y `SSR_INSTR_LONG` | `scripts/`, `fixtures/` |
+| Docente que no sigue `Docente Prueba N` o `D. N`: campos `instructor` e `instr`, la columna `instructor` de un INSERT de secciones y los nodos `MTG_INSTR` y `SSR_INSTR_LONG` | `scripts/`, `fixtures/`, solo en HEAD |
 | `ICSID` e `ICStateNum` sin `SCRUBBED_FOR_FIXTURE`, EMPLID y request IDs, nombre de estudiante | `fixtures/*.html` |
 | `wstoken`, `userprivateaccesskey`, `privatetoken` | `fixtures/*.json` |
 | Token hex de 32 caracteres | `fixtures/` |

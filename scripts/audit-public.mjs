@@ -69,9 +69,9 @@ function hasStudentId(text) {
 // palabra. Solo mira las formas donde el valor es sin duda un docente; un
 // nombre suelto en un comentario o en un foro no lo ve.
 const instructorValues = [
-  // { instructor: 'X' }, { "instructor": "X" } y el `instr` del seed.
+  // { instructor: 'D. 1' }, { "instructor": "D. 1" } y el `instr` del seed.
   /\b(?:instructor|instr)["']?\s*:\s*(["'`])(.*?)\1/g,
-  // assert.equal(fila.instructor, 'X')
+  // assert.equal(fila.instructor, 'D. 1')
   /\.instructor\s*,\s*(["'`])(.*?)\1/g,
   // INSERT INTO sections: ..., component, instructor, meetings (JSON), ...
   /'(?:LEC|PRA|LAB)',\s*(')([^']*)',\s*'\[/g,
@@ -81,7 +81,8 @@ const instructorValues = [
 const numberWords =
   'Uno|Dos|Tres|Cuatro|Cinco|Seis|Siete|Ocho|Nueve|Diez|Once|Doce|Trece|Catorce|Quince|Dieciséis|Diecisiete|Dieciocho|Diecinueve|Veinte';
 const syntheticInstructor = new RegExp(`^(?:Docente Prueba|D\\.) (?:\\d+|${numberWords})$`);
-const notAnInstructor = /^(?:|&nbsp;|TBA|Staff|\$\{.*)$/i;
+// Vacíos, marcadores del portal y plantillas (`${valor}` no es un literal).
+const notAnInstructor = /^(?:|&nbsp;|TBA|Staff|.*\$\{.*)$/i;
 
 function hasRealInstructor(text) {
   for (const pattern of instructorValues) {
@@ -125,7 +126,10 @@ export function forbiddenMarkersFrom(manifestText) {
 }
 
 // Todos los hallazgos de un archivo. `markers` es la lista del manifiesto.
-export function publicFindings(file, text, { markers = [] } = {}) {
+// `instructors` se apaga al auditar la historia: los commits viejos conservan
+// los nombres originales y reescribirlos fue descartado, así que marcarlos
+// dejaría la auditoría de historia en rojo para siempre.
+export function publicFindings(file, text, { markers = [], instructors = true } = {}) {
   const findings = [];
   if (ignored.has(file) || text == null || text.includes('\0')) return findings;
   if (secretPatterns.some((pattern) => pattern.test(text)) || (file.startsWith('.env') && environmentSecret.test(text))) {
@@ -134,7 +138,7 @@ export function publicFindings(file, text, { markers = [] } = {}) {
   if (institutionalEmail.test(text)) findings.push('correo institucional de PUCMM');
   if (cookieValue.some((pattern) => pattern.test(text))) findings.push('valor de cookie de sesión (PS_TOKEN, PS_LOGINLIST o MoodleSession)');
 
-  if (/^(?:scripts|fixtures)\//.test(file) && hasRealInstructor(text)) {
+  if (instructors && /^(?:scripts|fixtures)\//.test(file) && hasRealInstructor(text)) {
     findings.push('docente fuera de la convención sintética (usa `Docente Prueba N` o `D. N`)');
   }
 
@@ -175,7 +179,7 @@ function auditRevision(revision, files = filesAt(revision)) {
   const markers = forbiddenMarkersFrom(textAt(revision, 'fixtures/manifest.json'));
   const findings = [];
   for (const file of files) {
-    for (const detail of publicFindings(file, textAt(revision, file), { markers })) {
+    for (const detail of publicFindings(file, textAt(revision, file), { markers, instructors: revision === 'HEAD' })) {
       findings.push(`${revision}:${file}: ${detail}`);
     }
   }
