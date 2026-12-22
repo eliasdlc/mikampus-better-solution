@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/images/icono.png" width="96" height="96" alt="">
+</p>
+
 <h1 align="center">mikampus</h1>
 
 <p align="center">

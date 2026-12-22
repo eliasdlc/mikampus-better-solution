@@ -3,19 +3,26 @@
 //
 //   node scripts/make-icons.mjs
 //
-// Run it only when the icon changes; the result lives in web/public/.
+// Run it only when the icon changes; the result lives in web/public/
+// and, with rounded corners for the README, in docs/images/icono.png.
 import { mkdirSync, readFileSync } from 'node:fs';
 import { chromium } from 'playwright';
 
 const OUT = 'web/public';
 // 192 y 512 son los dos tamaños que Chrome exige para considerar instalable una
 // app; 180 es el apple-touch-icon de iOS.
-const SIZES = [192, 512, 180];
+const ICONS = [
+  { file: `${OUT}/icon-192.png`, size: 192 },
+  { file: `${OUT}/icon-512.png`, size: 512 },
+  { file: `${OUT}/apple-touch-icon.png`, size: 180 },
+  // GitHub strips CSS from a README, so its corners are cut in the image.
+  { file: 'docs/images/icono.png', size: 256, rounded: true },
+];
 
 // maskable: Android recorta el icono a la forma del launcher (círculo, squircle)
 // y solo respeta el 80% central. La "m" va chica y centrada a propósito, o el
 // recorte se la come.
-const html = (size) => `
+const html = ({ size, rounded = false }) => `
 <!doctype html>
 <meta charset="utf-8">
 <style>
@@ -32,6 +39,7 @@ const html = (size) => `
     display: grid;
     place-items: center;
     background: #1c1b1a;
+    border-radius: ${rounded ? '22%' : '0'};
     color: #faf9f7;
     font-family: Archivo, sans-serif;
     font-weight: 800;
@@ -46,14 +54,13 @@ const html = (size) => `
 mkdirSync(OUT, { recursive: true });
 const browser = await chromium.launch();
 try {
-  for (const size of SIZES) {
-    const page = await browser.newPage({ viewport: { width: size, height: size } });
-    await page.setContent(html(size));
+  for (const icon of ICONS) {
+    const page = await browser.newPage({ viewport: { width: icon.size, height: icon.size } });
+    await page.setContent(html(icon));
     await page.evaluate(() => document.fonts.ready);
-    const name = size === 180 ? 'apple-touch-icon.png' : `icon-${size}.png`;
-    await page.screenshot({ path: `${OUT}/${name}`, omitBackground: false });
+    await page.screenshot({ path: icon.file, omitBackground: Boolean(icon.rounded) });
     await page.close();
-    console.log(`✓ ${OUT}/${name}`);
+    console.log(`✓ ${icon.file}`);
   }
 } finally {
   await browser.close();
