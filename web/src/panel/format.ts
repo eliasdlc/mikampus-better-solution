@@ -139,6 +139,11 @@ export function time(input: DateInput): string {
   return `${hour12}:${String(minutes).padStart(2, '0')} ${suffix}`;
 }
 
+/** Closes a sentence that may already end in a period, as `1:48 p. m.` does. */
+export function sentence(text: string): string {
+  return /[.!?]$/.test(text) ? text : `${text}.`;
+}
+
 /** Academic time is always a cycle, `2027-1`; never a bare year or a month. */
 export function cycle(year: number, period: number): string {
   if (!Number.isInteger(year) || !Number.isInteger(period) || period < 1 || period > 3) return 'sin ciclo';

@@ -58,6 +58,10 @@ assert.equal(f.time('2027-01-19T08:15:00'), '8:15 a. m.');
 assert.equal(f.time(null), 'sin hora');
 assert.equal(f.time('25:99'), 'sin hora');
 
+// A sentence that ends in a time never carries two periods ("p. m..").
+assert.equal(f.sentence(`Lo que ves es de ${f.time('13:48')}`), 'Lo que ves es de 1:48 p. m.');
+assert.equal(f.sentence('Lo que ves es de antes'), 'Lo que ves es de antes.');
+
 // ── Academic cycle: always `2027-1`, never a bare year or a month ──────────
 assert.equal(f.cycle(2027, 1), '2027-1');
 assert.equal(f.cycle(2026, 3), '2026-3');

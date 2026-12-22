@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { dayOf } from '../ahora/time.ts';
-import { moneyFromCents, relativeThenExact, shortDate } from '../format.ts';
+import { moneyFromCents, relativeThenExact, sentence, shortDate } from '../format.ts';
 import { CardLink } from '../ui/Card.tsx';
 import { Icon } from '../ui/Icon.tsx';
 import { Tag } from '../ui/Tag.tsx';
@@ -180,7 +180,7 @@ function SoonCard({ card, today }: { card: Card; today: Date }) {
             <span className="flex items-start gap-2 text-[15px] leading-[22px] font-semibold">
               <Icon name="falla" duotone className="mt-0.5 size-5" />
               <span>
-                No pude leer {platformName(card.source.platform)}. Lo que ves es de {atWords(readAtLabel(card.source.readAt) ?? 'antes')}.
+                No pude leer {platformName(card.source.platform)}. {sentence(`Lo que ves es de ${atWords(readAtLabel(card.source.readAt) ?? 'antes')}`)}
               </span>
             </span>
           )}

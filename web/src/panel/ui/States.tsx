@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { sentence } from '../format.ts';
 import { Icon, type IconName } from './Icon.tsx';
 
 // The four states every card and page has besides "loaded" (A07). Each one says
@@ -51,7 +52,7 @@ export function EmptyState({ title, next, action }: { title: string; next?: Reac
 export function OfflineState({ readAt, action }: { readAt?: string; action?: ReactNode }) {
   return (
     <Block icon="sinred" title="Sin conexión con mikampus" action={action}>
-      {readAt ? `Lo que ves es de ${readAt}.` : 'Todavía no hay nada guardado para mostrar.'}
+      {readAt ? sentence(`Lo que ves es de ${readAt}`) : 'Todavía no hay nada guardado para mostrar.'}
     </Block>
   );
 }
@@ -73,7 +74,7 @@ export function PartialFailure({
 }) {
   return (
     <Block icon="falla" title={`No pude leer ${source}`} action={action} ring>
-      {readAt ? `Lo que ves de ${source} es de ${readAt}. ` : null}
+      {readAt ? `${sentence(`Lo que ves de ${source} es de ${readAt}`)} ` : null}
       {detail}
     </Block>
   );
