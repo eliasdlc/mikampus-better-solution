@@ -9,9 +9,6 @@ required by every dependency included in that artifact.
 Current direct runtime dependencies:
 
 - @modelcontextprotocol/sdk: MIT
-- @fontsource-variable/bricolage-grotesque — SIL Open Font License 1.1
-- @fontsource/inter — SIL Open Font License 1.1
-- @fontsource/jetbrains-mono — SIL Open Font License 1.1
 - @tanstack/react-query — MIT
 - cmdk — MIT
 - dotenv — BSD-2-Clause
@@ -23,6 +20,19 @@ Current direct runtime dependencies:
 - react-router-dom — MIT
 - web-push — MIT
 - zod — MIT
+
+Fonts and icons copied into the web app (not npm dependencies):
+
+- Archivo (`web/public/fonts/archivo.woff2`, variable) — SIL Open Font License
+  1.1. Copyright the Archivo Project Authors.
+- Martian Mono (`web/public/fonts/martian.woff2`, variable) — SIL Open Font
+  License 1.1. Copyright the Martian Mono Project Authors.
+- Phosphor Icons 2.1 (the glyphs in `web/src/panel/ui/icons.tsx`) — MIT.
+  Copyright Phosphor Icons (https://phosphoricons.com).
+
+The OFL permits bundling and embedding the fonts with the application as long
+as they are not sold on their own and the license travels with them; this file
+is where it travels. The full license text is at https://openfontlicense.org.
 
 Chromium and Playwright browser binaries are not bundled by this source
 repository. Their download, licensing, and notices must be reviewed again in
