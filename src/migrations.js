@@ -301,6 +301,13 @@ export const MIGRATIONS = [
     minCompatibleVersion: 1,
     up: createPanelTables,
   },
+  {
+    version: 23,
+    name: 'cuenta-y-evaluacion-profesoral',
+    // Tablas nuevas y nada más: una app de esquema anterior no las conoce.
+    minCompatibleVersion: 1,
+    up: createAccountTables,
+  },
 ];
 
 
@@ -1707,5 +1714,69 @@ export function widenPvaAlertTable(db) {
       ON pva_alert (occurred_at DESC) WHERE delivered_at IS NULL;
     CREATE INDEX IF NOT EXISTS idx_pva_alert_sin_kino
       ON pva_alert (occurred_at DESC) WHERE kino_at IS NULL;
+  `);
+}
+
+/**
+ * The account and the professor evaluation, as MiCampus lists them
+ * (src/peoplesoft/account.js, src/peoplesoft/evaluations.js). Each reading
+ * replaces the last one whole.
+ *
+ * Money is integer cents with its currency, never a REAL: a float cannot hold
+ * RD$ 0.10 exactly, and a balance that drifts by a cent is a wrong balance.
+ * Dates are `YYYY-MM-DD` as the page declared them; instants are ms.
+ *
+ * account_balance has one row per person once the account was read: its
+ * `charges_empty` is 1 only when MiCampus's own "nothing due" message was on
+ * the page, which is the only way the app may say "you owe nothing".
+ */
+export function createAccountTables(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS account_charges (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id      INTEGER NOT NULL,
+      description  TEXT    NOT NULL,
+      term         TEXT,
+      due_on       TEXT    NOT NULL,
+      amount_cents INTEGER NOT NULL,
+      currency     TEXT    NOT NULL,
+      read_at      INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_account_charges_user ON account_charges (user_id, due_on);
+
+    CREATE TABLE IF NOT EXISTS account_payments (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id      INTEGER NOT NULL,
+      posted_on    TEXT    NOT NULL,
+      description  TEXT    NOT NULL,
+      amount_cents INTEGER NOT NULL,
+      currency     TEXT    NOT NULL,
+      read_at      INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_account_payments_user ON account_payments (user_id, posted_on DESC);
+
+    CREATE TABLE IF NOT EXISTS account_balance (
+      user_id       INTEGER PRIMARY KEY,
+      amount_cents  INTEGER NOT NULL,
+      currency      TEXT    NOT NULL,
+      charges_empty INTEGER NOT NULL CHECK (charges_empty IN (0, 1)),
+      read_at       INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS professor_evaluations (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id     INTEGER NOT NULL,
+      class_nbr   TEXT,
+      course      TEXT    NOT NULL,
+      component   TEXT,
+      term        TEXT,
+      opens_on    TEXT,
+      closes_on   TEXT,
+      state       TEXT    NOT NULL CHECK (state IN ('pending', 'done', 'unknown')),
+      state_text  TEXT    NOT NULL,
+      done_at     INTEGER,
+      read_at     INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_professor_evaluations_user ON professor_evaluations (user_id, closes_on);
   `);
 }

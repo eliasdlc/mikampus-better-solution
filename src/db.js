@@ -792,6 +792,9 @@ const PERSONAL_TABLES = [
   // The Panel: which cards are hidden, the last reading it compares against,
   // the changes found and which ones were seen.
   'panel_card_pref', 'panel_snapshot', 'panel_change', 'panel_change_seen',
+  // The account and the professor evaluation of MiCampus: the amounts are the
+  // most private rows of the app.
+  'account_charges', 'account_payments', 'account_balance', 'professor_evaluations',
 ];
 // Los `kind` de sync_log de esos mismos datos: hay que borrarlos también, o el
 // StalenessTag seguiría diciendo "actualizado hace 2h" sobre tablas ya vacías.
@@ -799,6 +802,7 @@ const PERSONAL_SYNC_KINDS = [
   'grades', 'mySchedule', 'advisement', 'holds', 'cart', 'enrollmentWindows',
   'pvaIdentity', 'pvaCourses', 'pvaContents', 'pvaAssignments', 'pvaSubmissions',
   'pvaGrades', 'pvaCalendar', 'pvaForums', 'pvaNotifications', 'pvaFiles', 'pvaAlerts',
+  'account', 'evaluations',
 ];
 
 // Borra todo lo que es de UNA persona: sus filas, nunca las de otro usuario ni

@@ -12,6 +12,11 @@
     "\"origins\":"
   ],
   "fixtures": {
+    "micampus-account-balance.html": "INVENTADO, no visto en vivo. Account Balance: los ids del balance son una suposición de src/peoplesoft/account.js; monto inventado. Los enlaces de Payment Plan y Direct Deposit registran un clic que el test exige que no ocurra.",
+    "micampus-charges-due-vacio.html": "INVENTADO, no visto en vivo. Charges Due sin cargos: el único caso en que la app puede decir que no debes nada es este mensaje del portal en DERIVED_SSF_MSG_SSF_MSG_LONG; texto inventado.",
+    "micampus-charges-due.html": "INVENTADO, no visto en vivo. Charges Due, vista resumen: ids de fila supuestos, dos cuotas iguales del ciclo con fechas día/mes que el propio valor 22 prueba. Montos y conceptos inventados.",
+    "micampus-evaluations.html": "INVENTADO, no visto en vivo. Evaluación profesoral: el grid y VINCULO$N son del recon, los ids de celda supuestos. Dos pendientes y una completada; el enlace lleva EMPLID en ceros para probar que la ruta nunca se guarda. Docentes sintéticos (Docente Prueba N).",
+    "micampus-payment-history.html": "INVENTADO con los ids del recon: filas SSF_SS_POST_PAY$0_row_N, fecha, unidad de negocio, monto y moneda. TAPROW$N registra un clic que el test exige que no ocurra. Montos inventados.",
     "pva-assignments.json": "PVA: mod_assign_get_assignments, el sobre con warnings. Conserva el centinela 0 de cutoffdate y gradingduedate.",
     "pva-calendar-events.json": "PVA: core_calendar_get_action_events_by_timesort. instance es el cmid, sin courseimage, y un name que no sigue la plantilla del servidor.",
     "pva-contents.json": "PVA: core_course_get_contents. Sección con módulos y sección vacía, el label sin la clave url, un módulo sin completiondata y customdata con PHP serializado adentro.",
