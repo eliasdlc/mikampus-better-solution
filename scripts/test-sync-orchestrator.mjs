@@ -275,6 +275,21 @@ try {
   await orchestrator.syncTick(USER, { now: pasadaLaEspera, emit: () => {} });
   assert.ok(calls.includes('mySchedule'), 'y el tick la reintenta');
 
+  // The same wait holds for a source others depend on. Its dependents stay
+  // expired and are not cooling themselves, so asking for them used to run the
+  // broken one again on every tick, one PVA login a minute.
+  db.prepare('DELETE FROM sync_sources').run();
+  db.prepare('DELETE FROM sync_log').run();
+  stubAll({ failing: new Set(['pvaIdentity']) });
+  await orchestrator.runSync(USER, { force: true, emit: () => {} });
+  const identidad = orchestrator.syncState(USER).sources.find((source) => source.key === 'pvaIdentity');
+  assert.equal(identidad.cooling, true);
+  calls.length = 0;
+  for (let i = 0; i < 4; i++) await orchestrator.syncTick(USER, { emit: () => {} });
+  assert.ok(!calls.includes('pvaIdentity'), 'sus dependientes no la arrastran de vuelta antes de la espera');
+  await orchestrator.syncTick(USER, { now: Date.parse(identidad.retryAt) + 1_000, emit: () => {} });
+  assert.ok(calls.includes('pvaIdentity'), 'y cumplida la espera se reintenta');
+
   console.log(
     '✓ sync: orden por dependencias, una sola operación por fuente, relevancia por ciclo, prioridad de inscripción, reanudación sin replay y espera tras un fallo'
   );

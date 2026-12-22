@@ -852,7 +852,11 @@ export async function syncTick(userId, { now = Date.now(), emit = scheduler.emit
   }
   // `cooling` deja fuera lo que acaba de fallar. Un refresco pedido a mano no
   // pasa por acá: llama a runSync con sus keys y sale al portal igual.
-  const due = state.sources.filter((source) => source.expired && source.relevant && !source.cooling);
+  // A source whose dependency is cooling waits with it: asking for it would drag
+  // the dependency back to the platform on every tick, a login a minute included.
+  const cooling = new Set(state.sources.filter((source) => source.cooling).map((source) => source.key));
+  const waits = (key) => cooling.has(key) || BY_KEY.get(key).dependsOn.some(waits);
+  const due = state.sources.filter((source) => source.expired && source.relevant && !waits(source.key));
   if (!due.length) {
     notifyHealth(userId, { now, emit });
     return { ran: false, resumed, gapMs };
