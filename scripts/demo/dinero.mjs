@@ -12,7 +12,12 @@ import { saveEvaluations } from '../../src/peoplesoft/evaluations.js';
 
 const at = (local) => Date.parse(`${local}:00-04:00`);
 
+// PANEL_DEMO=sinlectura captures what every student sees first: both readers
+// still switched off, nothing stored, so Dinero and Trámites answer `no_data`.
+export const noReading = process.env.PANEL_DEMO === 'sinlectura';
+
 export function seed({ db, user }) {
+  if (noReading) return;
   liftUnverifiedSources();
   const read = at('2027-01-19T13:48');
 
