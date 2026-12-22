@@ -517,6 +517,16 @@ export function readWatcher(userId = LOCAL_USER_ID) {
   );
 }
 
+// Only src/mcp/kino.js reads this: a database the old version left with a
+// scheduled enrollment, before this one starts and retires the row.
+export function readScheduledEnroll(userId = LOCAL_USER_ID) {
+  return readRow(
+    `SELECT sc.at_iso AS atIso, sc.state, sc.last_error AS lastError FROM schedules sc WHERE sc.user_id = ?`,
+    [userId],
+    { sc: 'schedules' }
+  );
+}
+
 // Un evento de runtime abierto significa que el agente arrancó y no cerró: o
 // está vivo ahora, o se cayó. Quién de los dos lo decide el healthcheck, no la
 // base.

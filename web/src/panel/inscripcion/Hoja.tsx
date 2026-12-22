@@ -49,7 +49,7 @@ export function Hoja() {
               <MainKey onClick={() => window.print()}>Imprimir la hoja</MainKey>
             </div>
             <div className="bg-pv-sf rounded-[var(--pv-r-card)] p-4 lg:p-5 print:p-0">
-              <HojaSecretaria mesa={mesa.data} />
+              <HojaSecretaria mesa={mesa.data} termLabel={enrollment.data?.term?.label} />
             </div>
           </>
         )}

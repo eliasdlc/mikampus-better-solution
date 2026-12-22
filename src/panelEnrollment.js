@@ -17,6 +17,7 @@ import { CART_URL } from './peoplesoft/constants.js';
 import { isUnverifiedSource } from './syncOrchestrator.js';
 import { DEFAULT_MAX_CREDITS, degreePathFor, planForUser, recommendationForTerm } from './recommendations.js';
 import { mesaPlan } from './mesa.js';
+import { enrolledCredits } from './panelApi.js';
 import * as plans from './plans.js';
 import { hasPractice, lectureSections } from './shared/sections.ts';
 import { estimateNextTerm } from './shared/panel/finance.ts';
@@ -95,24 +96,6 @@ function safe(fn, fallback) {
   } catch {
     return fallback;
   }
-}
-
-// Credits enrolled this term, one value per course. Null when any course does
-// not say its credits: the estimate then says which piece is missing.
-function currentCredits(userId, term) {
-  if (!term) return null;
-  const aliases = [term.code, term.label].filter(Boolean);
-  if (!aliases.length) return null;
-  const rows = db
-    .prepare(
-      `SELECT e.course_id AS courseId, MAX(COALESCE(e.units, c.credits)) AS credits
-       FROM enrollments e JOIN courses c ON c.id = e.course_id
-       WHERE e.user_id = ? AND e.status = 'enrolled' AND e.term IN (${aliases.map(() => '?').join(', ')})
-       GROUP BY e.course_id`
-    )
-    .all(userId, ...aliases);
-  if (!rows.length || rows.some((row) => row.credits === null)) return null;
-  return rows.reduce((sum, row) => sum + Number(row.credits), 0);
 }
 
 function courseIdOf(code) {
@@ -294,7 +277,7 @@ export function readEnrollment(userId, now, readers = PENSUM_READERS) {
     charges: account?.charges ?? [],
     payments: account?.payments ?? [],
     currentTerm: current?.label ?? null,
-    currentCredits: currentCredits(userId, current),
+    currentCredits: enrolledCredits(userId, current),
     nextTerm: next?.label ?? null,
     nextCredits: credits,
   });
@@ -378,14 +361,22 @@ export function savePlan(userId, now, body, readers = PENSUM_READERS) {
   }
 
   const plan = mesaPlan(userId, next.term, { create: true });
-  for (const item of plan.items) {
-    if (!wanted.has(item.code)) plans.removePlanItem(userId, plan.id, item.id);
-  }
-  const kept = new Map(plan.items.map((item) => [item.code, item]));
-  for (const [code, { courseId, sectionId }] of wanted) {
-    const item = kept.get(code);
-    if (!item) plans.addPlanItem(userId, plan.id, { courseId, sectionId });
-    else if ((item.section?.id ?? null) !== sectionId) plans.updatePlanItem(userId, plan.id, item.id, { sectionId });
+  // All or nothing: a section refused halfway must leave the saved plan as it was.
+  db.exec('BEGIN');
+  try {
+    for (const item of plan.items) {
+      if (!wanted.has(item.code)) plans.removePlanItem(userId, plan.id, item.id);
+    }
+    const kept = new Map(plan.items.map((item) => [item.code, item]));
+    for (const [code, { courseId, sectionId }] of wanted) {
+      const item = kept.get(code);
+      if (!item) plans.addPlanItem(userId, plan.id, { courseId, sectionId });
+      else if ((item.section?.id ?? null) !== sectionId) plans.updatePlanItem(userId, plan.id, item.id, { sectionId });
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
   }
   return readEnrollment(userId, now, readers);
 }

@@ -376,7 +376,7 @@ const gated = (key) => ({ reason: 'sin_verificar', message: UNVERIFIED_SOURCES[k
 
 // Credits enrolled this term, one value per course: a lab section is not a
 // second course. Null when any course does not say its credits.
-function enrolledCredits(userId, term) {
+export function enrolledCredits(userId, term) {
   if (!term) return null;
   const aliases = [term.code, term.label].filter(Boolean);
   if (!aliases.length) return null;

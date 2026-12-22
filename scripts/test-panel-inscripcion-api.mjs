@@ -106,6 +106,12 @@ try {
   assert.equal(twice.status, 400);
   const bad = await put({ courses: [{ code: 'TST-300', sectionId: 'x' }] });
   assert.equal(bad.status, 400);
+  // The section of another course is refused only when it is written: nothing of the plan is lost.
+  const planned = () => db.prepare('SELECT course_id, section_id FROM plan_items ORDER BY course_id').all();
+  const before = planned();
+  const foreign = await put({ courses: [{ code: 'TST-300', sectionId: s072 }] });
+  assert.equal(foreign.status, 400);
+  assert.deepEqual(planned(), before, 'a refused save leaves the plan as it was');
 
   // A course with a practice: missing, it is said; chosen, its hours count in the
   // clashes and in the plan, and saving the same section keeps it.

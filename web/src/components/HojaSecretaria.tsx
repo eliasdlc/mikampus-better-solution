@@ -58,7 +58,8 @@ function Tabla({ titulo, filas }: { titulo: string; filas: Fila[] }) {
   );
 }
 
-export function HojaSecretaria({ mesa, nombre }: { mesa: MesaResponse; nombre?: string | null }) {
+/** `termLabel` is the name people use ("2027-2"); without it the sheet prints the internal code. */
+export function HojaSecretaria({ mesa, nombre, termLabel }: { mesa: MesaResponse; nombre?: string | null; termLabel?: string | null }) {
   const inscritas: Fila[] = mesa.enrolled.flatMap((course) =>
     course.sections.map((section, i) => ({
       code: course.code,
@@ -112,7 +113,7 @@ export function HojaSecretaria({ mesa, nombre }: { mesa: MesaResponse; nombre?: 
   return (
     <article className="hoja-secretaria text-fg mx-auto max-w-[46rem] text-[13px] leading-snug">
       <header className="border-line mb-3 border-b pb-2">
-        <h2 className="font-display text-base font-bold">Selección de materias, ciclo {mesa.term}</h2>
+        <h2 className="font-display text-base font-bold">Selección de materias, ciclo {termLabel ?? mesa.term}</h2>
         <p className="mt-1">
           Nombre: {nombre ? <strong>{nombre}</strong> : <span className="inline-block w-64 border-b" />}
         </p>
