@@ -13,6 +13,8 @@ import { latestScheduledTerm } from './peoplesoft/mySchedule.js';
 import { readHolds } from './peoplesoft/holds.js';
 import { readEnrollmentWindows } from './peoplesoft/enrollmentWindows.js';
 import { readSourceFacts } from './sourceFacts.js';
+import { SOURCES } from './syncOrchestrator.js';
+import { pausedSources } from './readingPrefs.js';
 import { assessSources } from './shared/sourceHealth.ts';
 import { DAY, dayKeyToMs, localDayKey, toLocalIso } from './shared/panel/time.ts';
 import { agendaOf, nextItem, weekOf } from './shared/panel/today.ts';
@@ -33,7 +35,21 @@ function sourceHealth(userId, now) {
 function cardSource(health, key) {
   const found = health.get(key);
   if (!found) return null;
-  return { key, platform: found.platform, status: found.status, lastSuccessAt: found.lastSuccessAt };
+  // Turned off in Ajustes: `paused` names the switch, so the card says "sin leer
+  // desde" with the way to turn it on, never that the reading failed.
+  const paused = pausedSources(SOURCES).get(key);
+  return { key, platform: found.platform, status: found.status, lastSuccessAt: found.lastSuccessAt, ...(paused ? { paused } : {}) };
+}
+
+// The board card of a paused source: state `paused` and the switch, the last
+// reading kept in `source.readAt`.
+function withPausedCards(board) {
+  const paused = pausedSources(SOURCES);
+  const mark = (card) => {
+    const pause = card.source ? paused.get(card.source.key) : null;
+    return pause ? { ...card, state: 'paused', paused: pause } : card;
+  };
+  return { ...board, soon: board.soon.map(mark), later: board.later.map(mark) };
 }
 
 function courseLabels(userId) {
@@ -509,7 +525,7 @@ export function createPanelRouter({ clock = () => Date.now() } = {}) {
         next: nextItem(classes, deadlines, now),
         agenda: agendaOf(classes, deadlines, now),
         week: weekOf(deadlines, now),
-        board: buildBoard(boardInputs(req.userId, now, health), hiddenCards(req.userId), now),
+        board: withPausedCards(buildBoard(boardInputs(req.userId, now, health), hiddenCards(req.userId), now)),
         sources: {
           schedule: cardSource(health, 'mySchedule'),
           deadlines: cardSource(health, 'pvaCalendar'),
