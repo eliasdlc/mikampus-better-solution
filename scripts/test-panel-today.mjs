@@ -108,6 +108,7 @@ const week = weekOf(
     task('fuera', '2027-01-26T23:59'),
     task('entregada', '2027-01-22T23:59', { submitted: true }),
     task('rescate', '2027-01-18T23:59', { cutoffAt: at('2027-01-20T23:59') }),
+    task('a-mismo-minuto', '2027-01-20T23:59'),
     task('rescate-sin-cierre', '2027-01-17T23:59'),
     task('vieja', '2027-01-05T23:59'),
     task('perdida', '2027-01-18T23:59', { cutoffAt: at('2027-01-19T08:00') }),
@@ -119,7 +120,11 @@ const week = weekOf(
 assert.deepEqual(week.days.map((d) => d.date), ['2027-01-20', '2027-01-21', '2027-01-22', '2027-01-23', '2027-01-24', '2027-01-25']);
 assert.deepEqual(week.days.map((d) => d.weekday), ['We', 'Th', 'Fr', 'Sa', 'Su', 'Mo']);
 const ids = (d) => d.items.map((item) => `${item.kind}:${item.id}`);
-assert.deepEqual(ids(week.days[0]), ['rescue:rescate'], 'lo que se rescata va el día en que cierra');
+assert.deepEqual(
+  ids(week.days[0]),
+  ['rescue:rescate', 'due:a-mismo-minuto'],
+  'lo que se rescata va el día en que cierra, y al mismo minuto antes que lo demás'
+);
 assert.deepEqual(ids(week.days[1]), ['quiz:cuestionario', 'due:informe'], 'dos a la misma hora, en orden estable');
 assert.equal(week.days[1].items[1].dateChanged, true, 'la fecha nueva se marca en su día');
 assert.equal(week.days[1].items[0].attempts, null, 'los intentos no están en los datos');

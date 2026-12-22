@@ -316,6 +316,9 @@ export const MIGRATIONS = [
  *   lo notó.
  * - panel_change_seen: qué cambios ya abrió el estudiante. Vive solo en
  *   mikampus: abrir un cambio aquí nunca marca nada como leído en la PVA.
+ *
+ * Las horas de estas tablas van en milisegundos (Date.now()), no en los
+ * segundos de las tablas pva_*: son del agente, no de Moodle.
  */
 export function createPanelTables(db) {
   db.exec(`

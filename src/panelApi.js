@@ -1,0 +1,596 @@
+// The data the Panel screens read: Hoy, Cambios, Notas and the visible cards.
+// A thin layer: it reads SQLite, hands the rows to the pure rules in
+// src/shared/panel/ and returns their answer. It never reaches MiCampus or the
+// PVA, and the only rows it writes are its own (panel_* tables): opening a
+// change here never marks anything as read in the PVA.
+//
+// Mounted under /api in src/server.js, after localRequestGuard and
+// authMiddleware, so loopback, Origin, session and CSRF cover every route.
+import express from 'express';
+import { db } from './db.js';
+import { readTerms } from './terms.js';
+import { latestScheduledTerm } from './peoplesoft/mySchedule.js';
+import { readHolds } from './peoplesoft/holds.js';
+import { readEnrollmentWindows } from './peoplesoft/enrollmentWindows.js';
+import { readSourceFacts } from './sourceFacts.js';
+import { assessSources } from './shared/sourceHealth.ts';
+import { DAY, dayKeyToMs, localDayKey, toLocalIso } from './shared/panel/time.ts';
+import { agendaOf, nextItem, weekOf } from './shared/panel/today.ts';
+import { CARD_KEYS, buildBoard, isCardKey } from './shared/panel/cards.ts';
+import { asksForAction, courseStanding, mostUrgent } from './shared/panel/standing.ts';
+import { HISTORY_DAYS, NEW_FOR_MS, buildChanges, diffSnapshot, isChangeId } from './shared/panel/changes.ts';
+
+const SECOND = 1000;
+const fromSeconds = (value) => (value === null || value === undefined ? null : Number(value) * SECOND);
+
+// ── Sources ────────────────────────────────────────────────────────────────
+
+function sourceHealth(userId, now) {
+  const facts = readSourceFacts((sql, params) => db.prepare(sql).all(...params), userId);
+  return new Map(assessSources(facts, now).map((health) => [health.key, health]));
+}
+
+function cardSource(health, key) {
+  const found = health.get(key);
+  if (!found) return null;
+  return { key, platform: found.platform, status: found.status, lastSuccessAt: found.lastSuccessAt };
+}
+
+function courseLabels(userId) {
+  const rows = db
+    .prepare('SELECT course_id AS id, COALESCE(displayname, fullname) AS name FROM pva_course WHERE user_id = ?')
+    .all(userId);
+  return new Map(rows.map((row) => [row.id, row.name]));
+}
+
+// ── Classes ────────────────────────────────────────────────────────────────
+
+// The status is read per section, not per course as readSchedule groups it:
+// changing sections leaves the old one "dropped" under the same course, and
+// that one is not a class to go to.
+function enrolledSections(userId, term) {
+  if (!term) return [];
+  return db
+    .prepare(
+      `SELECT s.id, s.component, s.meetings, e.start_date AS startDate, e.end_date AS endDate,
+              c.code, c.title
+       FROM enrollments e
+       JOIN sections s ON s.id = e.section_id
+       JOIN courses c ON c.id = e.course_id
+       WHERE e.user_id = ? AND e.term = ? AND e.status = 'enrolled'
+       ORDER BY c.code, s.class_nbr`
+    )
+    .all(userId, term)
+    .map((row) => {
+      let meetings = [];
+      try {
+        meetings = JSON.parse(row.meetings ?? '[]');
+      } catch {
+        meetings = [];
+      }
+      return { ...row, meetings: Array.isArray(meetings) ? meetings : [] };
+    });
+}
+
+function readClasses(userId, now) {
+  const term = readTerms(new Date(now)).current?.term ?? latestScheduledTerm(userId);
+  const classes = [];
+  const snapshot = [];
+  for (const section of enrolledSections(userId, term)) {
+    const meetings = section.meetings.filter((meeting) => meeting.start && meeting.end);
+    meetings.forEach((meeting, index) => {
+      classes.push({
+        id: `${section.id}:${index}`,
+        courseCode: section.code ?? null,
+        title: section.title ?? section.code ?? 'Clase',
+        component: section.component ?? null,
+        room: meeting.room ?? null,
+        days: meeting.days ?? [],
+        start: meeting.start,
+        end: meeting.end,
+        startDate: section.startDate ?? null,
+        endDate: section.endDate ?? null,
+      });
+    });
+    const value = meetings
+      .map((m) => `${(m.days ?? []).join('')} ${m.start}-${m.end} ${m.room ?? ''}`.trim())
+      .sort()
+      .join('; ');
+    snapshot.push({
+      key: `class:${section.id}`,
+      kind: 'class',
+      value,
+      label: [section.title ?? section.code, section.component].filter(Boolean).join(', '),
+      courseId: null,
+    });
+  }
+  return { term, classes, snapshot };
+}
+
+// ── Deadlines ──────────────────────────────────────────────────────────────
+
+// Every calendar event from a week ago on: the week needs what can still be
+// rescued, and the snapshot needs dates far ahead to notice one that moved.
+function readDeadlines(userId, now, movedSubjects) {
+  const labels = courseLabels(userId);
+  const rows = db
+    .prepare(
+      `SELECT e.event_id AS eventId, e.course_id AS courseId, e.cmid, e.modulename AS module, e.eventtype,
+              COALESCE(e.activityname, e.name) AS title, e.timesort, e.module_url AS url,
+              a.cutoffdate, a.allowsubmissionsfromdate AS opensFrom,
+              s.status AS submissionStatus, s.timemodified AS submissionModified
+       FROM pva_calendar_event e
+       LEFT JOIN pva_assignment a ON a.user_id = e.user_id AND a.cmid = e.cmid
+       LEFT JOIN pva_submission s ON s.assignment_id = a.assignment_id AND s.is_latest = 1
+       WHERE e.user_id = ? AND e.missing_since IS NULL AND e.timesort >= ?
+       ORDER BY e.timesort, e.event_id`
+    )
+    .all(userId, Math.floor((now - 8 * DAY) / SECOND));
+
+  // A quiz comes as an "open" and a "close" event of the same module.
+  const opens = new Map(rows.filter((row) => row.eventtype === 'open').map((row) => [row.cmid, row.timesort]));
+  const deadlines = [];
+  const snapshot = [];
+  for (const row of rows) {
+    if (row.eventtype === 'open') continue;
+    const status = row.submissionStatus;
+    // Only an assignment has a submission state; for anything else it is unknown.
+    const submitted = status ? status === 'submitted' : null;
+    const key = `deadline:${row.eventId}`;
+    const opensAt = opens.get(row.cmid) ?? row.opensFrom ?? null;
+    deadlines.push({
+      id: `event:${row.eventId}`,
+      title: row.title,
+      courseLabel: labels.get(row.courseId) ?? null,
+      module: row.module ?? null,
+      dueAt: fromSeconds(row.timesort),
+      cutoffAt: fromSeconds(row.cutoffdate),
+      opensAt: fromSeconds(opensAt),
+      submitted,
+      submittedAt: submitted ? fromSeconds(row.submissionModified) : null,
+      url: row.url ?? null,
+      dateChanged: movedSubjects.has(key),
+    });
+    snapshot.push({ key, kind: 'deadline', value: String(row.timesort), label: row.title, courseId: row.courseId });
+  }
+  return { deadlines, snapshot };
+}
+
+function readHoldEntries(userId) {
+  return readHolds(userId).map((hold) => ({
+    key: `hold:${hold.code || hold.title}`,
+    kind: 'hold',
+    value: `${hold.title} (${hold.severity})`,
+    label: hold.title,
+    courseId: null,
+  }));
+}
+
+// ── The snapshot that turns two reads into a change ────────────────────────
+
+const PLATFORM_OF_KIND = { deadline: 'pva', class: 'micampus', hold: 'micampus' };
+
+/**
+ * Compares this read with the last one and writes what moved. A kind that came
+ * back empty keeps its previous snapshot: an empty read is not a change.
+ * Deadlines are merged (one that leaves the window is not gone), classes and
+ * holds replaced (one that leaves is a change).
+ */
+export function recordSnapshot(userId, entries, now) {
+  const previous = db
+    .prepare('SELECT subject_key AS key, kind, value, label, course_id AS courseId FROM panel_snapshot WHERE user_id = ?')
+    .all(userId);
+  const changes = diffSnapshot(previous, entries);
+  const kinds = new Set(entries.map((entry) => entry.kind));
+
+  db.exec('BEGIN');
+  try {
+    const insertChange = db.prepare(
+      `INSERT INTO panel_change (user_id, kind, platform, subject_key, label, course_id, before_value, after_value, detected_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const change of changes) {
+      const kind = change.subjectKey.split(':')[0];
+      insertChange.run(userId, change.kind, PLATFORM_OF_KIND[kind], change.subjectKey, change.label, change.courseId, change.before, change.after, now);
+    }
+    for (const kind of kinds) {
+      if (kind !== 'deadline') db.prepare('DELETE FROM panel_snapshot WHERE user_id = ? AND kind = ?').run(userId, kind);
+    }
+    const upsert = db.prepare(
+      `INSERT INTO panel_snapshot (user_id, subject_key, kind, value, label, course_id, read_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (user_id, subject_key) DO UPDATE SET value = excluded.value, label = excluded.label,
+         course_id = excluded.course_id, read_at = excluded.read_at`
+    );
+    for (const entry of entries) upsert.run(userId, entry.key, entry.kind, entry.value, entry.label, entry.courseId, now);
+    // A deadline not seen for a month will not move back into view.
+    db.prepare("DELETE FROM panel_snapshot WHERE user_id = ? AND kind = 'deadline' AND read_at < ?").run(userId, now - 30 * DAY);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  return changes;
+}
+
+function movedSubjects(userId, now) {
+  const rows = db
+    .prepare("SELECT subject_key AS key FROM panel_change WHERE user_id = ? AND kind = 'date_moved' AND detected_at > ?")
+    .all(userId, now - HISTORY_DAYS * DAY);
+  return new Set(rows.map((row) => row.key));
+}
+
+function readAll(userId, now) {
+  const classes = readClasses(userId, now);
+  const holds = readHoldEntries(userId);
+  const first = readDeadlines(userId, now, new Set());
+  recordSnapshot(userId, [...first.snapshot, ...classes.snapshot, ...holds], now);
+  // Read again so a date that moved in this very read is already marked.
+  const { deadlines } = readDeadlines(userId, now, movedSubjects(userId, now));
+  return { ...classes, deadlines };
+}
+
+// ── Notas ──────────────────────────────────────────────────────────────────
+
+const stripHtml = (html) =>
+  String(html ?? '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim() || null;
+
+function newGradeItems(userId, now) {
+  const rows = db
+    .prepare(
+      `SELECT c.item_id AS itemId FROM pva_grade_change c
+       JOIN pva_grade_item i ON i.item_id = c.item_id
+       LEFT JOIN panel_change_seen seen ON seen.user_id = i.user_id AND seen.change_key = 'grade:' || c.change_id
+       WHERE i.user_id = ? AND c.kind IN ('published','regraded','unhidden') AND c.detected_at > ? AND seen.change_key IS NULL`
+    )
+    .all(userId, Math.floor((now - NEW_FOR_MS) / SECOND));
+  return new Set(rows.map((row) => row.itemId));
+}
+
+function readCourses(userId) {
+  return db
+    .prepare(
+      `SELECT course_id AS courseId, COALESCE(displayname, fullname) AS name, shortname
+       FROM pva_course WHERE user_id = ? AND hidden = 0 AND missing_since IS NULL
+       ORDER BY COALESCE(displayname, fullname)`
+    )
+    .all(userId);
+}
+
+function courseItems(userId, courseId) {
+  return db
+    .prepare(
+      `SELECT i.item_id AS id, i.itemname AS name, i.itemtype, i.grademin, i.grademax, i.scaleid,
+              i.is_gradable AS gradable, i.sort_index AS sortIndex,
+              v.graderaw AS raw, v.gradedategraded AS gradedAt, v.is_hidden AS hidden, v.feedback_html AS feedback,
+              a.duedate AS dueAt
+       FROM pva_grade_item i
+       LEFT JOIN pva_grade_value v ON v.item_id = i.item_id
+       LEFT JOIN pva_assignment a ON a.user_id = i.user_id AND a.cmid = i.cmid
+       WHERE i.user_id = ? AND i.course_id = ?
+       ORDER BY i.sort_index`
+    )
+    .all(userId, courseId)
+    .map((row) => ({
+      id: row.id,
+      name: row.name,
+      itemtype: row.itemtype,
+      grademin: Number(row.grademin),
+      grademax: Number(row.grademax),
+      scaleid: row.scaleid ?? null,
+      gradable: row.gradable === 1,
+      hidden: row.hidden === 1,
+      raw: row.raw ?? null,
+      gradedAt: fromSeconds(row.gradedAt),
+      dueAt: fromSeconds(row.dueAt),
+      feedback: stripHtml(row.feedback),
+    }));
+}
+
+function courseSummary(course, items) {
+  return { courseId: course.courseId, name: course.name, shortname: course.shortname, standing: courseStanding(items) };
+}
+
+function courseDetail(userId, course, now) {
+  const items = courseItems(userId, course.courseId);
+  const fresh = newGradeItems(userId, now);
+  const counted = items.filter((item) => (item.itemtype === 'mod' || item.itemtype === 'manual') && item.gradable);
+  const graded = counted
+    .filter((item) => item.raw !== null && !item.hidden)
+    .map((item) => ({
+      id: item.id,
+      name: item.name,
+      gradedAt: item.gradedAt === null ? null : toLocalIso(item.gradedAt),
+      earned: item.raw,
+      max: item.grademax,
+      feedback: item.feedback,
+      isNew: fresh.has(item.id),
+    }));
+  const pending = counted
+    .filter((item) => item.raw === null || item.hidden)
+    .map((item) => ({ id: item.id, name: item.name, dueAt: item.dueAt === null ? null : toLocalIso(item.dueAt), max: item.grademax }));
+  return { ...courseSummary(course, items), graded, pending };
+}
+
+// ── Cards ──────────────────────────────────────────────────────────────────
+
+function hiddenCards(userId) {
+  const rows = db.prepare('SELECT card_key AS key FROM panel_card_pref WHERE user_id = ? AND hidden = 1').all(userId);
+  return new Set(rows.map((row) => row.key));
+}
+
+function boardInputs(userId, now, health) {
+  const holds = readHolds(userId);
+  const blocking = holds.filter((hold) => hold.severity === 'blocking').length;
+  const unknownHolds = holds.filter((hold) => hold.severity === 'unknown').length;
+
+  const today = localDayKey(now);
+  const window = readEnrollmentWindows(userId).windows.find((w) => String(w.endsAt).slice(0, 10) >= today) ?? null;
+  const windowStart = window ? (window.precision === 'date' ? dayKeyToMs(window.startsAt) : Date.parse(window.startsAt)) : null;
+
+  const courses = readCourses(userId).map((course) => courseSummary(course, courseItems(userId, course.courseId)));
+  const worst = mostUrgent(courses);
+
+  return [
+    {
+      // There is no table with payments today: the card says it has no data
+      // and never shows an amount.
+      key: 'dinero',
+      source: null,
+      dueAt: null,
+      payment: false,
+      summary: { owed: null, reason: 'sin_fuente' },
+    },
+    {
+      key: 'inscripcion',
+      source: cardSource(health, 'enrollmentWindows'),
+      dueAt: Number.isFinite(windowStart) ? windowStart : null,
+      summary: {
+        window: window ? { termCode: window.termCode, startsAt: window.startsAt, endsAt: window.endsAt, precision: window.precision } : null,
+        blockingHolds: blocking,
+        unknownHolds,
+      },
+    },
+    {
+      key: 'tramites',
+      source: cardSource(health, 'holds'),
+      dueAt: null,
+      urgent: holds.length > 0,
+      summary: {
+        holds: holds.map((hold) => ({
+          title: hold.title,
+          // 'unknown' is "the portal did not say", not "it does not block".
+          blocksEnrollment: hold.severity === 'blocking' ? true : hold.severity === 'info' ? false : null,
+          link: hold.link ?? null,
+        })),
+        // No table holds the professor evaluation today.
+        evaluations: null,
+      },
+    },
+    {
+      key: 'notas',
+      source: cardSource(health, 'pvaGrades'),
+      dueAt: null,
+      urgent: worst ? asksForAction(worst.standing.verdict) : false,
+      summary: {
+        courses: courses.length,
+        worst: worst ? { courseId: worst.courseId, name: worst.name, standing: worst.standing } : null,
+      },
+    },
+  ];
+}
+
+// ── Cambios ────────────────────────────────────────────────────────────────
+
+function changeRows(userId, now) {
+  const since = now - HISTORY_DAYS * DAY;
+  const labels = courseLabels(userId);
+  const seen = new Map(
+    db
+      .prepare('SELECT change_key AS key, seen_at AS seenAt FROM panel_change_seen WHERE user_id = ?')
+      .all(userId)
+      .map((row) => [row.key, row.seenAt])
+  );
+  const rows = [];
+  const push = (row) => rows.push({ ...row, courseLabel: labels.get(row.courseId) ?? null, seenAt: seen.get(row.id) ?? null });
+
+  const gradeKind = { published: 'grade_new', unhidden: 'grade_new', regraded: 'grade_changed' };
+  for (const row of db
+    .prepare(
+      `SELECT c.change_id AS changeId, c.kind, c.old_raw_src AS before, c.new_raw_src AS after, c.detected_at AS detectedAt,
+              i.itemname AS name, i.course_id AS courseId, i.item_id AS itemId
+       FROM pva_grade_change c JOIN pva_grade_item i ON i.item_id = c.item_id
+       WHERE i.user_id = ? AND c.kind IN ('published','regraded','unhidden') AND c.detected_at > ?`
+    )
+    .all(userId, Math.floor(since / SECOND))) {
+    push({
+      id: `grade:${row.changeId}`,
+      kind: gradeKind[row.kind],
+      title: row.name ?? 'Nota',
+      courseId: row.courseId,
+      platform: 'pva',
+      subjectKey: `gradeitem:${row.itemId}`,
+      before: row.before ?? null,
+      after: row.after ?? null,
+      detectedAt: fromSeconds(row.detectedAt),
+    });
+  }
+
+  const alertKind = { tarea_nueva: 'assignment_new', anuncio: 'announcement' };
+  for (const row of db
+    .prepare(
+      `SELECT alert_id AS alertId, kind, subject_key AS subjectKey, course_id AS courseId, title, occurred_at AS occurredAt
+       FROM pva_alert WHERE user_id = ? AND kind IN ('tarea_nueva','anuncio') AND occurred_at > ?`
+    )
+    .all(userId, Math.floor(since / SECOND))) {
+    push({
+      id: `alert:${row.alertId}`,
+      kind: alertKind[row.kind],
+      title: row.title,
+      courseId: row.courseId ?? null,
+      platform: 'pva',
+      subjectKey: row.subjectKey,
+      before: null,
+      after: null,
+      detectedAt: fromSeconds(row.occurredAt),
+    });
+  }
+
+  for (const row of db
+    .prepare(
+      `SELECT change_id AS changeId, kind, platform, subject_key AS subjectKey, label, course_id AS courseId,
+              before_value AS before, after_value AS after, detected_at AS detectedAt
+       FROM panel_change WHERE user_id = ? AND detected_at > ?`
+    )
+    .all(userId, since)) {
+    push({
+      id: `panel:${row.changeId}`,
+      kind: row.kind,
+      title: row.label,
+      courseId: row.courseId ?? null,
+      platform: row.platform,
+      subjectKey: row.subjectKey,
+      before: row.before,
+      after: row.after,
+      detectedAt: row.detectedAt,
+    });
+  }
+  return rows;
+}
+
+function changeExists(userId, id) {
+  const [source, raw] = id.split(':');
+  const key = Number(raw);
+  const sql = {
+    grade: 'SELECT 1 FROM pva_grade_change c JOIN pva_grade_item i ON i.item_id = c.item_id WHERE i.user_id = ? AND c.change_id = ?',
+    alert: 'SELECT 1 FROM pva_alert WHERE user_id = ? AND alert_id = ?',
+    panel: 'SELECT 1 FROM panel_change WHERE user_id = ? AND change_id = ?',
+  }[source];
+  return Boolean(sql && db.prepare(sql).get(userId, key));
+}
+
+// ── Router ─────────────────────────────────────────────────────────────────
+
+function readCardPrefs(userId) {
+  const hidden = hiddenCards(userId);
+  return { cards: CARD_KEYS.map((key) => ({ key, visible: !hidden.has(key) })) };
+}
+
+/** `clock` is a parameter so tests set the time; the app uses the real one. */
+export function createPanelRouter({ clock = () => Date.now() } = {}) {
+  const router = express.Router();
+  const handle = (fn) => (req, res) => {
+    try {
+      fn(req, res);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  };
+
+  router.get(
+    '/hoy',
+    handle((req, res) => {
+      const now = clock();
+      const health = sourceHealth(req.userId, now);
+      const { term, classes, deadlines } = readAll(req.userId, now);
+      res.json({
+        generatedAt: toLocalIso(now),
+        today: localDayKey(now),
+        term,
+        next: nextItem(classes, deadlines, now),
+        agenda: agendaOf(classes, deadlines, now),
+        week: weekOf(deadlines, now),
+        board: buildBoard(boardInputs(req.userId, now, health), hiddenCards(req.userId), now),
+        sources: {
+          schedule: cardSource(health, 'mySchedule'),
+          deadlines: cardSource(health, 'pvaCalendar'),
+          submissions: cardSource(health, 'pvaSubmissions'),
+        },
+      });
+    })
+  );
+
+  router.get(
+    '/cambios',
+    handle((req, res) => {
+      const now = clock();
+      readAll(req.userId, now);
+      res.json({ generatedAt: toLocalIso(now), ...buildChanges(changeRows(req.userId, now), now) });
+    })
+  );
+
+  router.post(
+    '/cambios/:id/visto',
+    handle((req, res) => {
+      const { id } = req.params;
+      if (!isChangeId(id)) return res.status(400).json({ error: 'Ese cambio no existe' });
+      if (!changeExists(req.userId, id)) return res.status(404).json({ error: 'Ese cambio no existe' });
+      const now = clock();
+      db.prepare('INSERT OR IGNORE INTO panel_change_seen (user_id, change_key, seen_at) VALUES (?, ?, ?)').run(req.userId, id, now);
+      const row = db.prepare('SELECT seen_at AS seenAt FROM panel_change_seen WHERE user_id = ? AND change_key = ?').get(req.userId, id);
+      res.json({ id, seenAt: toLocalIso(row.seenAt) });
+    })
+  );
+
+  router.get(
+    '/notas',
+    handle((req, res) => {
+      const now = clock();
+      const health = sourceHealth(req.userId, now);
+      const courses = readCourses(req.userId).map((course) => courseSummary(course, courseItems(req.userId, course.courseId)));
+      res.json({ generatedAt: toLocalIso(now), source: cardSource(health, 'pvaGrades'), courses });
+    })
+  );
+
+  router.get(
+    '/notas/:courseId',
+    handle((req, res) => {
+      const courseId = Number(req.params.courseId);
+      const course = Number.isInteger(courseId) ? readCourses(req.userId).find((c) => c.courseId === courseId) : null;
+      if (!course) return res.status(404).json({ error: 'Esa materia no está en la PVA' });
+      const now = clock();
+      res.json({
+        generatedAt: toLocalIso(now),
+        source: cardSource(sourceHealth(req.userId, now), 'pvaGrades'),
+        ...courseDetail(req.userId, course, now),
+      });
+    })
+  );
+
+  router.get(
+    '/tarjetas',
+    handle((req, res) => res.json(readCardPrefs(req.userId)))
+  );
+
+  router.put(
+    '/tarjetas',
+    handle((req, res) => {
+      const visible = req.body?.visible;
+      if (!visible || typeof visible !== 'object' || Array.isArray(visible)) {
+        return res.status(400).json({ error: 'Falta qué tarjetas se ven' });
+      }
+      const entries = Object.entries(visible);
+      if (entries.length === 0 || entries.some(([key, value]) => !isCardKey(key) || typeof value !== 'boolean')) {
+        return res.status(400).json({ error: `Solo se eligen estas tarjetas: ${CARD_KEYS.join(', ')}` });
+      }
+      const now = clock();
+      const upsert = db.prepare(
+        `INSERT INTO panel_card_pref (user_id, card_key, hidden, updated_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (user_id, card_key) DO UPDATE SET hidden = excluded.hidden, updated_at = excluded.updated_at`
+      );
+      for (const [key, value] of entries) upsert.run(req.userId, key, value ? 0 : 1, now);
+      res.json(readCardPrefs(req.userId));
+    })
+  );
+
+  return router;
+}

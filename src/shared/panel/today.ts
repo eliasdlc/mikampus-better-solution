@@ -256,5 +256,11 @@ export function weekOf(
     if (day) day.items.push(item);
     else rescue.push(item);
   }
+  // In clock order; at the same minute what can still be rescued goes first,
+  // because it is the one about to be lost.
+  const urgency = (item: WeekItem) => (item.kind === 'rescue' ? 0 : 1);
+  for (const day of days) {
+    day.items.sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || urgency(a) - urgency(b) || a.id.localeCompare(b.id));
+  }
   return { days, rescue, lost };
 }
