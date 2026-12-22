@@ -114,6 +114,7 @@ const secureCookies = auth.secureCookies;
 app.use('/api', auth.localRequestGuard, auth.authMiddleware);
 app.use('/api/panel', createPanelRouter());
 app.use('/api/panel', createPanelFocusRouter());
+app.use('/api/panel', (await import('./panelEnrollment.js')).createPanelEnrollmentRouter());
 
 // ── Onboarding (Fase 4 §1 y §2): primer uso sin terminal ────────────────────
 // Público: corre antes de que exista una cuenta. No expone datos personales, y
