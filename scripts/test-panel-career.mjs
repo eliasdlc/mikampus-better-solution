@@ -2,7 +2,7 @@
 // percentage, the exempted courses and the map by pensum year and cycle.
 // Every course and number is invented (the mock: 136 of 220, 20 in progress). Pure.
 import assert from 'node:assert/strict';
-import { creditBreakdown, exemptCourses, projectedPercent, segmentPercents, termMap } from '../src/shared/panel/career.ts';
+import { creditBreakdown, exemptCourses, projectedPercent, rankUnblockers, segmentPercents, termMap } from '../src/shared/panel/career.ts';
 
 const course = (code, status, units, extra = {}) => ({
   code, subject: 'TST', catalogNbr: code.slice(4), title: code, units, status,
@@ -53,10 +53,14 @@ assert.deepEqual(exemptCourses(root).map((c) => c.code), ['TST-102']);
 // The map: past and current cycles come from the tree, future ones from the path.
 const path = {
   available: true,
+  inProgress: [
+    { code: 'TST-202', title: 'TST-202', credits: 8, opens: { direct: ['Redes II'], chain: ['Trabajo de grado', 'Seminario'] } },
+    { code: 'TST-201', title: 'TST-201', credits: 12, opens: { direct: [], chain: [] } },
+  ],
   terms: [
     {
       index: 1, label: 'Abril de 2027', credits: 4,
-      courses: [{ code: 'TST-301', title: 'Redes II', credits: 4, kind: 'obligatoria', blockLabel: 'Año 2 Período 2', unlocks: 2, chainLength: 1, critical: false, requiredBy: null, conditionalOn: [] }],
+      courses: [{ code: 'TST-301', title: 'Redes II', credits: 4, kind: 'obligatoria', blockLabel: 'Año 2 Período 2', unlocks: 2, opens: { direct: ['Redes III', 'Seguridad'], chain: ['Trabajo de grado'] }, chainLength: 1, critical: false, requiredBy: null, conditionalOn: [] }],
     },
   ],
 };
@@ -69,7 +73,20 @@ assert.deepEqual(map.map((t) => [t.cycle, t.state, t.credits, t.year]), [
 ]);
 assert.deepEqual(map[0].courses.map((c) => [c.code, c.exempt]), [['TST-101', false], ['TST-102', true]]);
 assert.equal(map[2].courses.length, 2, 'a course repeated in an elective group shows once');
-assert.equal(map[3].courses[0].unlocks, 2);
+assert.deepEqual(map[3].courses[0].opens, { direct: ['Redes III', 'Seguridad'], chain: ['Trabajo de grado'] });
+// A course in progress carries what it opens too; one with no data says nothing.
+assert.deepEqual(map[2].courses.find((c) => c.code === 'TST-202').opens, { direct: ['Redes II'], chain: ['Trabajo de grado', 'Seminario'] });
+assert.equal(map[2].courses.find((c) => c.code === 'TST-201').opens, null, 'sin prerrequisitos conocidos no dice nada');
+
+// "Lo que más destraba": courses in progress and pending ones, by how much they open
+// in total (direct plus chain), the ones that open nothing left out.
+const ranked = rankUnblockers(path, 4);
+assert.deepEqual(ranked.map((r) => [r.code, r.status, r.total, r.termIndex]), [
+  ['TST-202', 'in_progress', 3, null],
+  ['TST-301', 'pending', 3, 1],
+]);
+assert.equal(rankUnblockers({ available: false, terms: [], inProgress: [] }, 4).length, 0);
+assert.equal(rankUnblockers(null, 4).length, 0);
 // Without a path (not available) the map ends at the current cycle.
 assert.equal(termMap(root, { available: false, terms: [] }, { currentTermLabel: 'Enero de 2027' }).length, 3);
 assert.equal(termMap(root, null, {}).length, 3);
