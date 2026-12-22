@@ -50,7 +50,7 @@ function ChangeRow({ change, today, onOpen }: { change: Change; today: string; o
             <span className="text-pv-ink ml-2 font-semibold">{place.label}</span>
           </span>
         </span>
-        <Icon name="abrir"className="text-pv-mute mt-0.5 size-5" />
+        <Icon name="abrir" className="text-pv-mute mt-0.5 size-5" />
       </Link>
     </li>
   );
