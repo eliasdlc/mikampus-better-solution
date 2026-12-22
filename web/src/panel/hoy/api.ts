@@ -92,6 +92,8 @@ export type Hoy = {
   today: string;
   term: string | null;
   next: NextItem | null;
+  /** Between terms: the one that comes and the day it starts. */
+  termAhead: { label: string; startsOn: string } | null;
   agenda: AgendaItem[];
   week: { days: WeekDay[]; rescue: WeekItem[]; lost: WeekItem[] };
   board: { soon: Card[]; later: Card[]; hidden: CardKey[] };

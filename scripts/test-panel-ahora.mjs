@@ -36,6 +36,14 @@ assert.equal(readAtLabel(null), null);
   delete globalThis.window;
 }
 
+// ── Between terms, the empty screen says when the next one starts ────────────
+{
+  const { termAheadLine } = await import('../web/src/panel/ahora/tasks.ts');
+  assert.equal(termAheadLine({ label: 'Mayo de 2027', startsOn: '2027-05-10' }), 'Mayo de 2027 empieza el lunes 10 de mayo.');
+  assert.equal(termAheadLine(null), null);
+  assert.equal(termAheadLine(undefined), null, 'una lectura guardada de antes no trae el dato');
+}
+
 // ── Tasks: what is pending, soonest first ───────────────────────────────────
 const item = (kind, id, title, at, extra = {}) => ({
   kind, id, title, courseLabel: 'Redes I', at, dueAt: at, cutoffAt: null, opensAt: null, dateChanged: false, attempts: null, url: `https://pva.test/${id}`, ...extra,

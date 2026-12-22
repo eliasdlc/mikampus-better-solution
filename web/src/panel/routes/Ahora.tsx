@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { fetchFocus, finishTask, startTask, undoFocus, type Focus } from '../ahora/api.ts';
 import { NowCard } from '../ahora/NowCard.tsx';
-import { afterNow, chooseTask, fullTitle, progressToday, safeUrl, tasksFrom, type Task } from '../ahora/tasks.ts';
+import { afterNow, chooseTask, fullTitle, progressToday, safeUrl, tasksFrom, termAheadLine, type Task } from '../ahora/tasks.ts';
 import { clockOf } from '../ahora/time.ts';
 import { keepReading, useNow, usePanelQuery } from '../ahora/usePanelQuery.ts';
 import { fetchCambios } from '../cambios/api.ts';
@@ -130,7 +130,11 @@ export function Ahora() {
             empty={
               <EmptyState
                 title="No tienes nada pendiente"
-                next={hoy.next ? `Lo próximo es ${hoy.next.title} a las ${clockOf(hoy.next.startsAt)}.` : 'Cuando haya una clase o una entrega con fecha, aparece aquí.'}
+                next={
+                  hoy.next
+                    ? `Lo próximo es ${hoy.next.title} a las ${clockOf(hoy.next.startsAt)}.`
+                    : (termAheadLine(hoy.termAhead) ?? 'Cuando haya una clase o una entrega con fecha, aparece aquí.')
+                }
                 action={<SecondaryKey to="/hoy">Ver Hoy</SecondaryKey>}
               />
             }

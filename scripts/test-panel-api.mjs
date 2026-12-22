@@ -61,7 +61,7 @@ for (const [id, name] of [
     id,
     USER,
     `P-${id}`,
-    name,
+    `P-${id} - ${name}`, // the PVA repeats the code inside the name
     T,
     T
   );
@@ -206,6 +206,7 @@ try {
   assert.equal(hoy.next.title, 'Materia de prueba B');
   assert.equal(hoy.next.ongoing, true, 'la clase de las 1:00 está en curso a la 1:50');
   assert.equal(hoy.next.minutesLeft, 70);
+  assert.equal(hoy.termAhead, null, 'con clases por delante no se habla del ciclo que viene');
   assert.deepEqual(
     hoy.agenda.map((entry) => `${entry.kind}:${entry.title}`),
     ['class:Materia de prueba A', 'delivered:Foro 1', 'class:Materia de prueba B', 'class:Materia de prueba C', 'due:Taller 3'],
@@ -347,6 +348,9 @@ try {
   const empty = (await call('GET', '/hoy')).body;
   assert.equal(empty.next, null);
   assert.deepEqual(empty.agenda, []);
+  assert.equal(empty.termAhead, null, 'sin ciclo siguiente no se inventa una fecha');
+  db.prepare("INSERT INTO terms (code, label, start_date, end_date) VALUES ('3020', 'Mayo de 2027', '2027-05-10', '2027-08-10')").run();
+  assert.deepEqual((await call('GET', '/hoy')).body.termAhead, { label: 'Mayo de 2027', startsOn: '2027-05-10' });
 } finally {
   server.close();
   await rm(dir, { recursive: true, force: true });

@@ -1,5 +1,5 @@
 import { clockOf, duration } from '../ahora/time.ts';
-import { fullTitle, whenLine, type Task } from '../ahora/tasks.ts';
+import { fullTitle, termAheadLine, whenLine, type Task } from '../ahora/tasks.ts';
 import { Card } from '../ui/Card.tsx';
 import { MainKey } from '../ui/Keys.tsx';
 import { Visor } from '../ui/Visor.tsx';
@@ -29,7 +29,7 @@ export function NextCard({ hoy, task, now }: { hoy: Hoy; task: Task | null; now:
         />
       ) : (
         <p className="text-pv-body m-0 text-base leading-6">
-          No tienes nada más hoy ni en los próximos días. Cuando haya una clase o una entrega, aparece aquí.
+          No tienes nada más hoy ni en los próximos días. {termAheadLine(hoy.termAhead) ?? 'Cuando haya una clase o una entrega, aparece aquí.'}
         </p>
       )}
       {task && (

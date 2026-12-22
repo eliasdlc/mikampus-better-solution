@@ -1,5 +1,5 @@
 import type { AgendaItem, Hoy, WeekItem } from '../hoy/api.ts';
-import { shortDate } from '../format.ts';
+import { longDate, shortDate } from '../format.ts';
 import { clockOf, dayOf, daysApart } from './time.ts';
 
 // The task Ahora puts first, and the rules around it. Pure: `now` and the
@@ -126,4 +126,9 @@ export function whenLine(task: Task, today: string): string {
 /** What is left of today's agenda, without what already passed and without the task shown above. */
 export function afterNow(agenda: readonly AgendaItem[], shownKey: string | null): AgendaItem[] {
   return agenda.filter((entry) => !entry.past && entry.kind !== 'delivered' && entry.id !== shownKey);
+}
+
+/** `Enero de 2027 empieza el miércoles 6 de enero.`, or null inside a term. */
+export function termAheadLine(ahead: Hoy['termAhead'] | undefined): string | null {
+  return ahead ? `${ahead.label} empieza el ${longDate(ahead.startsOn)}.` : null;
 }

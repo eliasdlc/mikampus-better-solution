@@ -22,6 +22,7 @@ import { CARD_KEYS, buildBoard, isCardKey } from './shared/panel/cards.ts';
 import { asksForAction, courseStanding, gradeReportUrl, mostUrgent } from './shared/panel/standing.ts';
 import { HISTORY_DAYS, NEW_FOR_MS, NO_HOLDS, buildChanges, diffSnapshot, isChangeId } from './shared/panel/changes.ts';
 import { dineroSummary, dueRows, estimateNextTerm } from './shared/panel/finance.ts';
+import { splitCourseTitle } from './shared/pva.ts';
 import { buildProcedures, evaluationsSummary } from './shared/panel/procedures.ts';
 import { ACCOUNT_LINKS, readAccount } from './peoplesoft/account.js';
 import { readEvaluations } from './peoplesoft/evaluations.js';
@@ -62,11 +63,15 @@ function withPausedCards(board) {
   return { ...board, soon: board.soon.map(mark), later: board.later.map(mark) };
 }
 
+// The PVA repeats the code inside the name ("CSTI-1930-5227 - Redes"). The
+// student knows the course by its name, so the code goes.
+const courseName = (row) => splitCourseTitle(row.name, row.shortname).name;
+
 function courseLabels(userId) {
   const rows = db
-    .prepare('SELECT course_id AS id, COALESCE(displayname, fullname) AS name FROM pva_course WHERE user_id = ?')
+    .prepare('SELECT course_id AS id, COALESCE(displayname, fullname) AS name, shortname FROM pva_course WHERE user_id = ?')
     .all(userId);
-  return new Map(rows.map((row) => [row.id, row.name]));
+  return new Map(rows.map((row) => [row.id, courseName(row)]));
 }
 
 // ── Classes ────────────────────────────────────────────────────────────────
@@ -131,6 +136,15 @@ function readClasses(userId, now) {
     });
   }
   return { term, classes, snapshot };
+}
+
+// When the next term starts, only once every class of this one is over. It is
+// what an empty Hoy has to say between terms.
+function termAhead(classes, now) {
+  const today = localDayKey(now);
+  if (classes.some((klass) => !klass.endDate || klass.endDate.slice(0, 10) >= today)) return null;
+  const next = readTerms(new Date(now)).next;
+  return next?.startDate ? { label: next.label ?? next.term, startsOn: next.startDate.slice(0, 10) } : null;
 }
 
 // ── Deadlines ──────────────────────────────────────────────────────────────
@@ -320,10 +334,11 @@ function readCourses(userId) {
   return db
     .prepare(
       `SELECT course_id AS courseId, COALESCE(displayname, fullname) AS name, shortname, enddate AS endsAt
-       FROM pva_course WHERE user_id = ? AND hidden = 0 AND missing_since IS NULL
-       ORDER BY COALESCE(displayname, fullname)`
+       FROM pva_course WHERE user_id = ? AND hidden = 0 AND missing_since IS NULL`
     )
-    .all(userId);
+    .all(userId)
+    .map((row) => ({ ...row, name: courseName(row) }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'es'));
 }
 
 function courseItems(userId, courseId) {
@@ -731,6 +746,7 @@ export function createPanelRouter({ clock = () => Date.now() } = {}) {
         today: localDayKey(now),
         term,
         next: nextItem(classes, deadlines, now),
+        termAhead: termAhead(classes, now),
         agenda: agendaOf(classes, deadlines, now),
         week: weekOf(deadlines, now, weekExtras),
         board: withPausedCards(buildBoard(boardInputs(req.userId, now, health), hiddenCards(req.userId), now)),
