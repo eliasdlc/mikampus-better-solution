@@ -764,6 +764,19 @@ export class MigrationFailedError extends Error {
 }
 
 /**
+ * A task worktree carries schema changes nobody installed yet. Migrating the
+ * student's database from there leaves the installed MCP unable to read it.
+ */
+export function assertNotWorktreeMigration(db) {
+  const found = currentVersion(db);
+  if (!databaseHasTables(db) || found >= SCHEMA_VERSION) return;
+  throw new Error(
+    `This worktree would migrate the student's real database from schema ${found} to ${SCHEMA_VERSION}. ` +
+      'Set MIKAMPUS_DATA_DIR to a temporary folder (export MIKAMPUS_DATA_DIR=$(mktemp -d)) and run it again.'
+  );
+}
+
+/**
  * Lleva la base al esquema que este binario entiende. Devuelve el detalle de lo
  * que hizo para poder registrarlo y mostrarlo en `status`/`doctor`.
  */

@@ -1,8 +1,8 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
-import { dataPaths } from './paths.js';
-import { runMigrations } from './migrations.js';
+import { dataPaths, isDefaultDatabase, isLinkedWorktree } from './paths.js';
+import { assertNotWorktreeMigration, runMigrations } from './migrations.js';
 // MIKAMPUS_DB deja que los tests corran contra una DB desechable en vez de la
 // real (scripts/test-catalog-db.mjs). En uso normal no se define.
 export const DB_PATH = dataPaths().db;
@@ -12,6 +12,9 @@ fs.mkdirSync(path.dirname(DB_PATH), { recursive: true, mode: 0o700 });
 // solo archivo, sin compilación nativa. Un server local monousuario no gana
 // nada con async aquí; la simplicidad de leer/escribir sin `await` sí.
 export const db = new DatabaseSync(DB_PATH);
+
+// Antes de la primera escritura: el worktree de una rama no migra la base real.
+if (isLinkedWorktree() && isDefaultDatabase(DB_PATH)) assertNotWorktreeMigration(db);
 
 // WAL mejora la concurrencia lectura/escritura (el server sirve endpoints
 // mientras un scraper de fondo escribe). foreign_keys va OFF por defecto en
