@@ -62,9 +62,12 @@ async function status() {
   const lock = readAgentLock(); const live = await health();
   const watcher = db.prepare('SELECT status, last_check_at AS lastCheckAt, next_check_at AS nextCheckAt, pause_reason AS pauseReason, consecutive_failures AS consecutiveFailures FROM watchers WHERE user_id = 1').get() ?? null;
   const backup = backupState();
+  const { credentialStoreInfo } = await import('./credentialStore.js');
+  const { store, keychain, pendingDelete } = credentialStoreInfo();
   console.log(JSON.stringify({
     version: currentVersion(),
     running: Boolean(live?.ok), pid: lock?.pid ?? null, port, runtimeDir, lock: lockPath, watcher,
+    credentialStore: { store, keychain: { backend: keychain.backend, state: keychain.state }, pendingDelete },
     schema: { version: SCHEMA_VERSION, applied: schemaState.applied },
     backup: { lastSuccessfulAt: backup.lastSuccessfulAt, nextRunAt: backup.nextRunAt, keep: backup.keep, copies: backup.copies.length },
     updates: updatePolicy(),
@@ -157,6 +160,11 @@ async function eraseData() {
   const keep = process.argv.includes('--keep-backups') ? ['backups'] : [];
   const removed = eraseLocalArtifacts({ keep });
   for (const target of removed) console.log(`borrado: ${target}`);
+  const credentialFile = preview.targets.find((target) => target.id === 'credentials')?.path;
+  if (credentialFile && fs.existsSync(credentialFile)) {
+    console.log(`Aviso: el llavero del sistema no dejó borrar algunos secretos. ${credentialFile} se conservó como registro; desbloquea el llavero y corre \`mikampus llavero estado\`.`);
+    process.exitCode = 1;
+  }
   console.log(keep.length ? 'Datos y secretos eliminados; las copias quedaron donde estaban.' : 'Datos locales, secretos, copias, diagnósticos y runtime eliminados.');
 }
 async function uninstall() {
@@ -303,6 +311,63 @@ async function teamsSync() {
   if (res.fallos.length && !res.bajadas.length) process.exitCode = 1;
 }
 
+/**
+ * `mikampus llavero estado` dice dónde vive cada secreto, sin enseñarlo.
+ * `mikampus llavero mover` pasa al llavero lo que sigue en el archivo: escribe,
+ * vuelve a leer, compara y solo entonces vacía el archivo. Mover nunca pasa
+ * solo, porque un llavero que se bloquea después de mover deja fuera al
+ * servicio que corre sin nadie delante; es una decisión de quien lo corre.
+ */
+async function llavero() {
+  const sub = process.argv[3] || 'estado';
+  const store = await import('./credentialStore.js');
+  const { keychainStateLabel } = await import('./keychain.js');
+  const labels = {
+    [store.PASSWORD_KEY]: 'Contraseña del portal',
+    [store.PVA_PASSWORD_KEY]: 'Contraseña de la PVA',
+    [store.PVA_TOKEN_KEY]: 'Token de la PVA',
+    [store.PVA_ACCESS_KEY_KEY]: 'Llave de acceso de la PVA',
+    [store.PVA_AUTOLINK_KEY]: 'Marca de contraseña rechazada por la PVA',
+  };
+  if (sub === 'estado') {
+    const report = store.verifyKeychainSecrets();
+    const { keychain } = report;
+    console.log(`Archivo: ${store.credentialFilePath()}`);
+    console.log(`Llavero: ${keychain.backend ?? 'ninguno'}, ${keychainStateLabel(keychain.state)}${keychain.detail ? ` (${keychain.detail})` : ''}`);
+    for (const key of store.SECRET_KEYS) {
+      const where = report.locations[key];
+      let text = 'no guardada';
+      if (where === 'file') text = 'en el archivo';
+      if (where === 'keychain') {
+        const check = report.checks[key];
+        text = check === 'present' ? 'en el llavero (verificada)' : check === 'missing' ? 'falta en el llavero' : `en el llavero, sin poder leerla: ${keychainStateLabel(check)}`;
+      }
+      console.log(`  ${labels[key]}: ${text}`);
+    }
+    if (report.pendingDelete.length) {
+      console.log(`Pendiente de borrar del llavero: ${report.pendingDelete.map((key) => labels[key]).join(', ')}. Se reintenta con \`mikampus llavero mover\`.`);
+    }
+    if (Object.values(report.locations).includes('file') && keychain.state !== 'off') {
+      console.log('Hay secretos en el archivo. Para pasarlos al llavero: `mikampus llavero mover`.');
+    }
+    return;
+  }
+  if (sub === 'mover') {
+    const result = store.moveSecretsToKeychain();
+    if (!result.ok) {
+      const why = result.state === 'off' ? 'MIKAMPUS_KEYCHAIN=off' : keychainStateLabel(result.state);
+      console.error(`No se movió nada: el llavero ${why}${result.failedKey ? ` (al guardar ${labels[result.failedKey]})` : ''}. El archivo no se tocó.`);
+      process.exitCode = 1;
+      return;
+    }
+    if (result.moved.length === 0) console.log('No había secretos en el archivo: nada que mover.');
+    else console.log(`${result.moved.length} secreto(s) movido(s) al llavero: ${result.moved.map((key) => labels[key]).join(', ')}. Cada uno se leyó de vuelta antes de vaciarlo del archivo.`);
+    if (result.pendingDelete?.length) console.log(`Siguen pendientes de borrar del llavero: ${result.pendingDelete.map((key) => labels[key]).join(', ')}.`);
+    return;
+  }
+  console.error('Uso: mikampus llavero estado | mikampus llavero mover');
+  process.exitCode = 1;
+}
 function diagnostics() {
   const index = process.argv.indexOf('--export');
   if (index === -1) {
@@ -333,6 +398,7 @@ async function main() {
   if (command === 'aula-a-kino') return aulaAKino();
   if (command === 'teams-login') return teamsLogin(); if (command === 'teams-status') return teamsStatus();
   if (command === 'teams-sync') return teamsSync();
+  if (command === 'llavero') return llavero();
   // La lista de CLI_COMMANDS y este dispatch tienen que decir lo mismo: si se
   // agrega un comando arriba y no a la lista, el launcher lo manda al server.
   throw new Error(`Comando desconocido: ${command}. Comandos: ${CLI_COMMANDS.join(', ')}`);
