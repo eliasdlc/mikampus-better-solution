@@ -3,6 +3,10 @@ import { DROP_URL } from './constants.js';
 import { splitCourseCode, courseCodeToString } from '../shared/courseCode.ts';
 import { knownSubjects } from './browseCatalog.js';
 import { dropResultSchema } from '../shared/schemas.ts';
+import { differenceFromReview, extractWizardRows, waitForAnswers } from './finalStep.js';
+
+const NO_REVIEW =
+  'Dar de baja solo lo confirmas tú, con una revisión tuya: te la dejé preparada en mikampus, en Inscripción. No se dio de baja nada.';
 
 function contentFrame(page) {
   return page.frame({ name: 'TargetContent' }) || page.mainFrame();
@@ -41,35 +45,6 @@ export function parseDropOptions(raw, { subjects = [] } = {}) {
   });
 }
 
-export function extractDropConfirmation() {
-  const strip = (el) => (el ? el.textContent.replace(/\s+/g, ' ').replace(/ /g, ' ').trim() : '');
-  const classes = [];
-  for (const el of document.querySelectorAll('[id]')) {
-    const match = el.id.match(/^R_CLASS_NAME\$(\d+)$/);
-    if (match) classes.push(strip(el));
-  }
-  return {
-    title: strip(document.querySelector('[id="DERIVED_REGFRM1_TITLE1"]')),
-    classes,
-    hasFinish: !!document.querySelector('input[value="Finish Dropping"]'),
-  };
-}
-
-export function extractDropResult() {
-  const strip = (el) => (el ? el.textContent.replace(/\s+/g, ' ').replace(/ /g, ' ').trim() : '');
-  const body = strip(document.body);
-  const messages = [...document.querySelectorAll('[id*="MESSAGE"], .SSSMESSAGE, .PAPAGEINSTRUCTIONS')]
-    .map(strip)
-    .filter(Boolean);
-  // Solo el status de la fila procesada. La página incluye una LEYENDA con un
-  // icono "Dropped" aunque la operación falle; mirar cualquier img produciría
-  // un falso éxito en exactamente la acción más delicada de la app.
-  const dropped = [...document.querySelectorAll('[id^="win0divDERIVED_REGFRM1_SSR_STATUS_LONG$"] img')].some(
-    (img) => /dropped/i.test(`${img.alt} ${img.src}`)
-  );
-  return { body, messages, dropped };
-}
-
 async function chooseTermIfNeeded(page, targetTerm) {
   for (const frame of page.frames()) {
     const radios = frame.locator('input[name^="SSR_DUMMY_RECV1$sels$"]');
@@ -91,7 +66,40 @@ async function chooseTermIfNeeded(page, targetTerm) {
   }
 }
 
-export async function dropClass(page, { term, courseCode, classNbr, onStep = () => {} }) {
+let unreviewedHandler = () => {};
+
+/**
+ * A drop asked without a review (the write lane of an agent) touches nothing:
+ * this hands what was asked to the reviews, so the student finds it in
+ * Inscripción. src/enrollmentReview.js sets it.
+ */
+export function setUnreviewedDropHandler(handler) {
+  const previous = unreviewedHandler;
+  unreviewedHandler = handler;
+  return () => {
+    unreviewedHandler = previous;
+  };
+}
+
+/**
+ * Drops one course, only with the student's review (`expected`, every class
+ * number the drop takes) and only if MiCampus's confirmation lists exactly
+ * that. `onSend` records the send right before the click. Before the click it
+ * throws; after it, silence comes back as outcome 'unknown', never as a no.
+ */
+export async function dropClass(page, { term, courseCode, classNbr, expected = null, onSend = null, onStep = () => {} }) {
+  if (!Array.isArray(expected) || expected.length === 0 || typeof onSend !== 'function') {
+    unreviewedHandler({ term, courseCode, classNbr });
+    return {
+      ok: false,
+      sent: false,
+      outcome: 'out',
+      courseCode,
+      classLabel: courseCode,
+      reason: NO_REVIEW,
+      message: NO_REVIEW,
+    };
+  }
   onStep(`abriendo la baja de ${courseCode}…`);
   await page.goto(DROP_URL, { waitUntil: 'commit' });
   await page.waitForTimeout(6_000);
@@ -100,35 +108,56 @@ export async function dropClass(page, { term, courseCode, classNbr, onStep = () 
   let frame = contentFrame(page);
   const raw = await frame.evaluate(extractDropOptions);
   if (term && raw.termCode && raw.termCode !== term) {
-    throw new Error(`PeopleSoft mostró el ciclo ${raw.termCode}, no el ${term}; no se dio de baja nada`);
+    throw new Error(`MiCampus mostró el ciclo ${raw.termCode}, no el ${term}. No se dio de baja nada.`);
   }
-  const options = parseDropOptions(raw, { subjects: knownSubjects() });
-  const option = options.find(
-    (item) => item.courseCode === courseCode && (!classNbr || item.classNbr === String(classNbr))
+  // Only the main class of a course has a checkbox: its practices go with it.
+  const reviewed = new Set(expected.map((item) => String(item.classNbr)));
+  const option = parseDropOptions(raw, { subjects: knownSubjects() }).find(
+    (item) => item.courseCode === courseCode && reviewed.has(item.classNbr)
   );
-  if (!option) throw new Error(`${courseCode} no aparece entre las materias que PeopleSoft permite dar de baja`);
+  if (!option) throw new Error(`${courseCode} no aparece entre las materias que MiCampus permite dar de baja. No se dio de baja nada.`);
 
   onStep('preparando la confirmación…');
   await frame.locator(`[id="${option.checkboxId}"]`).check();
   await frame.locator('input[value="Drop Selected Classes"]').click();
   await page.waitForTimeout(6_000);
   frame = contentFrame(page);
-  const confirmation = await frame.evaluate(extractDropConfirmation);
-  if (!confirmation.hasFinish || !confirmation.classes.some((label) => label.includes(option.classNbr))) {
-    throw new Error('PeopleSoft no confirmó la misma materia; no se ejecutó la baja');
-  }
-  // mikampus no acepta términos ni declaraciones por nadie: si la confirmación
-  // trae alguno, la baja no se hace (src/peoplesoft/consentGate.js).
+  const button = frame.locator('input[value="Finish Dropping"]');
+  if ((await button.count()) === 0) throw new Error('MiCampus no llegó a la confirmación de la baja. No se dio de baja nada.');
+  // Terms or a declaration: the drop does not happen (consentGate.js).
   await assertNoConsentGate(frame);
+  const difference = differenceFromReview(expected, await frame.evaluate(extractWizardRows), { termCode: term });
+  if (difference) throw new Error(difference);
 
   onStep(`confirmando la baja de ${courseCode}…`);
-  // Único click destructivo. El endpoint solo llega acá después de que la UI
-  // exigió escribir el código exacto; withPage lo ejecuta sin retry.
-  await frame.locator('input[value="Finish Dropping"]').click();
-  await page.waitForTimeout(8_000);
-  frame = contentFrame(page);
-  const result = await frame.evaluate(extractDropResult);
-  const ok = result.dropped || /successfully dropped|drop.*success/i.test(`${result.messages.join(' ')} ${result.body}`);
-  const message = result.messages.find((item) => /drop|success|error/i.test(item)) ?? (ok ? 'Baja procesada por PeopleSoft' : 'PeopleSoft no confirmó la baja');
-  return dropResultSchema.parse({ ok, courseCode, classLabel: option.classLabel, message });
+  onSend();
+  let answer = { outcome: 'unknown', message: '' };
+  try {
+    await button.click({ noWaitAfter: true });
+    answer = dropAnswer(await waitForAnswers(page, contentFrame));
+  } catch (error) {
+    answer = { outcome: 'unknown', message: error.message };
+  }
+  const ok = answer.outcome === 'in';
+  return {
+    ...dropResultSchema.parse({
+      ok,
+      courseCode,
+      classLabel: option.classLabel,
+      message: answer.message || 'MiCampus no contestó si la baja se hizo.',
+    }),
+    sent: true,
+    outcome: answer.outcome,
+  };
+}
+
+// The page of one course: every message has to agree. The page also carries a
+// legend with the word "Dropped" when nothing was dropped, so only the messages
+// of the rows count.
+function dropAnswer(rows) {
+  const messages = rows.map((row) => row.message).filter(Boolean);
+  const message = messages.join(' ');
+  if (messages.length && messages.every((text) => /^success/i.test(text))) return { outcome: 'in', message };
+  if (messages.length && messages.every((text) => /^error/i.test(text))) return { outcome: 'out', message };
+  return { outcome: 'unknown', message };
 }
