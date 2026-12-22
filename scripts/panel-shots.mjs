@@ -19,6 +19,7 @@ import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { defaultDataDir } from '../src/paths.js';
 
@@ -96,6 +97,14 @@ const close = async () => {
   await rm(dir, { recursive: true, force: true });
 };
 
+// Runs in the page.
+const hasContent = () => {
+  const main = document.querySelector('main#contenido'); // not the "Abriendo mikampus" one
+  if (!main || main.querySelector('[role=status][aria-label^="Cargando"]')) return false;
+  const header = main.querySelector('header')?.innerText ?? '';
+  return main.innerText.trim().length > header.trim().length;
+};
+
 if (values.serve) {
   console.log(`${base}  (invented data, Ctrl+C to stop)`);
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => close().then(() => process.exit(0)));
@@ -126,6 +135,12 @@ if (values.serve) {
           page.on('pageerror', onError);
           await page.goto(base + route, { waitUntil: 'networkidle' });
           await page.evaluate(() => document.fonts.ready);
+          // A quiet network is not a loaded page: on a busy machine the capture came
+          // out empty and passed for good. Loaded means text under the header, no skeleton.
+          const deadline = Date.now() + 15_000;
+          let shown = false;
+          while (!(shown = await page.evaluate(hasContent)) && Date.now() < deadline) await sleep(50);
+          if (!shown) problems.push(`${name}: never showed its content`);
           await page.screenshot({ path: path.join(values.out, name), fullPage: values.full, animations: 'disabled' });
           page.off('pageerror', onError);
           const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);

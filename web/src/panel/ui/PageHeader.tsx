@@ -23,6 +23,9 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   useClaimHeader();
+  const heading = (
+    <h1 className="font-display m-0 min-w-0 flex-1 text-2xl leading-7 text-balance lg:text-[28px] lg:leading-8">{title}</h1>
+  );
   return (
     <header className="mb-5 flex flex-col gap-2 print:hidden">
       <div className="flex min-h-11 items-center gap-2" style={{ paddingTop: 'var(--safe-top)' }}>
@@ -35,11 +38,12 @@ export function PageHeader({
             Atrás
           </Link>
         )}
-        <span className="flex-1" />
+        {/* A destination shares its row with the controls; under "Atrás" the title gets its own. */}
+        {back ? <span className="flex-1" /> : heading}
         {actions && <div className="hidden items-center gap-2 lg:flex">{actions}</div>}
         <ShellControls />
       </div>
-      <h1 className="font-display m-0 text-2xl leading-7 text-balance lg:text-[28px] lg:leading-8">{title}</h1>
+      {back && heading}
       {hint && <p className="text-pv-mute m-0 text-sm leading-5">{hint}</p>}
     </header>
   );

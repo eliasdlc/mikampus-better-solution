@@ -206,13 +206,13 @@ function Frame({ children }: { children: ReactNode }) {
             <ShellControls />
           </div>
         )}
-        <div
+        <main
           id="contenido"
           tabIndex={-1}
-          className="w-full max-w-[1120px] px-4 pt-3 pb-[calc(7.5rem+var(--safe-bottom))] outline-none print:max-w-none print:p-0 lg:pt-5 lg:pr-10 lg:pb-12 lg:pl-5"
+          className="w-full max-w-[1240px] px-4 pt-3 pb-[calc(7.5rem+var(--safe-bottom))] outline-none print:max-w-none print:p-0 lg:pt-5 lg:pr-10 lg:pb-12 lg:pl-5"
         >
           {children}
-        </div>
+        </main>
       </div>
 
       {/* Phone: the floating bar, 12 px from the edges, glass, one shadow. */}
