@@ -1,16 +1,15 @@
 // Las grabaciones que viven en el equipo de una materia, no en tu OneDrive.
 //
 // **El fallo que este modulo corrige.** La primera version buscaba solo en
-// `me/drive`, el OneDrive personal, porque la unica grabacion que aparecia el
-// dia que se escribio estaba ahi. Era una reunion privada con un profesor, y de
-// ese caso se generalizo mal.
+// `me/drive`, el OneDrive personal, que es donde queda la grabacion de una
+// reunion privada, y de ese caso se generalizo mal.
 //
 // Una clase no es eso. Una clase es una **reunion de canal**: el profesor la
 // abre desde el equipo de la materia, y Teams deja su grabacion en el
-// SharePoint de ese equipo, en `General/Recordings`. Medido el 21 de septiembre
-// de 2026 sobre la cuenta real: de 22 grabaciones visibles en `sharedWithMe`
-// solo una era de este cuatrimestre, mientras el sitio de ICC-451 tenia cuatro
-// clases de septiembre que nadie estaba mirando.
+// SharePoint de ese equipo, en `General/Recordings`. Medido en
+// septiembre de 2026: `sharedWithMe` casi no traia grabaciones del cuatrimestre
+// en curso, mientras los sitios de las materias tenian clases recientes que
+// nadie estaba mirando.
 //
 // **Como se encuentran.** La busqueda de SharePoint indexa lo que el estudiante
 // puede ver, incluidos los equipos de sus materias, y `FileType:mp4` ordenado

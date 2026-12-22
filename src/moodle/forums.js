@@ -333,7 +333,7 @@ export function saveNotifications(userId, payload, { now = Date.now() } = {}) {
 
 export async function syncNotifications(userId, { call = callPva, now = Date.now(), limit = 20 } = {}) {
   const useridto = moodleUserId(userId);
-  if (!useridto) throw new Error('La PVA todavía no sabe quién sos: falta sincronizar la identidad');
+  if (!useridto) throw new Error('La PVA todavía no sabe quién eres: falta sincronizar la identidad');
   // El parámetro se llama useridto, no userid: es la única función del dominio
   // que lo nombra distinto.
   const payload = await call('message_popup_get_popup_notifications', { useridto, limit });

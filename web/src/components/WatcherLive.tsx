@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import { Radar } from 'lucide-react';
 import { useSSE } from '../lib/sse.tsx';
 import type { AppState } from '../../../src/shared/schemas.ts';
-import { WATCHER_LABEL } from './AgentStatus.tsx';
 import { ago } from '../lib/time.ts';
+import { watcherLabel } from '../lib/watcherLabel.ts';
 
 // El watcher en vivo.
 //
@@ -102,7 +102,7 @@ export function WatcherLive({ state }: { state: AppState }) {
       : 'abriendo el portal'
     : healthy
       ? 'vigilando'
-      : (WATCHER_LABEL[persisted.status] ?? persisted.status);
+      : watcherLabel(persisted.status);
 
   if (!healthy && !scanning) {
     return (

@@ -15,18 +15,18 @@ import { LOCAL_USER_ID } from './users.js';
 export const MODES = {
   desktop: {
     id: 'desktop',
-    label: 'Local Desktop',
+    label: 'En esta computadora',
     summary: 'Corre en esta computadora y vigila solo mientras esté encendida, despierta y con internet.',
     guarantees: [
       'Notificaciones nativas del sistema, aunque cierres la pestaña.',
-      'Tu credencial queda en un archivo de la carpeta de datos, solo legible por tu usuario.',
+      'Tu contraseña va al llavero del sistema o, si no hay, a un archivo que solo tu usuario puede leer.',
       'Dormir, hibernar o apagar pausa todo: al volver se registra el intervalo no vigilado.',
     ],
   },
   'home-server': {
     id: 'home-server',
-    label: 'Home Server',
-    summary: 'Corre en un equipo tuyo siempre encendido (Raspberry Pi, NAS, mini-PC).',
+    label: 'En un equipo siempre encendido',
+    summary: 'Corre en un equipo tuyo que nunca apagas (Raspberry Pi, NAS, mini-PC).',
     guarantees: [
       'Vigila 24/7 solo si ese equipo, su red y su corriente también lo son.',
       'La UI se sirve en loopback: se accede por túnel SSH, nunca exponiéndola a Internet.',

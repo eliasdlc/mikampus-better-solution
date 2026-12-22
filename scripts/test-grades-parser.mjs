@@ -8,6 +8,8 @@ import {
   extractGradeStats,
   parseGradeStats,
   checkAgainstPortal,
+  extractTermChoices,
+  latestGradedChoice,
   termSummaries,
 } from '../src/peoplesoft/grades.js';
 import { summarizeGrades, countsTowardGpa, formatGpa, sortTermLabels } from '../src/shared/gpa.ts';
@@ -166,6 +168,21 @@ const conEscalaRota = { ...summary, gradePoints: 500, gpa: 3.5 };
 const gritos = checkAgainstPortal(conEscalaRota, statsPast.cumulative);
 assert.ok(gritos.length >= 2, 'un índice que no cuadra se reporta, no se muestra');
 assert.ok(gritos.some((m) => m.includes('gradePoints')), 'y dice qué no cuadra');
+
+// Entre ciclos, View My Grades pide elegir uno antes de mostrar los totales. El
+// primero de la lista todavía no tiene notas: se elige el último que sí.
+await page.setContent(await readFile('fixtures/micampus-grades-ciclos.html', 'utf8'));
+const choices = await page.evaluate(extractTermChoices);
+assert.deepEqual(choices.map((choice) => choice.term), ['Enero de 2054', 'Septiembre de 2053', 'Abril de 2053']);
+const taken = [
+  { term: 'Enero de 2054', grade: null },
+  { term: 'Abril de 2053', grade: 'A' },
+  { term: 'Septiembre de 2053', grade: 'B' },
+];
+const choice = latestGradedChoice(choices, taken);
+assert.equal(choice.term, 'Septiembre de 2053', 'el último ciclo con notas, no el que empieza');
+assert.equal(await page.locator(`[id="${choice.radio}"]`).count(), 1, 'y su botón existe tal cual en la página');
+assert.equal(latestGradedChoice(choices, [{ term: 'Enero de 2054', grade: null }]), null, 'sin notas no se elige nada');
 
 await browser.close();
 console.log(`✓ notas: ${courses.length} materias, ${terms.length} términos (${JSON.stringify(estados)})`);

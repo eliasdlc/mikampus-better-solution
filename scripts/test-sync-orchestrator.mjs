@@ -71,7 +71,7 @@ try {
   const sinSesion = await orchestrator.runSync(USER, { force: true, emit: () => {} });
   const horarioPausado = statusOf(sinSesion, 'mySchedule');
   assert.equal(horarioPausado.status, 'paused', 'sin sesión el horario queda pausado');
-  assert.match(horarioPausado.reason, /iniciá sesión/i, 'la pausa explica qué falta');
+  assert.match(horarioPausado.reason, /inicia sesión/i, 'la pausa explica qué falta');
   assert.equal(statusOf(sinSesion, 'terms').status, 'updated', 'lo que no necesita portal sigue corriendo');
   assert.equal(calls.filter((key) => key === 'mySchedule').length, 0, 'una pausa no ejecuta la operación');
 
@@ -188,6 +188,10 @@ try {
   restores.push(orchestrator.setSessionProbe(() => true));
   restores.push(orchestrator.setPvaProbe(() => true));
   stubAll();
+  // Enrollment is open, so the cart applies and only the hold can stop it.
+  db.prepare(
+    "INSERT INTO enrollment_windows (term_code, session, starts_at, ends_at, user_id) VALUES ('1930', 'Regular Academic Session', date('now', '-1 day'), date('now', '+5 days'), ?)"
+  ).run(USER);
   db.prepare("INSERT INTO schedules (user_id, at_iso, state) VALUES (?, ?, 'submitting')").run(
     USER,
     new Date(Date.now() + 3_600_000).toISOString()
@@ -205,23 +209,19 @@ try {
     'un fetch a una página pública no le quita el turno a la inscripción, así que no cede'
   );
 
-  // Un disparo inminente (todavía pending) tiene la misma prioridad.
+  // Nothing enrolls by itself any more: a pending row from the old version
+  // never fires, so even five minutes before its hour it holds nothing.
   db.prepare("UPDATE schedules SET state = 'pending', at_iso = ? WHERE user_id = ?").run(
     new Date(Date.now() + 5 * 60_000).toISOString(),
     USER
   );
-  assert.match(orchestrator.portalHold(USER), /por dispararse/i, 'T-5min ya es zona de prioridad');
+  assert.equal(orchestrator.portalHold(USER), null, 'una fila programada vieja no le quita el turno a nadie');
 
-  // Un disparo lejano no bloquea nada.
-  db.prepare('UPDATE schedules SET at_iso = ? WHERE user_id = ?').run(
-    new Date(Date.now() + 6 * 3_600_000).toISOString(),
-    USER
-  );
-  assert.equal(orchestrator.portalHold(USER), null, 'un disparo de dentro de seis horas no bloquea el refresh');
-
-  // Con un disparo guardado, el carrito SÍ pasa a ser relevante.
-  const conDisparo = orchestrator.syncState(USER).sources.find((source) => source.key === 'cart');
-  assert.equal(conDisparo.relevant, true, 'con una inscripción en juego el carrito vuelve a importar');
+  // The open window makes the cart relevant; the leftover row alone does not.
+  const cartSource = () => orchestrator.syncState(USER).sources.find((source) => source.key === 'cart');
+  assert.equal(cartSource().relevant, true, 'con la inscripción abierta el carrito importa');
+  db.prepare('DELETE FROM enrollment_windows WHERE user_id = ?').run(USER);
+  assert.equal(cartSource().relevant, false, 'una fila programada vieja no manda a leer el carrito');
 
   // ── Reanudar tras un hueco hace UNA pasada, no el replay de los ticks ────
   db.prepare('DELETE FROM schedules WHERE user_id = ?').run(USER);
@@ -274,6 +274,21 @@ try {
   assert.equal(yaNoEspera.cooling, false, 'cumplida la espera, vuelve a ser candidata');
   await orchestrator.syncTick(USER, { now: pasadaLaEspera, emit: () => {} });
   assert.ok(calls.includes('mySchedule'), 'y el tick la reintenta');
+
+  // The same wait holds for a source others depend on. Its dependents stay
+  // expired and are not cooling themselves, so asking for them used to run the
+  // broken one again on every tick, one PVA login a minute.
+  db.prepare('DELETE FROM sync_sources').run();
+  db.prepare('DELETE FROM sync_log').run();
+  stubAll({ failing: new Set(['pvaIdentity']) });
+  await orchestrator.runSync(USER, { force: true, emit: () => {} });
+  const identidad = orchestrator.syncState(USER).sources.find((source) => source.key === 'pvaIdentity');
+  assert.equal(identidad.cooling, true);
+  calls.length = 0;
+  for (let i = 0; i < 4; i++) await orchestrator.syncTick(USER, { emit: () => {} });
+  assert.ok(!calls.includes('pvaIdentity'), 'sus dependientes no la arrastran de vuelta antes de la espera');
+  await orchestrator.syncTick(USER, { now: Date.parse(identidad.retryAt) + 1_000, emit: () => {} });
+  assert.ok(calls.includes('pvaIdentity'), 'y cumplida la espera se reintenta');
 
   console.log(
     '✓ sync: orden por dependencias, una sola operación por fuente, relevancia por ciclo, prioridad de inscripción, reanudación sin replay y espera tras un fallo'

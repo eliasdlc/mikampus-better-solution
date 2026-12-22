@@ -24,13 +24,11 @@ import {
   accountInfoSchema,
   cartValidationResponseSchema,
   enrollmentWindowsResponseSchema,
-  dropResultSchema,
   type AccountInfo,
   type GoalsResponse,
   type InsightsResponse,
   type CartValidationResponse,
   type EnrollmentWindowsResponse,
-  type DropResult,
   type AppState,
   type CartResponse,
   type CatalogResponse,
@@ -98,11 +96,17 @@ export function setUnauthorizedHandler(handler: (() => void) | null) {
 
 function failed(res: Response, data: unknown): ApiError {
   if (res.status === 401 && !res.url.endsWith('/api/auth/me')) onUnauthorized?.();
-  return new ApiError((data as { error?: string }).error || `HTTP ${res.status}`, res.status);
+  const { error, code } = data as { error?: string; code?: string };
+  return new ApiError(error || `HTTP ${res.status}`, res.status, code ?? null);
 }
 
 export class ApiError extends Error {
-  constructor(message: string, public readonly status: number) {
+  constructor(
+    message: string,
+    public readonly status: number,
+    /** The name of the refusal, when the route gives one (src/enrollmentReview.js). */
+    public readonly code: string | null = null
+  ) {
     super(message);
   }
 }
@@ -110,14 +114,14 @@ export class ApiError extends Error {
 // Todas las respuestas del backend se validan contra los esquemas Zod
 // compartidos: si un scraper devolvió basura, el error aparece acá con nombre,
 // no como un render roto tres componentes más abajo.
-async function getJSON(url: string): Promise<unknown> {
+export async function getJSON(url: string): Promise<unknown> {
   const res = await fetch(url);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw failed(res, data);
   return data;
 }
 
-async function send(url: string, method: string, body?: unknown): Promise<unknown> {
+export async function send(url: string, method: string, body?: unknown): Promise<unknown> {
   const res = await fetch(url, {
     method,
     headers: {
@@ -346,46 +350,19 @@ const dropDeadlinesSchema = z.object({
 });
 export type DropDeadlines = z.infer<typeof dropDeadlinesSchema>;
 
-export async function fetchDropDeadlines(term?: string): Promise<DropDeadlines> {
-  const qs = term ? `?term=${encodeURIComponent(term)}` : '';
-  return dropDeadlinesSchema.parse(await getJSON(`/api/my-schedule/drop-deadlines${qs}`));
-}
-
 // Cuesta una navegación por clase inscrita, así que nunca es automático: lo
-// pide la persona y el banner dice lo que tarda.
+// pide la persona desde la página de la baja.
 export async function syncDropDeadlines(term?: string): Promise<DropDeadlines> {
   return dropDeadlinesSchema.parse(
     await send('/api/my-schedule/drop-deadlines/sync', 'POST', term ? { term } : undefined)
   );
 }
 
-export async function dropScheduleCourse(input: {
-  term: string;
-  courseCode: string;
-  classNbr?: string | null;
-  confirmCode: string;
-}): Promise<DropResult> {
-  return dropResultSchema.parse(await send('/api/my-schedule/drop', 'POST', input));
-}
-
-export function scheduleAt(input: { atISO: string }) {
-  return send('/api/schedule', 'POST', input);
-}
-export function cancelSchedule() {
-  return send('/api/schedule', 'DELETE');
-}
 // Qué mira el watcher: el cupo de TU sección, los grupos nuevos que abra la
-// universidad, o las dos cosas. Ver src/scheduler.js para por qué "groups" no
-// puede auto-inscribir.
+// universidad, o las dos cosas. Ninguna inscribe: avisa y tú confirmas.
 export type WatcherScope = 'seats' | 'groups' | 'both';
 
-export function setWatcher(input: {
-  enabled: boolean;
-  autoEnroll?: boolean;
-  appointmentAt?: string | null;
-  scope?: WatcherScope;
-  intervalMs?: number;
-}) {
+export function setWatcher(input: { enabled: boolean; scope?: WatcherScope; intervalMs?: number }) {
   return send('/api/watch', 'POST', input);
 }
 
@@ -395,9 +372,6 @@ export function setWatcher(input: {
 export async function setWatcherInterval(intervalMs: number): Promise<AppState> {
   const data = await send('/api/watch', 'PATCH', { intervalMs });
   return appStateSchema.parse((data as { state: unknown }).state);
-}
-export function enrollNow() {
-  return send('/api/enroll', 'POST');
 }
 
 // Reusa el endpoint existente: reabre la búsqueda en vivo y clickea "Select"
@@ -647,9 +621,31 @@ export async function logout() {
   return z.object({ ok: z.literal(true) }).parse(await send('/api/auth/logout', 'POST'));
 }
 
+// Where the secrets live (src/credentialStore.js). The schemas used to strip
+// these, so Ajustes could not say whether the password is in the keychain or
+// in a file (docs/local-security.md promises it does).
+const keychainStateSchema = z.object({ backend: z.string().nullable(), state: z.string() });
+const credentialSchema = z.object({
+  username: z.string(),
+  path: z.string(),
+  store: z.enum(['keychain', 'file', 'mixed', 'empty']).optional(),
+  keychain: keychainStateSchema.optional(),
+});
+const credentialStoreSchema = z.object({
+  store: z.enum(['keychain', 'file', 'mixed', 'empty']),
+  path: z.string(),
+  keychain: keychainStateSchema.extend({
+    mode: z.string().optional(),
+    reason: z.string().nullable().default(null),
+    checkedAt: z.string().nullable().default(null),
+  }),
+  pendingDelete: z.array(z.string()).default([]),
+});
+export type CredentialStore = z.infer<typeof credentialStoreSchema>;
+
 const accountOverviewSchema = z.object({
   user: z.object({ id: z.number(), portalUsername: z.string().nullable(), createdAt: z.string(), lastLoginAt: z.string().nullable() }).nullable(),
-  credential: z.object({ username: z.string(), path: z.string() }).nullable(),
+  credential: credentialSchema.nullable(),
   syncs: z.array(z.object({ kind: z.string(), label: z.string(), syncedAt: z.string().nullable() })),
 });
 export type AccountOverview = z.infer<typeof accountOverviewSchema>;
@@ -741,12 +737,9 @@ const statusSchema = z.object({
       nextCheckAt: z.string().nullable(),
       consecutiveFailures: z.number(),
       pauseReason: z.string().nullable(),
-      autoEnroll: z.boolean(),
-      appointmentAt: z.string().nullable(),
       scope: z.enum(['seats', 'groups', 'both']),
     })
     .nullable(),
-  schedule: z.object({ atISO: z.string(), state: z.string(), lastError: z.string().nullable() }).nullable(),
   monitoringGap: z
     .object({
       from: z.string(),
@@ -758,7 +751,9 @@ const statusSchema = z.object({
       detail: z.string().nullable(),
     })
     .nullable(),
-  credential: z.object({ username: z.string(), path: z.string() }).nullable(),
+  credential: credentialSchema.nullable(),
+  // Present even without a saved credential: Ajustes always says where they live.
+  credentialStore: credentialStoreSchema.nullable().default(null),
   backup: z.object({
     lastSuccessfulAt: z.string().nullable(),
     nextRunAt: z.string().nullable(),

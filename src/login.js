@@ -49,7 +49,7 @@ async function fillVerified(page, selector, value, attempts = 3) {
 // huérfanos a medio loguear.
 export async function loginContext(browser, { username, password }) {
   if (!username || !password) {
-    throw new Error('No hay cuenta configurada: seteala en Ajustes o en el .env');
+    throw new Error('No hay cuenta configurada: configúrala en Ajustes o en el .env');
   }
 
   // Un reintento, y solo si el fallo pasó ANTES de mandar el formulario: en esa

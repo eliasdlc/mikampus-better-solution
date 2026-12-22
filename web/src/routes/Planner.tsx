@@ -314,7 +314,7 @@ export function Planner({
           <h2 className="font-display text-2xl font-semibold tracking-tight">Materias</h2>
           <p className="text-muted mt-1 text-sm">
             {embedded
-              ? 'Elegí las materias de tu plan antes de decidir sus grupos.'
+              ? 'Elige las materias de tu plan antes de decidir sus grupos.'
               : 'Planes por término: materias deseadas, grupos elegidos y el horario que arman.'}
           </p>
         </div>
@@ -410,7 +410,7 @@ export function Planner({
       ) : !plan ? (
         <div className="border-line bg-surface rounded-[var(--radius)] border p-8 text-center">
           <p className="text-sm">Todavía no hay planes.</p>
-          <p className="text-muted mt-1 text-sm">Creá uno para empezar a armar tu próximo ciclo.</p>
+          <p className="text-muted mt-1 text-sm">Crea uno para empezar a armar tu próximo ciclo.</p>
         </div>
       ) : (
         <div className="grid gap-6 lg:grid-cols-[400px_minmax(0,1fr)]">
@@ -431,7 +431,7 @@ export function Planner({
                 <button
                   onClick={exportICS}
                   disabled={!termDates?.startDate}
-                  title={termDates?.startDate ? undefined : 'Sin fechas del término (sincronizá Mi Horario)'}
+                  title={termDates?.startDate ? undefined : 'Sin fechas del término (sincroniza Mi Horario)'}
                   className="underline underline-offset-2 disabled:no-underline disabled:opacity-50"
                 >
                   exportar ICS
@@ -464,7 +464,7 @@ export function Planner({
 
             {plan.items.length === 0 ? (
               <p className="text-muted text-sm">
-                El plan está vacío. Buscá una materia arriba para agregarla como deseada.
+                El plan está vacío. Busca una materia arriba para agregarla como deseada.
               </p>
             ) : (
               <ul className="space-y-2">
@@ -483,7 +483,7 @@ export function Planner({
             <button
               disabled={plannedCount === 0 || toCart.isPending}
               onClick={() => toCart.mutate()}
-              title={plannedCount === 0 ? 'Elegí grupo en al menos una materia' : undefined}
+              title={plannedCount === 0 ? 'Elige grupo en al menos una materia' : undefined}
               className="bg-accent text-accent-fg w-full rounded-[var(--radius)] px-3 py-2.5 text-sm font-medium disabled:opacity-50"
             >
               {toCart.isPending
@@ -496,7 +496,7 @@ export function Planner({
             <WeeklyGrid blocks={blocks} animate />
             {plannedCount === 0 && (
               <p className="text-muted mt-2 text-xs">
-                Las materias deseadas no tienen bloque: elegí grupo para verlas en el horario.
+                Las materias deseadas no tienen bloque: elige grupo para verlas en el horario.
               </p>
             )}
           </section>
@@ -683,7 +683,7 @@ function RecommendationPanel({
           {proposal && proposal.blocked.length > 0 && (
             <div className="border-line mt-3 rounded-[var(--radius)] border">
               <p className="border-line border-b px-3 py-2 text-sm font-medium">
-                Todavía no podés cursarlas ({proposal.blocked.length})
+                Todavía no puedes cursarlas ({proposal.blocked.length})
               </p>
               <ul className="divide-line divide-y">
                 {proposal.blocked.map((item) => (
@@ -702,7 +702,7 @@ function RecommendationPanel({
 
           {excluded.length > 0 && (
             <div className="border-line mt-3 rounded-[var(--radius)] border border-dashed px-3 py-2">
-              <p className="text-muted text-xs">Descartadas por vos para este ciclo:</p>
+              <p className="text-muted text-xs">Descartadas por ti para este ciclo:</p>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {excluded.map((code) => (
                   <button
@@ -759,7 +759,7 @@ function RecommendationPanel({
             {creating ? 'Creando plan…' : 'Crear este plan'}
           </button>
           <p className="text-muted text-xs">
-            El plan queda editable. Podés cambiar grupos, quitar materias o elegir otra electiva.
+            El plan queda editable. Puedes cambiar grupos, quitar materias o elegir otra electiva.
           </p>
           {proposal?.caveats.map((caveat) => (
             <p key={caveat} className="text-muted border-line border-t pt-2 text-xs">{caveat}</p>

@@ -36,7 +36,7 @@ export const ADAPTERS = {
     kind: 'ntfy',
     label: 'ntfy (self-hosted o público)',
     external: true,
-    dependency: 'Un servidor ntfy. Si usás ntfy.sh, el mensaje pasa por un servicio de terceros.',
+    dependency: 'Un servidor ntfy. Si usas ntfy.sh, el mensaje pasa por un servicio de terceros.',
     describe: (destination) => destination,
     async send(destination, notice, fetchImpl = fetch) {
       const payload = payloadFor(notice);

@@ -15,9 +15,8 @@ const {
   readEnrollmentWindows,
 } = await import('../src/peoplesoft/enrollmentWindows.js');
 const { extractCartCapabilities } = await import('../src/peoplesoft/cart.js');
-const { extractDropOptions, parseDropOptions, extractDropConfirmation, extractDropResult } = await import(
-  '../src/peoplesoft/dropClass.js'
-);
+const { extractDropOptions, parseDropOptions } = await import('../src/peoplesoft/dropClass.js');
+const { enrolledClasses, extractEnrolledRows, extractWizardRows } = await import('../src/peoplesoft/finalStep.js');
 
 const browser = await chromium.launch(await browserLaunchOptions());
 const page = await browser.newPage();
@@ -46,6 +45,25 @@ try {
     assert.equal(capabilities.waitlistPosition, false, `${fixture}: sin posición de waitlist`);
   }
 
+  // The cart page also lists what is already enrolled in its term: the second
+  // place to look after a send without an answer.
+  await page.setContent(await readFile('fixtures/recon-cart-phase85-step1.html', 'utf8'));
+  const enrolled = await page.evaluate(extractEnrolledRows);
+  assert.deepEqual(enrolledClasses(enrolled, '1930'), {
+    classes: [{ classNbr: '5225', status: 'enrolled' }, { classNbr: '5226', status: 'enrolled' }],
+    unread: [],
+  });
+  assert.equal(enrolledClasses(enrolled, '1940'), null, 'another term is not an answer');
+  assert.equal(enrolledClasses({ ...enrolled, loaded: false, rows: [] }, '1930'), null, 'a page that did not load is not "nothing enrolled"');
+  // The icon of the row says whether it is enrolled or only waiting.
+  const icons = [...(await page.locator('img[alt="Enrolled"][style]').all())];
+  await icons[0].evaluate((img) => img.setAttribute('src', '/cs/PS_CS_STATUS_WAITLIST_ICN_1.gif'));
+  await icons[1].evaluate((img) => img.remove());
+  assert.deepEqual(enrolledClasses(await page.evaluate(extractEnrolledRows), '1930'), {
+    classes: [{ classNbr: '5225', status: 'waitlisted' }],
+    unread: ['ICC ICC233-171 (5226)'],
+  }, 'a row without its icon is not taken for enrolled');
+
   await page.setContent(await readFile('fixtures/recon-drop-landing.html', 'utf8'));
   const rawDrop = await page.evaluate(extractDropOptions);
   const options = parseDropOptions(rawDrop, { subjects: ['ICC'] });
@@ -56,12 +74,14 @@ try {
   assert.equal(options[0].checkboxId, 'DERIVED_REGFRM1_SSR_SELECT$0');
 
   await page.setContent(await readFile('fixtures/recon-drop-paso2-confirmacion.html', 'utf8'));
-  const confirmation = await page.evaluate(extractDropConfirmation);
-  assert.equal(confirmation.title, '2. Confirm your selection');
-  assert.equal(confirmation.hasFinish, true);
-  assert.ok(confirmation.classes.some((label) => label.includes('5225')));
-  const beforeSubmit = await page.evaluate(extractDropResult);
-  assert.equal(beforeSubmit.dropped, false, 'el icono Dropped de la leyenda no se confunde con resultado exitoso');
+  const confirmation = await page.evaluate(extractWizardRows);
+  assert.equal(confirmation.termCode, '1930');
+  assert.deepEqual(
+    confirmation.rows.map((row) => row.label),
+    ['ICC ICC233-101 (5225)', 'ICC ICC233-171 (5226)'],
+    'the practice tied to the course is in the drop, though it has no name of its own on the page'
+  );
+  assert.ok(confirmation.rows.every((row) => row.message === ''), 'before the click there is no answer to read');
 
   console.log('✓ reconciliación: appointment real, Validate/waitlist ausentes y drop hasta confirmación');
 } finally {

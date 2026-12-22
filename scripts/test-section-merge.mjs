@@ -24,10 +24,10 @@ try {
   // ── La regla pura: lo vacío no pisa lo lleno ─────────────────────────────
   const conProfesor = mergeSection(
     null,
-    { section: '01', component: 'LEC', instructor: 'Ana Pérez', meetings: clase('A-201') },
+    { section: '01', component: 'LEC', instructor: 'Docente Prueba Uno', meetings: clase('A-201') },
     'class-search'
   ).fields;
-  assert.equal(conProfesor.instructor, 'Ana Pérez');
+  assert.equal(conProfesor.instructor, 'Docente Prueba Uno');
   assert.equal(conProfesor.instructorSource, 'class-search', 'se recuerda de dónde salió');
 
   // El caso del bug: llega View My Classes sin profesor.
@@ -36,7 +36,7 @@ try {
     { section: '01', component: 'LEC', instructor: null, meetings: clase('A-201') },
     'my-classes'
   ).fields;
-  assert.equal(trasHorario.instructor, 'Ana Pérez', 'un sync de horario NO borra el profesor enriquecido');
+  assert.equal(trasHorario.instructor, 'Docente Prueba Uno', 'un sync de horario NO borra el profesor enriquecido');
   assert.equal(trasHorario.instructorSource, 'class-search', 'y sigue sabiendo de dónde vino');
 
   // Una cadena vacía o un espacio son lo mismo que null.
@@ -44,7 +44,7 @@ try {
     assert.equal(
       mergeSection(conProfesor, { section: null, component: null, instructor: vacio, meetings: [] }, 'my-classes').fields
         .instructor,
-      'Ana Pérez',
+      'Docente Prueba Uno',
       `"${vacio}" no pisa un profesor real`
     );
   }
@@ -53,7 +53,7 @@ try {
   assert.equal(
     mergeSection(conProfesor, { section: null, component: null, instructor: 'TBA', meetings: [] }, 'class-search').fields
       .instructor,
-    'Ana Pérez',
+    'Docente Prueba Uno',
     'TBA no reemplaza a un profesor con nombre'
   );
 
@@ -92,21 +92,21 @@ try {
   // ── Discrepancia entre fuentes: se conserva la autoritativa y se anota ───
   const otroProfesor = mergeSection(
     conProfesor,
-    { section: '01', component: 'LEC', instructor: 'Luis Gómez', meetings: [] },
+    { section: '01', component: 'LEC', instructor: 'Docente Prueba Dos', meetings: [] },
     'my-classes'
   );
-  assert.equal(otroProfesor.fields.instructor, 'Ana Pérez', 'Class Search manda sobre el profesor');
+  assert.equal(otroProfesor.fields.instructor, 'Docente Prueba Uno', 'Class Search manda sobre el profesor');
   assert.equal(otroProfesor.conflicts.length, 1, 'la discrepancia queda registrada, no se resuelve callada');
   assert.equal(otroProfesor.conflicts[0].field, 'instructor');
-  assert.equal(otroProfesor.conflicts[0].rejected, 'Luis Gómez');
+  assert.equal(otroProfesor.conflicts[0].rejected, 'Docente Prueba Dos');
 
   // Class Search corrigiendo a Class Search sí actualiza (cambió el profesor).
   const corregido = mergeSection(
     conProfesor,
-    { section: '01', component: 'LEC', instructor: 'Luis Gómez', meetings: [] },
+    { section: '01', component: 'LEC', instructor: 'Docente Prueba Dos', meetings: [] },
     'class-search'
   ).fields;
-  assert.equal(corregido.instructor, 'Luis Gómez', 'la misma fuente puede corregirse a sí misma');
+  assert.equal(corregido.instructor, 'Docente Prueba Dos', 'la misma fuente puede corregirse a sí misma');
 
   // ── Contra la base: dos grupos parecidos no se intercambian nada ─────────
   const base = {
@@ -120,19 +120,19 @@ try {
   };
 
   saveSection(
-    { ...base, classNbr: '4567', section: '01', component: 'LEC', instructor: 'Ana Pérez', meetings: clase('A-201') },
+    { ...base, classNbr: '4567', section: '01', component: 'LEC', instructor: 'Docente Prueba Uno', meetings: clase('A-201') },
     { source: 'class-search' }
   );
   saveSection(
-    { ...base, classNbr: '4568', section: '02', component: 'LEC', instructor: 'Luis Gómez', meetings: clase('B-105', '10:00', '11:30') },
+    { ...base, classNbr: '4568', section: '02', component: 'LEC', instructor: 'Docente Prueba Dos', meetings: clase('B-105', '10:00', '11:30') },
     { source: 'class-search' }
   );
 
   const leer = (classNbr) =>
     db.prepare('SELECT instructor, meetings, instructor_source FROM sections WHERE term = ? AND class_nbr = ?').get('2245', classNbr);
 
-  assert.equal(leer('4567').instructor, 'Ana Pérez');
-  assert.equal(leer('4568').instructor, 'Luis Gómez');
+  assert.equal(leer('4567').instructor, 'Docente Prueba Uno');
+  assert.equal(leer('4568').instructor, 'Docente Prueba Dos');
 
   // Ahora llega el sync de horario de la sección 01, sin profesor, como hace
   // View My Classes de verdad.
@@ -141,17 +141,17 @@ try {
     { source: 'my-classes' }
   );
 
-  assert.equal(leer('4567').instructor, 'Ana Pérez', 'el sync de horario no borró el profesor');
-  assert.equal(leer('4568').instructor, 'Luis Gómez', 'y no tocó el otro grupo');
+  assert.equal(leer('4567').instructor, 'Docente Prueba Uno', 'el sync de horario no borró el profesor');
+  assert.equal(leer('4568').instructor, 'Docente Prueba Dos', 'y no tocó el otro grupo');
   assert.equal(JSON.parse(leer('4568').meetings)[0].room, 'B-105', 'los grupos no intercambian aula');
 
   // La correlación es por term + class_nbr: el mismo NRC en otro ciclo es otra
   // sección, no la misma.
   saveSection(
-    { ...base, term: '2250', classNbr: '4567', section: '01', component: 'LEC', instructor: 'Otra Persona', meetings: clase('C-300') },
+    { ...base, term: '2250', classNbr: '4567', section: '01', component: 'LEC', instructor: 'Docente Prueba Tres', meetings: clase('C-300') },
     { source: 'class-search' }
   );
-  assert.equal(leer('4567').instructor, 'Ana Pérez', 'el mismo NRC en otro ciclo no pisa este');
+  assert.equal(leer('4567').instructor, 'Docente Prueba Uno', 'el mismo NRC en otro ciclo no pisa este');
   assert.equal(
     db.prepare("SELECT COUNT(*) AS n FROM sections WHERE class_nbr = '4567'").get().n,
     2,

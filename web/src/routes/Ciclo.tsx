@@ -138,9 +138,9 @@ function rango(ventana: { startsOn: string | null; endsOn: string | null }): str
 function procedencia(sources: readonly TermEventSource[]): string | null {
   const portal = sources.includes('portal');
   const usuario = sources.includes('usuario');
-  if (portal && usuario) return 'Parte lo publicó el portal, parte la cargaste vos';
+  if (portal && usuario) return 'Parte lo publicó el portal, parte la cargaste tú';
   if (portal) return 'Lo publicó el portal';
-  if (usuario) return 'La cargaste vos';
+  if (usuario) return 'La cargaste tú';
   return null;
 }
 
@@ -152,9 +152,8 @@ function procedencia(sources: readonly TermEventSource[]): string | null {
 const CAPACIDADES = {
   'mandar-al-carrito': { label: 'Mandar materias al carrito', donde: '/inscripcion' },
   inscribir: { label: 'Inscribir el carrito', donde: '/inscripcion' },
-  'programar-inscripcion': { label: 'Programar la inscripción a una hora', donde: '/inscripcion' },
   'vigilar-cupo': { label: 'Vigilar un cupo', donde: '/inscripcion' },
-  'dar-de-baja': { label: 'Dar de baja una materia', donde: '/horario' },
+  'dar-de-baja': { label: 'Dar de baja una materia', donde: '/inscripcion/mas' },
   'retiro-total': { label: 'Retirar el ciclo completo', donde: null },
   // Apuntaban a /mesa, que no tenía ni recomendador ni export: la pantalla de
   // capacidades prometía algo que el destino no cumplía. Los tres viven en la
@@ -300,7 +299,7 @@ function CalendarioAMano({
         <h2 className="text-sm font-medium">Cargar una fecha del calendario académico</h2>
         <p className="text-muted mt-1 text-xs">
           El portal solo publica tu ventana de inscripción. El resto de las etapas vive en el calendario académico de
-          PUCMM, fuera del portal. Lo que cargues acá queda marcado como tuyo y los avisos lo dicen: nada se mezcla con
+          PUCMM, fuera del portal. Lo que cargues aquí queda marcado como tuyo y los avisos lo dicen: nada se mezcla con
           lo que dijo el portal. Borrar una fecha es vaciar sus casillas y guardar.
         </p>
       </header>
@@ -316,7 +315,7 @@ function CalendarioAMano({
                   {fila.session !== SESION && <p className="text-muted text-xs">{fila.session}</p>}
                   {delPortal.map((e) => (
                     <p key={e.session} className="text-muted mt-0.5 text-xs">
-                      El portal publicó {rango(e).toLowerCase()}. Si escribís una fecha acá, mikampus usa la tuya.
+                      El portal publicó {rango(e).toLowerCase()}. Si escribes una fecha aquí, mikampus usa la tuya.
                     </p>
                   ))}
                 </div>
@@ -482,7 +481,7 @@ export function Ciclo() {
 
           {phase.confidence === 'desconocida' && (
             <p className="text-waitlist">
-              Ninguna fecha conocida ubica este ciclo en el tiempo. Cargá abajo lo que diga el calendario académico y
+              Ninguna fecha conocida ubica este ciclo en el tiempo. Carga abajo lo que diga el calendario académico y
               esta pantalla se completa sola.
             </p>
           )}

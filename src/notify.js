@@ -86,7 +86,8 @@ export function notify(title, body, { urgency = 'normal', link = null } = {}) {
 // notificación que importaba.
 export function noticeFor(event) {
   if (event.type === 'notice') {
-    // Un error siempre interrumpe; además, quien emite puede pedir urgencia por
+    // Un error es critical si llega a interrumpir (deliveryFor decide si lo
+    // hace); además, quien emite puede pedir urgencia por
     // su cuenta. Lo usa el aviso de "esto vence pronto", que es el único del
     // aula con una fecha detrás y no puede auto-cerrarse mientras mirás otra
     // ventana.
@@ -137,9 +138,40 @@ export function noticeFor(event) {
   return null;
 }
 
+// Avisos (Ajustes, round 4): one digest a day and three notices apart are the
+// only interruptions mikampus starts on its own. What the student turned on by
+// hand keeps interrupting exactly as before. Everything else the agent notices
+// (a sync failure, a stale source, a grade that came out) goes to the in-app
+// feed and to the next digest. The key prefix is the contract, because the
+// emitters are spread over the agent; scripts/test-digest-routing.mjs pins it.
+export const AVISO_PREFIXES = Object.freeze(['digest:', 'aviso:']);
+export const TURNED_ON_BY_HAND = Object.freeze([
+  'class-reminder:', // Aviso antes de clase
+  'pva:', // PVA alerts (alertPrefs)
+  'watcher-', // a seat watch
+  'enroll-', // what a seat watch or a scheduled enrollment did
+  'schedule-', // a scheduled enrollment
+]);
+
+export function deliveryFor(notice) {
+  const key = String(notice?.key ?? '');
+  const loud = [...AVISO_PREFIXES, ...TURNED_ON_BY_HAND].some((prefix) => key.startsWith(prefix));
+  return loud ? 'interrupt' : 'feed';
+}
+
 export function notifyFromEvent(event, now = Date.now()) {
-  const notice = noticeFor(event);
-  if (!notice) return null;
+  const shaped = noticeFor(event);
+  if (!shaped) return null;
+  const delivery = deliveryFor(shaped);
+  const notice = { ...shaped, delivery };
+
+  if (delivery === 'feed') {
+    // The feed is the record: written with the same dedupe, never on the
+    // screen, the phone or an external channel.
+    if (!shouldSend(notice.key, now)) return null;
+    recordNotification(notice, { userId: event.userId ?? null, now: new Date(now) });
+    return notice;
+  }
 
   // Web Push (§5.5): un evento con dueño también va al teléfono de
   // ESE usuario. Va antes del dedupe de escritorio y con su propio dedupe por

@@ -2,7 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { dataPaths } from '../paths.js';
+import { CONNECTION_HEADER } from '../shared/permissions.ts';
 import { agentState } from './kino.js';
+import { mayReadSync } from './scope.js';
 
 // Las herramientas de ESCRITURA del MCP.
 //
@@ -34,14 +36,15 @@ function agentToken() {
   return fs.readFileSync(file, 'utf8').trim();
 }
 
-export async function callLane(route, body, { method = 'POST', fetchImpl = fetch } = {}) {
+// `connection` is the one this MCP serves: the lane judges its grants again.
+export async function callLane(route, body, { connection, method = 'POST', fetchImpl = fetch } = {}) {
   const state = agentState();
   if (!state.running || !state.port) {
-    throw new Error('El agente de mikampus no está corriendo, así que no se ejecutó nada. Arrancá mikampus.service.');
+    throw new Error('El agente de mikampus no está corriendo, así que no se ejecutó nada. Abre mikampus.service.');
   }
   const response = await fetchImpl(`http://127.0.0.1:${state.port}/api/agente${route}`, {
     method,
-    headers: { 'content-type': 'application/json', 'x-mikampus-agent-token': agentToken() },
+    headers: { 'content-type': 'application/json', 'x-mikampus-agent-token': agentToken(), [CONNECTION_HEADER]: String(connection ?? '') },
     body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
     signal: AbortSignal.timeout(AGENT_TIMEOUT_MS),
   });
@@ -216,34 +219,23 @@ const SPECS = [
       classNbr: z.string().optional().describe('Número de clase de la sección, para desambiguar'),
     },
   },
-  {
-    name: 'micampus_schedule_enroll',
-    title: 'Programar la inscripción a una hora',
-    destructive: true,
-    idempotent: true,
-    description:
-      'Programa que mikampus inscriba el carrito de MiCampus a una hora exacta, como la apertura de la cita de inscripción, o cancela lo programado con atISO: null. Programar se deshace cancelando antes de la hora; lo que se inscriba a esa hora ya no se deshace, y se inscribe el carrito que haya en ese momento.',
-    shape: { atISO: z.string().nullable().describe('ISO con zona, ej. 2027-01-08T08:30:00-04:00; null cancela') },
-  },
+  // Ningún agente inscribe por su cuenta: no hay inscripción programada ni
+  // automática en el MCP, y src/writeLane.js las rechaza aunque se le pidan
+  // directo. El vigía solo avisa; inscribir es micampus_enroll, con su preview.
   {
     name: 'micampus_watch',
     title: 'Vigilar cupo',
-    destructive: true,
+    destructive: false,
     idempotent: true,
+    openWorld: false,
     description:
-      'Enciende o apaga el vigía de cupo, que revisa el cupo de las secciones del carrito y avisa al estudiante. Con autoEnroll: true inscribe solo cuando aparece cupo, sin volver a preguntar, y eso no se deshace; sin autoEnroll solo avisa. Se deshace apagándolo con enabled: false.',
+      'Enciende o apaga el vigía de cupo, que revisa el cupo de las secciones del carrito y avisa al estudiante cuando aparece. Solo avisa: nunca inscribe. Se deshace apagándolo con enabled: false.',
     shape: {
       enabled: z.boolean().describe('true lo enciende, false lo apaga'),
-      autoEnroll: z.boolean().optional().describe('Inscribir solo al aparecer cupo; por defecto false. No vale con scope "groups"'),
-      appointmentAt: z
-        .string()
-        .nullable()
-        .optional()
-        .describe('Hora ISO de la cita de inscripción: antes de ella autoEnroll no inscribe. Sin ella se usa la apertura de la ventana, si tiene hora'),
       scope: z
         .enum(['seats', 'groups', 'both'])
         .optional()
-        .describe('seats: cupo en las secciones del carrito; groups: secciones nuevas con cupo, que nunca se inscriben solas; both (por defecto)'),
+        .describe('seats: cupo en las secciones del carrito; groups: secciones nuevas con cupo; both (por defecto)'),
     },
   },
   {
@@ -298,14 +290,18 @@ export const WRITE_TOOLS = [
           .describe('Materias del catálogo a releer, ej. [{term: "1940", courseCode: "ICC321"}]'),
       },
     },
-    async run({ datasets = [], catalog = [] }) {
-      if (!datasets.length && !catalog.length) throw new Error('Pedí al menos una fuente en datasets o una materia en catalog.');
-      const result = await callLane('/sync', { datasets, catalog });
+    async run({ datasets = [], catalog = [] }, { scope, connection } = {}) {
+      if (!datasets.length && !catalog.length) throw new Error('Pide al menos una fuente en datasets o una materia en catalog.');
+      const result = await callLane('/sync', { datasets, catalog }, { connection });
+      // The orchestrator also runs what each source depends on. Those the
+      // connection may not read are refreshed, and not told.
+      if (scope) result.sources = result.sources.filter((entry) => mayReadSync(scope, entry.key));
+      const left = scope?.note();
       const line = (entry) => `${entry.key ?? `${entry.courseCode} (${entry.term})`}: ${entry.status}${entry.reason ? ` (${entry.reason})` : ''}`;
       const all = [...result.sources, ...result.catalog];
       const updated = all.filter((entry) => entry.status === 'updated').length;
       return {
-        summary: `${updated} de ${all.length} actualizadas${result.joinedRunning ? ' (había un sync en curso y se esperó ese)' : ''}. ${all.map(line).join('; ')}`,
+        summary: `${updated} de ${all.length} actualizadas${result.joinedRunning ? ' (había un sync en curso y se esperó ese)' : ''}. ${all.map(line).join('; ')}${left ? `. ${left.reason}` : ''}`,
         payload: result,
       };
     },
@@ -321,8 +317,8 @@ export const WRITE_TOOLS = [
       annotations: annotationsOf({ title: 'Discusiones de un foro, en vivo', readOnly: true }),
       inputSchema: { forumId: z.number().int().describe('El foro, de get_pva_forum') },
     },
-    async run({ forumId }) {
-      const data = await callLane('/foro/discusiones', { forumId });
+    async run({ forumId }, { connection } = {}) {
+      const data = await callLane('/foro/discusiones', { forumId }, { connection });
       return { summary: `${data.discussions.length} discusión(es) en ${data.forum.name}.`, payload: data };
     },
   },
@@ -335,13 +331,13 @@ export const WRITE_TOOLS = [
       annotations: annotationsOf(spec),
       inputSchema: { ...spec.shape, ...twoStep },
     },
-    async run({ dryRun = true, confirmToken, ...args }) {
+    async run({ dryRun = true, confirmToken, ...args }, { connection } = {}) {
       if (dryRun) {
-        const result = await callLane('/prepare', { kind: spec.name, args });
+        const result = await callLane('/prepare', { kind: spec.name, args }, { connection });
         return { summary: previewSummary(result), payload: result, confirmToken: result.confirmToken ?? null };
       }
       if (!confirmToken) throw new Error('dryRun: false exige el confirmToken del preview que el estudiante aprobó.');
-      const result = await callLane('/execute', { kind: spec.name, args, confirmToken });
+      const result = await callLane('/execute', { kind: spec.name, args, confirmToken }, { connection });
       return { summary: executionSummary(result), payload: result };
     },
   })),

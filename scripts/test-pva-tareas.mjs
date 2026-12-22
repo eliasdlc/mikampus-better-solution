@@ -45,7 +45,7 @@ try {
   {
     const result = saveAssignments(USER, assignments, { now: AHORA });
     assert.equal(result.assignments, 2);
-    assert.equal(result.inaccessible, 1, 'los warnings no son ruido: son módulos que no podés ver');
+    assert.equal(result.inaccessible, 1, 'los warnings no son ruido: son módulos que no puedes ver');
 
     const row = db.prepare('SELECT * FROM pva_assignment WHERE assignment_id = 900001').get();
     assert.equal(row.cmid, 910001, 'el cmid es la clave de join con módulos, notas y calendario');

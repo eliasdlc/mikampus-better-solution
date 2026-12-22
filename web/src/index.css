@@ -7,37 +7,129 @@
 
 /* Tokens semánticos como CSS vars para poder intercambiarlos en runtime al
    togglear el tema. @theme (abajo) los expone como utilidades de Tailwind. */
+/* Fuentes del Panel (DESIGN.md), autoalojadas y con licencia OFL: Archivo para
+   todo el texto y el título (ancho 125 % y peso 800 solo en los títulos),
+   Martian Mono solo para cifras, horas y montos. Variables: un archivo cubre
+   todos los pesos y anchos. */
+@font-face {
+  font-family: 'Archivo';
+  src: url('/fonts/archivo.woff2') format('woff2');
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Martian Mono';
+  src: url('/fonts/martian.woff2') format('woff2');
+  font-weight: 100 800;
+  font-stretch: 75% 112.5%;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* ── Tokens del Panel (el contrato de DESIGN.md) ──────────────────────────
+   Un chasis gris con módulos planos y un solo naranja para la acción y la
+   selección. Los nombres --pv-* son el contrato: las pantallas nuevas leen
+   estos y las utilidades de Tailwind de abajo (bg-pv-sf, text-pv-mute...).
+   Los contrastes medidos están en DESIGN.md. */
 :root {
   color-scheme: light;
-  --bg: #f7f7f5; /* paper */
-  --fg: #16181d; /* ink */
-  --surface: #ffffff;
-  --surface-2: #efefeb;
-  --line: #e4e4df;
-  --muted: #6b6f76;
-  --accent: #2557d6;
-  --accent-fg: #ffffff;
-  --open: #1f8a4c;
-  --waitlist: #b77900;
-  --closed: #c0362c;
+  --pv-bg: #ecebe7; /* chasis */
+  --pv-sf: #faf9f7; /* tarjeta */
+  --pv-sf2: #e3e1dc; /* superficie sobre superficie: tecla secundaria, visor */
+  --pv-ink: #1c1b1a;
+  --pv-body: #3a3835;
+  --pv-mute: #625e58;
+  --pv-ac: #ec4c0a; /* acción y selección, nada más */
+  --pv-on: #1c1b1a; /* tinta sobre el naranja */
+  --pv-acdeep: #9c3006; /* el grosor de la tecla principal */
+  --pv-focus: #b83a07;
+  --pv-red: #a6123b; /* solo la tecla que confirma lo que no se deshace */
+  --pv-redon: #faf9f7;
+  --pv-ln: rgb(28 27 26 / 0.09);
+  --pv-hover: rgb(28 27 26 / 0.055);
+  --pv-cardln: transparent;
+  --pv-d1: #3a3835; /* rampa de datos: aprobado */
+  --pv-d2: #8a8782; /* en curso */
+  --pv-d3: var(--pv-sf2); /* pendiente */
+  --pv-don: #faf9f7; /* tinta sobre d1 */
+  --pv-glass: rgb(250 249 247 / 0.88);
+  --pv-sunk: inset 0 1px 2px rgb(28 27 26 / 0.1);
+  --pv-float: 0 10px 28px -10px rgb(41 33 25 / 0.3), 0 0 0 1px rgb(28 27 26 / 0.06);
+
+  /* Radios del contrato. Lo de adentro es el exterior menos el padding. */
+  --pv-r-card: 24px;
+  --pv-r-now: 26px;
+  --pv-r-key: 12px;
+  --pv-r-visor: 10px;
+  --pv-r-bar: 28px;
+  --pv-r-tab: 22px;
+  --pv-r-block: 4px;
+
+  /* Nombres viejos de las utilidades (bg-surface, text-muted, text-accent...):
+     siguen funcionando y apuntan a los tokens nuevos, así las pantallas que
+     todavía no se rehacen no se rompen. */
+  --bg: var(--pv-bg);
+  --fg: var(--pv-ink);
+  --surface: var(--pv-sf);
+  --surface-2: var(--pv-sf2);
+  --line: rgb(28 27 26 / 0.14);
+  --muted: var(--pv-mute);
+  --accent: var(--pv-ac);
+  --accent-fg: var(--pv-on);
+  --open: #1f7a45;
+  --waitlist: #8f5f00;
+  --closed: #b02a22;
 }
 
 .dark {
   color-scheme: dark;
-  --bg: #16181d;
-  --fg: #f7f7f5;
-  --surface: #1e2128;
-  --surface-2: #252932;
-  --line: #2c3038;
-  --muted: #9aa0a9;
-  --accent: #4f7dea;
-  --accent-fg: #0b1220;
+  --pv-bg: #121211;
+  --pv-sf: #1c1b19;
+  --pv-sf2: #292825;
+  --pv-ink: #eeece8;
+  --pv-body: #d2cfc9;
+  --pv-mute: #a29e97;
+  --pv-ac: #ff7440;
+  --pv-on: #121211;
+  --pv-acdeep: #a8441c;
+  --pv-focus: #ff8a5c;
+  --pv-red: #f0627e;
+  --pv-redon: #121211;
+  --pv-ln: rgb(238 236 232 / 0.08);
+  --pv-hover: rgb(238 236 232 / 0.06);
+  --pv-cardln: rgb(238 236 232 / 0.06);
+  --pv-d1: #e3e0da;
+  --pv-d2: #817e79;
+  --pv-don: #121211;
+  --pv-glass: rgb(28 27 25 / 0.86);
+  --pv-sunk: inset 0 1px 2px rgb(0 0 0 / 0.45);
+  --pv-float: 0 10px 28px -8px rgb(0 0 0 / 0.7), 0 0 0 1px rgb(238 236 232 / 0.1);
+
+  --line: rgb(238 236 232 / 0.14);
   --open: #3fb36c;
   --waitlist: #d69a2c;
   --closed: #e05a50;
 }
 
 @theme inline {
+  --color-pv-bg: var(--pv-bg);
+  --color-pv-sf: var(--pv-sf);
+  --color-pv-sf2: var(--pv-sf2);
+  --color-pv-ink: var(--pv-ink);
+  --color-pv-body: var(--pv-body);
+  --color-pv-mute: var(--pv-mute);
+  --color-pv-ac: var(--pv-ac);
+  --color-pv-on: var(--pv-on);
+  --color-pv-red: var(--pv-red);
+  --color-pv-redon: var(--pv-redon);
+  --color-pv-d1: var(--pv-d1);
+  --color-pv-d2: var(--pv-d2);
+  --color-pv-d3: var(--pv-d3);
+  --color-pv-glass: var(--pv-glass);
+
   --color-bg: var(--bg);
   --color-fg: var(--fg);
   --color-surface: var(--surface);
@@ -50,11 +142,13 @@
   --color-waitlist: var(--waitlist);
   --color-closed: var(--closed);
 
-  --font-display: 'Bricolage Grotesque Variable', ui-sans-serif, system-ui, sans-serif;
-  --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  /* El título usa la misma Archivo: lo que lo distingue es el ancho y el peso,
+     que pone la clase .font-display de abajo. */
+  --font-display: 'Archivo', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: 'Archivo', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'Martian Mono', ui-monospace, monospace;
 
-  --radius: 6px;
+  --radius: 12px;
 }
 
 html,
@@ -67,8 +161,23 @@ body {
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font-sans);
-  font-feature-settings: 'cv11', 'ss01';
   -webkit-font-smoothing: antialiased;
+}
+
+/* El título de sección y el de la tarea de Ahora: Archivo al 125 % de ancho y
+   800. Cualquier .font-display de una pantalla vieja toma la misma voz. */
+@layer base {
+  .font-display {
+    font-stretch: 125%;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+  }
+
+  /* Cifras, horas y montos: Martian Mono tabular. */
+  .font-mono {
+    font-stretch: 87.5%;
+    font-variant-numeric: tabular-nums;
+  }
 }
 
 /* WeeklyGrid: la forma la decide el ancho del CONTENEDOR, no el de la ventana.
@@ -107,11 +216,11 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Foco visible siempre, anillo accent de 2px (regla del sistema de diseño). */
+/* Foco visible siempre: anillo de 2 px por fuera en el naranja oscuro
+   (--pv-focus mide 4,8:1 sobre el chasis y 5,5:1 sobre la tarjeta). */
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--pv-focus);
   outline-offset: 2px;
-  border-radius: 4px;
 }
 
 /* El único momento orquestado de la app (plan §3): el bloque aterrizando en

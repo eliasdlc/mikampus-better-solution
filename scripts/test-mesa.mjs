@@ -32,11 +32,11 @@ db.exec(`
 
   -- ICC-321: teórica y práctica en Santiago (1xx) y en Santo Domingo (2xx).
   INSERT INTO sections (id, course_id, term, class_nbr, section, component, instructor, meetings, campus, campus_source) VALUES
-    (10, 1, '1930', '5227', '101', 'LEC', 'L. Beato', '[{"days":["Mo"],"start":"10:00","end":"13:00","room":null}]', 'CSTI', 'seccion'),
-    (11, 1, '1930', '5228', '171', 'PRA', 'L. Beato', '[{"days":["We"],"start":"10:00","end":"13:00","room":null}]', 'CSTI', 'seccion'),
-    (12, 1, '1930', '1083', '201', 'LEC', 'Otro', '[{"days":["Tu"],"start":"19:00","end":"22:00","room":null}]', 'CSTA', 'seccion'),
-    (13, 2, '1930', '5234', '101', 'LEC', 'F. Peña', '[{"days":["Mo"],"start":"18:00","end":"21:00","room":null}]', 'CSTI', 'seccion'),
-    (14, 3, '1930', '5225', '101', 'LEC', 'R. Dorville', '[{"days":["Sa"],"start":"10:00","end":"13:00","room":null}]', 'CSTI', 'seccion');
+    (10, 1, '1930', '4001', '101', 'LEC', 'D. Uno', '[{"days":["Tu"],"start":"08:00","end":"10:00","room":null}]', 'CSTI', 'seccion'),
+    (11, 1, '1930', '4002', '171', 'PRA', 'D. Uno', '[{"days":["Fr"],"start":"08:00","end":"10:00","room":null}]', 'CSTI', 'seccion'),
+    (12, 1, '1930', '4003', '201', 'LEC', 'D. Cuatro', '[{"days":["We"],"start":"19:00","end":"21:00","room":null}]', 'CSTA', 'seccion'),
+    (13, 2, '1930', '4004', '101', 'LEC', 'D. Dos', '[{"days":["Tu"],"start":"16:00","end":"18:00","room":null}]', 'CSTI', 'seccion'),
+    (14, 3, '1930', '4005', '101', 'LEC', 'D. Tres', '[{"days":["Th"],"start":"10:00","end":"12:00","room":null}]', 'CSTI', 'seccion');
 
   -- Una observación vieja (julio) y una de hace un rato: la mesa tiene que
   -- distinguirlas sin que la UI haga cuentas.
@@ -92,7 +92,7 @@ try {
 
   // 3. Frescura: la observación de julio llega marcada como vieja, con horas.
   const icc321 = mesa.candidates.find((c) => c.code === 'ICC-321');
-  const lec101 = icc321.sections.find((s) => s.classNbr === '5227');
+  const lec101 = icc321.sections.find((s) => s.classNbr === '4001');
   assert.equal(lec101.seatsFresh, false, 'una observación de julio no es un estado de hoy');
   assert.ok(lec101.seatsAgeHours > 24 * 30, `${lec101.seatsAgeHours}h de antigüedad`);
   const icc451 = mesa.candidates.find((c) => c.code === 'ICC-451');
@@ -112,8 +112,8 @@ try {
 
   const conSeleccion = readMesa(1, '1930', { now: HOY });
   const item = conSeleccion.plan.items[0];
-  assert.equal(item.section.classNbr, '5227');
-  assert.equal(item.relatedSection.classNbr, '5228', 'la práctica queda pegada a su teórica');
+  assert.equal(item.section.classNbr, '4001');
+  assert.equal(item.relatedSection.classNbr, '4002', 'la práctica queda pegada a su teórica');
   assert.equal(item.relatedSection.component, 'PRA');
   assert.equal(conSeleccion.totals.selectedCredits, 4);
   assert.equal(conSeleccion.totals.credits, 8, 'inscrito más seleccionado');

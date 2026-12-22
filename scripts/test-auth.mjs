@@ -9,9 +9,12 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 
 const dir = await mkdtemp(path.join(tmpdir(), 'mikampus-auth-'));
+// logout() deletes the Teams session of the data folder: never the real one.
+process.env.MIKAMPUS_DATA_DIR = dir;
 process.env.MIKAMPUS_DB = path.join(dir, 'test.db');
 process.env.MIKAMPUS_CREDENTIALS_FILE = path.join(dir, 'credenciales.env');
 
+const { hasTeamsSession, teamsStatePath, writeTeamsState } = await import('../src/teams/session.js');
 const {
   linkPvaOnLogin,
   createSession,
@@ -78,11 +81,11 @@ assert.equal(cookieValue(`otra=x; ${SESSION_COOKIE}=abc123; mas=y`, SESSION_COOK
 assert.equal(cookieValue(undefined, SESSION_COOKIE), null);
 
 // ── Rate-limit: 5 fallos bloquean 15 minutos; el éxito limpia. ──
-for (let i = 0; i < 4; i++) noteLoginFailure('elias');
-assert.equal(loginBlocked('elias'), false, '4 fallos todavía no bloquean');
-noteLoginFailure('elias');
-assert.equal(loginBlocked('ELIAS'), true, 'el 5º fallo bloquea (case-insensitive)');
-assert.equal(loginBlocked('elias', Date.now() + 16 * 60_000), false, 'a los 16 minutos se libera');
+for (let i = 0; i < 4; i++) noteLoginFailure('estudiante');
+assert.equal(loginBlocked('estudiante'), false, '4 fallos todavía no bloquean');
+noteLoginFailure('estudiante');
+assert.equal(loginBlocked('ESTUDIANTE'), true, 'el 5º fallo bloquea (case-insensitive)');
+assert.equal(loginBlocked('estudiante', Date.now() + 16 * 60_000), false, 'a los 16 minutos se libera');
 noteLoginFailure('ana');
 noteLoginSuccess('ana');
 for (let i = 0; i < 4; i++) noteLoginFailure('ana');
@@ -210,8 +213,10 @@ process.env.MIKAMPUS_TRUSTED_HOSTS = '';
   writeCredential({ username: 'ana', password: 'clave-portal' });
   writePvaPassword('clave-pva');
   writePvaToken('token-de-prueba');
+  writeTeamsState(teamsStatePath(), { cookies: [] });
   const session = createSession(42);
   await logout(session.token);
+  assert.equal(hasTeamsSession(), false, 'la sesión de Teams se va con la cuenta');
   assert.equal(sessionFor(session.token), null, 'la sesión de mikampus queda revocada');
   assert.equal(readCredential(), null, 'y el portal vaciado');
   assert.equal(readPvaCredential(), null, 'la contraseña de la PVA también');

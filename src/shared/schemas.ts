@@ -404,6 +404,11 @@ export type RecommendationOptionsResponse = z.infer<typeof recommendationOptions
 // restricciones —la cadena de prerrequisitos o el techo de créditos— fija esa
 // fecha. Es cálculo local sobre el árbol de requisitos y el plan oficial; el
 // contrato existe porque es el borde entre backend y frontend.
+// Qué abre aprobar una materia, con nombre: lo que la pide directo y, por ellas,
+// lo que viene detrás. Vacío cuando el plan no trae prerrequisitos.
+const degreePathOpensSchema = z.object({ direct: z.array(z.string()), chain: z.array(z.string()) });
+const noOpens = { direct: [], chain: [] };
+
 const degreePathCourseSchema = z.object({
   code: z.string(),
   title: z.string(),
@@ -411,6 +416,7 @@ const degreePathCourseSchema = z.object({
   kind: z.enum(['obligatoria', 'electiva']),
   blockLabel: z.string(),
   unlocks: z.number().int(),
+  opens: degreePathOpensSchema.default(noOpens),
   chainLength: z.number().int(),
   critical: z.boolean(),
   requiredBy: z.string().nullable(),
@@ -446,8 +452,12 @@ export const degreePathResponseSchema = z.object({
       unlocks: z.number().int(),
       chainLength: z.number().int(),
       termIndex: z.number().int(),
+      opens: degreePathOpensSchema.default(noOpens),
     })
   ),
+  inProgress: z
+    .array(z.object({ code: z.string(), title: z.string(), credits: z.number().nullable(), opens: degreePathOpensSchema }))
+    .default([]),
   unscheduled: z.array(
     z.object({ code: z.string(), title: z.string(), reason: z.string(), missing: z.array(z.string()) })
   ),
@@ -976,9 +986,9 @@ export const holdsResponseSchema = z.object({
 });
 export type HoldsResponse = z.infer<typeof holdsResponseSchema>;
 
-// Estado del scheduler + watcher (GET /api/state).
+// Estado del watcher (GET /api/state). Nothing enrolls by itself, so there is
+// no schedule, no automatic enrollment and no FIFO queue to report.
 export const appStateSchema = z.object({
-  schedule: z.object({ atISO: z.string(), prewarmAtISO: z.string(), prewarmed: z.boolean() }).nullable(),
   // El ritmo configurado existe con el watcher apagado: se puede elegir cada
   // cuánto vigilar ANTES de encenderlo. `tickMs` es lo que se configura;
   // `effectiveIntervalMs` es lo que de verdad le toca a cada materia cuando hay
@@ -999,19 +1009,15 @@ export const appStateSchema = z.object({
       intervalMs: z.number(),
       tickMs: z.number().default(45_000),
       lastCheckAt: z.string().nullable().default(null),
-      autoEnroll: z.boolean().default(false),
       // Qué hechos del portal interrumpen a esta persona. El default 'both' es
       // el comportamiento histórico, así que un estado servido por una versión
       // anterior se lee sin romperse.
       scope: z.enum(['seats', 'groups', 'both']).default('both'),
-      activationOrder: z.number().int().nullable().default(null),
-      appointmentAt: z.string().nullable().default(null),
       status: z.enum(['running', 'paused', 'offline', 'credentials-required', 'backing-off', 'stopped', 'monitoring-gap']).default('running'),
       nextCheckAt: z.string().nullable().default(null),
       consecutiveFailures: z.number().int().default(0),
       pauseReason: z.string().nullable().default(null),
       lastState: z.string().nullable().default(null),
-      queue: z.array(z.object({ courseCode: z.string(), position: z.number().int(), total: z.number().int() })).default([]),
     })
     .nullable(),
 });

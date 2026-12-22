@@ -5,6 +5,7 @@ import { isStrmCode, cycleKey } from './shared/terms.ts';
 // backfill y lo que la app infiere en caliente tienen que ser la misma regla, o
 // una base migrada terminaría contradiciendo a la pantalla que la muestra.
 import { campusFromLabel, CAMPUS_BY_SECTION_PREFIX } from './shared/campus.ts';
+import { CONNECTIONS, DEFAULT_GRANTED_AREAS } from './shared/permissions.ts';
 
 // Versionado de esquema (Fase 4 §6). Hasta acá el esquema se recreaba con
 // `CREATE TABLE IF NOT EXISTS` en cada arranque: alcanza para agregar tablas,
@@ -294,7 +295,113 @@ export const MIGRATIONS = [
     minCompatibleVersion: 1,
     up: createPvaForumPostTable,
   },
+  {
+    version: 21,
+    name: 'panel',
+    // Tablas nuevas con prefijo propio: una app de esquema 20 no las conoce.
+    minCompatibleVersion: 1,
+    up: createPanelTables,
+  },
+  {
+    version: 22,
+    name: 'permisos-de-agentes',
+    // An app of schema 21 does not know the grants: its MCP and its write lane
+    // would let every agent through. It must refuse this database, and so must
+    // every later migration say 22 or more (scripts/test-migrations.mjs).
+    minCompatibleVersion: 22,
+    up: createAgentGrantTable,
+  },
+  {
+    version: 23,
+    name: 'cuenta-y-evaluacion-profesoral',
+    // Tablas nuevas y nada más: una app de esquema anterior no las conoce.
+    minCompatibleVersion: 22,
+    up: createAccountTables,
+  },
+  {
+    version: 24,
+    name: 'panel-foco',
+    // Tabla nueva y nada más: una app de esquema 23 no la conoce y no la toca.
+    minCompatibleVersion: 22,
+    up: createPanelFocusTable,
+  },
+  {
+    version: 25,
+    name: 'registro-de-agentes',
+    // Tabla nueva y nada más: una app de esquema 24 no la conoce, y su MCP no anota.
+    minCompatibleVersion: 22,
+    up: createAgentLogTable,
+  },
+  {
+    version: 26,
+    name: 'panel-revision-de-inscripcion',
+    // Tabla nueva y nada más: una app de esquema anterior no la conoce. Su ruta
+    // vieja de inscribir no pedía revisión, así que volver atrás pierde esa parada.
+    minCompatibleVersion: 22,
+    up: createEnrollmentReviewTable,
+  },
 ];
+
+
+/**
+ * Lo que el Panel guarda por su cuenta (src/panelApi.js).
+ *
+ * - panel_card_pref: qué tarjetas del Tablero se ocultan. No hay columna de
+ *   orden a propósito: el orden lo pone la fecha (DESIGN.md, Elegir tarjetas).
+ * - panel_snapshot: la última lectura de fechas de entrega, clases y
+ *   retenciones. Esas tablas no guardan el valor anterior, así que un cambio
+ *   ("fecha movida") se detecta comparando contra esta foto.
+ * - panel_change: lo que esa comparación encontró, con la hora en que mikampus
+ *   lo notó.
+ * - panel_change_seen: qué cambios ya abrió el estudiante. Vive solo en
+ *   mikampus: abrir un cambio aquí nunca marca nada como leído en la PVA.
+ *
+ * Las horas de estas tablas van en milisegundos (Date.now()), no en los
+ * segundos de las tablas pva_*: son del agente, no de Moodle.
+ */
+export function createPanelTables(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS panel_card_pref (
+      user_id    INTEGER NOT NULL,
+      card_key   TEXT    NOT NULL CHECK (card_key IN ('dinero','inscripcion','tramites','notas')),
+      hidden     INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0,1)),
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, card_key)
+    );
+
+    CREATE TABLE IF NOT EXISTS panel_snapshot (
+      user_id     INTEGER NOT NULL,
+      subject_key TEXT    NOT NULL,              -- 'deadline:<event>' | 'class:<section>' | 'hold:<code>'
+      kind        TEXT    NOT NULL CHECK (kind IN ('deadline','class','hold')),
+      value       TEXT    NOT NULL,
+      label       TEXT    NOT NULL,
+      course_id   INTEGER,
+      read_at     INTEGER NOT NULL,
+      PRIMARY KEY (user_id, subject_key)
+    );
+
+    CREATE TABLE IF NOT EXISTS panel_change (
+      change_id    INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id      INTEGER NOT NULL,
+      kind         TEXT    NOT NULL CHECK (kind IN ('date_moved','schedule_changed','hold_added','hold_removed')),
+      platform     TEXT    NOT NULL CHECK (platform IN ('pva','micampus')),
+      subject_key  TEXT    NOT NULL,
+      label        TEXT    NOT NULL,
+      course_id    INTEGER,
+      before_value TEXT,
+      after_value  TEXT,
+      detected_at  INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_panel_change_recent ON panel_change (user_id, detected_at DESC);
+
+    CREATE TABLE IF NOT EXISTS panel_change_seen (
+      user_id    INTEGER NOT NULL,
+      change_key TEXT    NOT NULL,                -- 'grade:<id>' | 'alert:<id>' | 'panel:<id>'
+      seen_at    INTEGER NOT NULL,
+      PRIMARY KEY (user_id, change_key)
+    );
+  `);
+}
 
 
 /**
@@ -548,7 +655,7 @@ export function repairTermIdentity(db) {
     if (codes.length > 1) {
       throw new Error(
         `Ciclo ${key}: dos STRM en conflicto (${codes.join(', ')}). No se puede fusionar sin perder datos; ` +
-          'la base quedó sin tocar. Revisá y unificá manualmente, o restaurá la copia pre-upgrade.'
+          'la base quedó sin tocar. Revisa y unifica manualmente, o restaura la copia pre-upgrade.'
       );
     }
 
@@ -673,7 +780,7 @@ export class SchemaTooNewError extends Error {
   constructor(found, supported) {
     super(
       `Esta base de datos usa el esquema ${found} y esta versión de mikampus solo entiende hasta el ${supported}. ` +
-        'Actualizá mikampus, o restaurá la copia pre-upgrade con `mikampus restore <archivo>`.'
+        'Actualiza mikampus, o restaura la copia pre-upgrade con `mikampus restore <archivo>`.'
     );
     this.code = 'MIKAMPUS_SCHEMA_TOO_NEW';
     this.found = found;
@@ -686,13 +793,26 @@ export class MigrationFailedError extends Error {
     super(
       `Falló la migración ${migration.version} (${migration.name}): ${cause.message}. ` +
         (backup
-          ? `Los datos quedaron en la versión anterior. Si la base quedó inconsistente, restaurá ${backup}.`
+          ? `Los datos quedaron en la versión anterior. Si la base quedó inconsistente, restaura ${backup}.`
           : 'La base quedó en su versión anterior; no se aplicó ningún cambio parcial.')
     );
     this.code = 'MIKAMPUS_MIGRATION_FAILED';
     this.cause = cause;
     this.backup = backup ?? null;
   }
+}
+
+/**
+ * A task worktree carries schema changes nobody installed yet. Migrating the
+ * student's database from there leaves the installed MCP unable to read it.
+ */
+export function assertNotWorktreeMigration(db) {
+  const found = currentVersion(db);
+  if (!databaseHasTables(db) || found >= SCHEMA_VERSION) return;
+  throw new Error(
+    `This worktree would migrate the student's real database from schema ${found} to ${SCHEMA_VERSION}. ` +
+      'Set MIKAMPUS_DATA_DIR to a temporary folder (export MIKAMPUS_DATA_DIR=$(mktemp -d)) and run it again.'
+  );
 }
 
 /**
@@ -1639,5 +1759,197 @@ export function widenPvaAlertTable(db) {
       ON pva_alert (occurred_at DESC) WHERE delivered_at IS NULL;
     CREATE INDEX IF NOT EXISTS idx_pva_alert_sin_kino
       ON pva_alert (occurred_at DESC) WHERE kino_at IS NULL;
+  `);
+}
+
+/**
+ * The account and the professor evaluation, as MiCampus lists them
+ * (src/peoplesoft/account.js, src/peoplesoft/evaluations.js). Each reading
+ * replaces the last one whole.
+ *
+ * Money is integer cents with its currency, never a REAL: a float cannot hold
+ * RD$ 0.10 exactly, and a balance that drifts by a cent is a wrong balance.
+ * Dates are `YYYY-MM-DD` as the page declared them; instants are ms.
+ *
+ * account_balance has one row per person once the account was read: its
+ * `charges_empty` is 1 only when MiCampus's own "nothing due" message was on
+ * the page, which is the only way the app may say "you owe nothing".
+ */
+export function createAccountTables(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS account_charges (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id      INTEGER NOT NULL,
+      description  TEXT    NOT NULL,
+      term         TEXT,
+      due_on       TEXT    NOT NULL,
+      amount_cents INTEGER NOT NULL,
+      currency     TEXT    NOT NULL,
+      read_at      INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_account_charges_user ON account_charges (user_id, due_on);
+
+    CREATE TABLE IF NOT EXISTS account_payments (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id      INTEGER NOT NULL,
+      posted_on    TEXT    NOT NULL,
+      description  TEXT    NOT NULL,
+      amount_cents INTEGER NOT NULL,
+      currency     TEXT    NOT NULL,
+      read_at      INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_account_payments_user ON account_payments (user_id, posted_on DESC);
+
+    CREATE TABLE IF NOT EXISTS account_balance (
+      user_id       INTEGER PRIMARY KEY,
+      amount_cents  INTEGER NOT NULL,
+      currency      TEXT    NOT NULL,
+      charges_empty INTEGER NOT NULL CHECK (charges_empty IN (0, 1)),
+      read_at       INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS professor_evaluations (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id     INTEGER NOT NULL,
+      class_nbr   TEXT,
+      course      TEXT    NOT NULL,
+      component   TEXT,
+      term        TEXT,
+      opens_on    TEXT,
+      closes_on   TEXT,
+      state       TEXT    NOT NULL CHECK (state IN ('pending', 'done', 'unknown')),
+      state_text  TEXT    NOT NULL,
+      done_at     INTEGER,
+      read_at     INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_professor_evaluations_user ON professor_evaluations (user_id, closes_on);
+  `);
+}
+
+/**
+ * Lo que Ahora recuerda entre recargas (src/panelFocus.js): la tarea que el
+ * estudiante empezó y las que marcó "Listo" hoy.
+ *
+ * Es solo una marca dentro de mikampus: "Listo" nunca entrega nada en la PVA.
+ * Por eso la fila guarda el título y la materia tal como se vieron, no una
+ * referencia a una tabla pva_*. Las horas van en milisegundos (Date.now()),
+ * como el resto de panel_*. Un índice único parcial garantiza que solo hay
+ * una tarea en curso por persona.
+ */
+export function createPanelFocusTable(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS panel_focus (
+      focus_id     INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id      INTEGER NOT NULL,
+      task_key     TEXT    NOT NULL,
+      title        TEXT    NOT NULL,
+      course_label TEXT,
+      started_at   INTEGER NOT NULL,
+      finished_at  INTEGER
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_panel_focus_active ON panel_focus (user_id) WHERE finished_at IS NULL;
+    CREATE INDEX IF NOT EXISTS idx_panel_focus_recent ON panel_focus (user_id, finished_at DESC);
+  `);
+}
+
+/**
+ * What each AI agent may do, by connection and area (src/shared/permissions.ts).
+ *
+ * A row is a grant; revoking deletes it, so a missing row is a no. Times in ms.
+ * expires_at is NULL for a reading area and always set for a writing one.
+ *
+ * The seed keeps what worked before this version: the reading areas that exist
+ * today, for both connections, except payments. Writing starts off for
+ * everyone, also for a connection that holds the write token.
+ */
+export function createAgentGrantTable(db, { now = Date.now() } = {}) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS agent_grant (
+      user_id    INTEGER NOT NULL,
+      connection TEXT    NOT NULL CHECK (connection IN ('laptop','connector')),
+      area       TEXT    NOT NULL,
+      granted_at INTEGER NOT NULL,
+      expires_at INTEGER,
+      PRIMARY KEY (user_id, connection, area)
+    );
+  `);
+  const insert = db.prepare(
+    'INSERT OR IGNORE INTO agent_grant (user_id, connection, area, granted_at, expires_at) VALUES (1, ?, ?, ?, NULL)'
+  );
+  for (const connection of CONNECTIONS) {
+    for (const area of DEFAULT_GRANTED_AREAS) insert.run(connection, area, now);
+  }
+}
+
+/**
+ * What each AI agent did, and what it wanted and could not do (src/agentLog.js
+ * reads it, src/mcp/recorder.js inserts). Times in ms.
+ *
+ * Only names this app wrote go in: the CHECKs refuse any free text, so an
+ * argument, a course or an answer of the platforms has no column to land in.
+ * The trigger forgets what is older than 90 days on every insert, by the clock
+ * of the machine and not by the time the row claims.
+ */
+export function createAgentLogTable(db) {
+  const name = (column) => `${column} TEXT CHECK (length(${column}) BETWEEN 1 AND 64 AND ${column} NOT GLOB '*[^a-z0-9_]*')`;
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS agent_log (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id    INTEGER NOT NULL,
+      at         INTEGER NOT NULL CHECK (typeof(at) = 'integer'),
+      what       TEXT    NOT NULL CHECK (what IN ('call','write','granted','revoked','expired')),
+      connection TEXT    CHECK (connection IN ('laptop','connector')),
+      ${name('tool')},
+      ${name('action')},
+      ${name('area')},
+      outcome    TEXT    NOT NULL CHECK (outcome IN ('allowed','refused','done','failed','unknown')),
+      ${name('reason')},
+      phase      TEXT    CHECK (phase IN ('prepare','execute')),
+      actor      TEXT    CHECK (actor IN ('app','cli'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_agent_log_at ON agent_log (at);
+    CREATE TRIGGER IF NOT EXISTS agent_log_retention AFTER INSERT ON agent_log
+    BEGIN
+      DELETE FROM agent_log WHERE at < (unixepoch('now') - 90 * 86400) * 1000;
+    END;
+  `);
+}
+
+/**
+ * The review of what changes in MiCampus before an enroll or a drop
+ * (src/enrollmentReview.js). Times in ms.
+ *
+ * `items` is the exact list and `digest` its fingerprint. `sent_at` is written
+ * right before the final click, so after a crash a row that is still 'sending'
+ * says by itself whether the click went out. The partial unique index is the
+ * rule "one submit at a time, and none while the last one has no answer": it
+ * holds for every route and after a restart, not only for the code that looks.
+ */
+export function createEnrollmentReviewTable(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS panel_enrollment_review (
+      id          TEXT PRIMARY KEY,
+      user_id     INTEGER NOT NULL,
+      kind        TEXT    NOT NULL CHECK (kind IN ('enroll','drop')),
+      origin      TEXT    NOT NULL CHECK (origin IN ('student','agent')),
+      state       TEXT    NOT NULL CHECK (state IN ('prepared','open','sending','done','stopped','uncertain','reconciled','closed','discarded')),
+      term        TEXT    NOT NULL,
+      term_label  TEXT,
+      items       TEXT    NOT NULL,
+      digest      TEXT    NOT NULL,
+      created_at  INTEGER NOT NULL,
+      expires_at  INTEGER NOT NULL,
+      sent_at     INTEGER,
+      finished_at INTEGER,
+      checked_at  INTEGER,
+      seen_at     INTEGER,
+      failed_reads INTEGER NOT NULL DEFAULT 0,   -- readings of the schedule that could not say what happened
+      results     TEXT,
+      note        TEXT
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_panel_enrollment_review_one_submit
+      ON panel_enrollment_review (user_id) WHERE state IN ('sending','uncertain');
+    CREATE INDEX IF NOT EXISTS idx_panel_enrollment_review_recent
+      ON panel_enrollment_review (user_id, kind, created_at DESC);
   `);
 }

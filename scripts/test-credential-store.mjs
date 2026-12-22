@@ -45,7 +45,12 @@ try {
   // ── Ida y vuelta, con una contraseña que rompería un parser ingenuo. ──
   writeCredential({ username: '  ana  ', password: 'se creta #1 "x"' });
   assert.deepEqual(readCredential(), { username: 'ana', password: 'se creta #1 "x"' }, 'la credencial vuelve intacta');
-  assert.deepEqual(credentialInfo(), { username: 'ana', path: file }, 'la info nunca lleva la contraseña');
+  // El runner apaga el llavero en todos los tests: aquí todo vive en el archivo.
+  assert.deepEqual(
+    credentialInfo(),
+    { username: 'ana', path: file, store: 'file', keychain: { backend: credentialInfo().keychain.backend, state: 'off' } },
+    'la info nunca lleva la contraseña, y dice dónde vive'
+  );
   assert.ok((await readFile(file, 'utf8')).startsWith('#'), 'el encabezado explicativo se conserva');
 
   // ── Editado a mano: aplica en la próxima lectura. ──

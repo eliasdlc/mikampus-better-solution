@@ -23,7 +23,9 @@ quien lo capturó. Antes de versionar un HTML, reemplaza:
   (2051 a 2054): 28 años conservan el día de la semana y los bisiestos, así que
   fechas de sección, días de reunión y el ciclo en curso siguen cuadrando.
 - Los nombres de docentes, en cualquier pantalla: `Docente Prueba N` para el
-  nombre completo, `D. N` para el abreviado.
+  nombre completo, `D. N` para el abreviado, con N en palabra (`Uno`,
+  `Dieciséis` si la prueba necesita un acento) o en número. Vale igual para los
+  datos escritos a mano en `scripts/`.
 - Correos, matrículas, nombres y cualquier identificador de una persona.
 
 Se conservan los IDs de PeopleSoft, las clases CSS, el orden de filas y los
@@ -41,6 +43,7 @@ imprime el valor encontrado, solo el archivo y la regla.
 | Llaves privadas, tokens de GitHub y AWS, secretos en `.env*` | Todo el repo |
 | Correos `@pucmm.edu.do` y `@ce.pucmm.edu.do` | Todo el repo |
 | Valor de `PS_TOKEN`, `PS_LOGINLIST` o `MoodleSession` (cabecera o storageState, 16 caracteres o más) | Todo el repo |
+| Docente que no sigue `Docente Prueba N` o `D. N`: campos `instructor` e `instr`, la columna `instructor` de un INSERT de secciones y los nodos `MTG_INSTR` y `SSR_INSTR_LONG` | `scripts/`, `fixtures/`, solo en HEAD |
 | `ICSID` e `ICStateNum` sin `SCRUBBED_FOR_FIXTURE`, EMPLID y request IDs, nombre de estudiante | `fixtures/*.html` |
 | `wstoken`, `userprivateaccesskey`, `privatetoken` | `fixtures/*.json` |
 | Token hex de 32 caracteres | `fixtures/` |
@@ -50,7 +53,9 @@ imprime el valor encontrado, solo el archivo y la regla.
 Una matrícula 20xxxxxx que también sea una fecha válida no se detecta: es el
 precio de no marcar cada fecha de un calendario. `forbiddenMarkers` lleva solo
 marcadores genéricos (cabeceras de cookie, claves de storageState); nunca pongas
-ahí un dato real para bloquearlo, porque el manifiesto es público.
+ahí un dato real para bloquearlo, porque el manifiesto es público. La regla de
+docentes tampoco ve un nombre suelto en un comentario, un documento o el autor de
+un mensaje de foro: eso se revisa a mano.
 
 `.gitignore` excluye bases locales (`*.db`, `*.sqlite*`), sesiones del
 navegador (`storageState*.json`, `teams-state.json`), `credenciales.env`,

@@ -184,8 +184,9 @@ export const actionPayloadSchema = z.discriminatedUnion('kind', [
     classNbr: z.string().nullable().default(null),
   }),
   // La PVA. Un agente puede proponer una entrega, nunca hacerla: las tres
-  // exigen el código que sale por push, y el nombre de la tarea lo escribe
-  // Elias, no el modelo.
+  // exigen el código que sale por push, y el nombre de la tarea lo escribe el
+  // estudiante, no el modelo. Ninguna lleva la declaración de autoría: es una
+  // firma, y un agente no firma por nadie.
   z.object({
     kind: z.literal('pva_save_submission'),
     assignmentId: z.number().int(),
@@ -198,7 +199,6 @@ export const actionPayloadSchema = z.discriminatedUnion('kind', [
     assignmentId: z.number().int(),
     assignmentName: z.string().min(1),
     confirmName: z.string().min(1),
-    acceptStatement: z.boolean().default(false),
   }),
   z.object({
     kind: z.literal('pva_forum_reply'),

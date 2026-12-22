@@ -14,18 +14,18 @@ const {
 } = await import('../src/shared/projection.ts');
 
 // ── Reconciliación ─────────────────────────────────────────────────────────
-// El portal publica con un decimal real: 2.800 donde 402/143 da 2.8112. Esa
+// El portal publica con un decimal real: 2.900 donde 400/139 da 2.8777. Esa
 // diferencia NO es un desacuerdo, es precisión distinta del mismo número.
-const oficial = { gpa: 2.8, unitsTowardGpa: 143, gradePoints: 402 };
-const mio = { gradePoints: 402, unitsTowardGpa: 143 };
+const oficial = { gpa: 2.9, unitsTowardGpa: 139, gradePoints: 400 };
+const mio = { gradePoints: 400, unitsTowardGpa: 139 };
 
 const coincide = reconcileGpa(oficial, mio);
-assert.equal(coincide.status, 'match', '2.8112 contra 2.800 es el mismo índice');
+assert.equal(coincide.status, 'match', '2.8777 contra 2.900 es el mismo índice');
 assert.ok(coincide.difference <= OFFICIAL_PRECISION);
 
 // Una diferencia real —la que produciría una política distinta de repetidas—
 // sí es un desacuerdo y bloquea.
-const discrepa = reconcileGpa({ gpa: 3.1, unitsTowardGpa: 143, gradePoints: 443 }, mio);
+const discrepa = reconcileGpa({ gpa: 3.1, unitsTowardGpa: 139, gradePoints: 431 }, mio);
 assert.equal(discrepa.status, 'mismatch');
 assert.ok(discrepa.difference > OFFICIAL_PRECISION);
 assert.match(discrepa.explanation, /repetidas/i, 'la explicación nombra la causa probable');
@@ -35,7 +35,7 @@ assert.match(discrepa.explanation, /3\.100/, 'y muestra las dos cifras');
 assert.equal(reconcileGpa(null, mio).status, 'unknown');
 assert.equal(reconcileGpa(oficial, null).status, 'unknown');
 assert.equal(reconcileGpa(oficial, { gradePoints: 0, unitsTowardGpa: 0 }).status, 'unknown');
-assert.match(reconcileGpa(null, mio).explanation, /Actualizá tus notas/);
+assert.match(reconcileGpa(null, mio).explanation, /Actualiza tus notas/);
 
 // ── Créditos en curso: el bug que inflaba el mejor caso ────────────────────
 const cursando = [
@@ -53,21 +53,21 @@ assert.equal(creditsInProgressFor(cursando, null), 0, 'sin ciclo no se asume nin
 assert.equal(creditsInProgressFor(cursando, 'Enero de 2026'), 0, 'lo ya cursado no está en curso');
 
 // ── Un horizonte concreto ──────────────────────────────────────────────────
-// 143 créditos en 2.8, más 7 créditos en A: (2.8·143 + 7·4) / 150.
+// 139 créditos en 2.9, más 7 créditos en A: (2.9*139 + 7*4) / 146.
 const todoA = projectHorizon({
   id: 'current-term',
   label: 'Al cerrar Abril de 2026',
-  baseline: 2.8,
-  baselineUnits: 143,
+  baseline: 2.9,
+  baselineUnits: 139,
   futureCredits: 7,
   assumedAverage: 4,
 });
-const esperado = (2.8 * 143 + 7 * 4) / 150;
+const esperado = (2.9 * 139 + 7 * 4) / 146;
 assert.equal(todoA.exact, Math.round(esperado * 100) / 100, 'el exacto va a dos decimales');
-assert.equal(todoA.asPublished, 2.9, 'y se muestra también como lo publicaría PeopleSoft');
+assert.equal(todoA.asPublished, 3, 'y se muestra también como lo publicaría PeopleSoft');
 assert.equal(todoA.futureCredits, 7);
 assert.equal(todoA.assumedAverage, 4);
-assert.equal(todoA.baseline, 2.8, 'el baseline es el del portal, no el nuestro');
+assert.equal(todoA.baseline, 2.9, 'el baseline es el del portal, no el nuestro');
 
 // Sin baseline no hay número, aunque haya créditos.
 assert.equal(projectHorizon({ id: 'graduation', label: 'x', baseline: null, baselineUnits: 0, futureCredits: 20, assumedAverage: 4 }).exact, null);
@@ -106,7 +106,7 @@ assert.match(bueno.formula, /créditos futuros/, 'la fórmula viaja para poder m
 
 // El guard: si no reconcilian, NO hay proyección. Ni el mejor caso, ni el peor.
 const bloqueado = buildProjection({
-  official: { gpa: 3.4, unitsTowardGpa: 143, gradePoints: 486 },
+  official: { gpa: 3.4, unitsTowardGpa: 139, gradePoints: 473 },
   reconstructed: mio,
   currentTermCredits: 7,
   remainingCredits: 40,

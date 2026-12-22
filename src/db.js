@@ -1,8 +1,8 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
-import { dataPaths } from './paths.js';
-import { runMigrations } from './migrations.js';
+import { dataPaths, isDefaultDatabase, isLinkedWorktree } from './paths.js';
+import { assertNotWorktreeMigration, runMigrations } from './migrations.js';
 // MIKAMPUS_DB deja que los tests corran contra una DB desechable en vez de la
 // real (scripts/test-catalog-db.mjs). En uso normal no se define.
 export const DB_PATH = dataPaths().db;
@@ -13,10 +13,20 @@ fs.mkdirSync(path.dirname(DB_PATH), { recursive: true, mode: 0o700 });
 // nada con async aquí; la simplicidad de leer/escribir sin `await` sí.
 export const db = new DatabaseSync(DB_PATH);
 
+// Antes de la primera escritura: el worktree de una rama no migra la base real.
+if (isLinkedWorktree() && isDefaultDatabase(DB_PATH)) assertNotWorktreeMigration(db);
+
 // WAL mejora la concurrencia lectura/escritura (el server sirve endpoints
 // mientras un scraper de fondo escribe). foreign_keys va OFF por defecto en
 // SQLite; lo prendemos para que las FK de plan_items/sections se respeten.
+// The MCP adds a row per call to agent_log: a write here waits for that instant
+// instead of failing with "database is locked".
+db.exec('PRAGMA busy_timeout = 2000');
 db.exec('PRAGMA journal_mode = WAL');
+// In WAL mode NORMAL cannot corrupt the file: a power cut loses at most the
+// last instant, which the next sync reads again. FULL made every small write
+// wait for the disk with the whole server stopped behind it.
+db.exec('PRAGMA synchronous = NORMAL');
 db.exec('PRAGMA foreign_keys = ON');
 
 // Antes de crear nada: ¿esta base ya existía? El esquema baseline de abajo es
@@ -370,10 +380,9 @@ db.exec(`
     finished_at  TEXT
   );
 
-  -- El disparo programado y el watcher de cada usuario, PERSISTIDOS: si el
-  -- server se reinicia a las 5:59am, el disparo de las 6:00 tiene que
-  -- sobrevivir (§0). Antes vivían en memoria (scheduler.js); ahora la memoria
-  -- solo tiene los setTimeout, que se rearman desde acá al arrancar.
+  -- What an old version scheduled to enroll by itself. Nothing writes here
+  -- any more: scheduler.js retires a pending row at start and reconciles one
+  -- that was cut in the middle of a submit.
   CREATE TABLE IF NOT EXISTS schedules (
     user_id     INTEGER PRIMARY KEY,
     at_iso      TEXT NOT NULL,
@@ -789,6 +798,18 @@ const PERSONAL_TABLES = [
   // Lo que la persona escondió es una preferencia SOBRE SUS materias: cambiar
   // de cuenta no puede dejar la lista de otro decidiendo qué se ve.
   'pva_course_pref',
+  // The Panel: which cards are hidden, the last reading it compares against,
+  // the changes found and which ones were seen.
+  'panel_card_pref', 'panel_snapshot', 'panel_change', 'panel_change_seen', 'panel_focus',
+  'panel_enrollment_review',
+  // The account and the professor evaluation of MiCampus: the amounts are the
+  // most private rows of the app.
+  'account_charges', 'account_payments', 'account_balance', 'professor_evaluations',
+  // What each AI agent may do. A new account starts with no grant at all: an
+  // agent the previous person allowed is refused until the new one decides.
+  'agent_grant',
+  // And what each one did, or wanted and could not do.
+  'agent_log',
 ];
 // Los `kind` de sync_log de esos mismos datos: hay que borrarlos también, o el
 // StalenessTag seguiría diciendo "actualizado hace 2h" sobre tablas ya vacías.
@@ -796,6 +817,7 @@ const PERSONAL_SYNC_KINDS = [
   'grades', 'mySchedule', 'advisement', 'holds', 'cart', 'enrollmentWindows',
   'pvaIdentity', 'pvaCourses', 'pvaContents', 'pvaAssignments', 'pvaSubmissions',
   'pvaGrades', 'pvaCalendar', 'pvaForums', 'pvaNotifications', 'pvaFiles', 'pvaAlerts',
+  'account', 'evaluations',
 ];
 
 // Borra todo lo que es de UNA persona: sus filas, nunca las de otro usuario ni

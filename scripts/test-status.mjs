@@ -20,7 +20,7 @@ const { fullStatus } = await import('../src/status.js');
 try {
   chooseMode('desktop');
 
-  // Sin watcher ni disparo, el equipo no tiene por qué quedarse despierto.
+  // Sin watcher, el equipo no tiene por qué quedarse despierto.
   let status = fullStatus(1);
   assert.equal(status.mode, 'desktop');
   assert.equal(status.watcher, null);
@@ -37,7 +37,7 @@ try {
   assert.equal(status.watcher.status, 'running');
   assert.equal(status.watcher.nextCheckAt, '2026-07-22T12:00:00Z', 'se ve cuándo es la próxima consulta');
   assert.equal(status.power.mustStayAwake, true, 'Desktop avisa que dormir o apagar pausa la vigilancia');
-  assert.match(status.power.note, /dormir|hibernar|apagar/i);
+  assert.match(status.power.note, /se duerme o se apaga/);
 
   // Backoff tras fallos: el número de fallos consecutivos es parte del estado.
   db.prepare("UPDATE watchers SET status = 'backing-off', consecutive_failures = 3 WHERE user_id = 1").run();

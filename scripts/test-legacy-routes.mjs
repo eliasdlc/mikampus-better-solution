@@ -67,3 +67,33 @@ assert.equal(
 );
 
 console.log('✓ rutas legadas: planear/planner/builder/mesa caen en su etapa del workspace sin perder plan ni ciclo');
+
+// ── Panel: the old screens moved to the new map (R4), old addresses redirect ──
+const { legacyRouteTarget } = await import('../web/src/lib/legacyRoutes.ts');
+
+assert.equal(legacyRouteTarget('/horario'), '/hoy/semana', 'the whole week is a pushed page of Hoy');
+assert.equal(legacyRouteTarget('/aula'), '/hoy/aula', 'the PVA work list is a pushed page of Hoy');
+assert.equal(legacyRouteTarget('/aula/escondidas'), '/hoy/aula/escondidas');
+assert.equal(legacyRouteTarget('/aula/42'), '/notas/42/aula', 'the files and forums of a course hang from it in Notas');
+assert.equal(legacyRouteTarget('/academico'), '/notas/historial', 'the index, its simulator and the goals');
+assert.equal(legacyRouteTarget('/trayectoria'), '/carrera');
+assert.equal(legacyRouteTarget('/ciclo'), '/inscripcion/ciclo');
+assert.equal(legacyRouteTarget('/holds'), '/tramites', 'holds used to redirect to the home; now they have a place');
+
+// The query travels with the jump, and an address that still exists does not redirect.
+assert.equal(legacyRouteTarget('/academico', '?tab=pensum'), '/notas/historial?tab=pensum', 'the open tab survives');
+assert.equal(legacyRouteTarget('/aula/7', new URLSearchParams({ a: '1' })), '/notas/7/aula?a=1');
+assert.equal(legacyRouteTarget('/inscripcion'), null, 'Inscripción keeps its address');
+assert.equal(legacyRouteTarget('/ajustes'), null, 'Ajustes keeps its address');
+assert.equal(legacyRouteTarget('/hoy'), null, 'a new address is not a legacy one');
+assert.equal(legacyRouteTarget('/'), null);
+assert.equal(legacyRouteTarget('/aulamateria'), null, 'only the exact old addresses redirect');
+assert.equal(legacyRouteTarget('/aula/'), '/hoy/aula', 'a trailing slash is the same address');
+assert.equal(legacyRouteTarget('/aula/4/extra'), null, 'a deeper unknown path falls to the router default');
+
+// The target is never itself a legacy address, so a redirect never chains.
+for (const old of ['/horario', '/aula', '/aula/escondidas', '/aula/9', '/academico', '/trayectoria', '/ciclo', '/holds']) {
+  assert.equal(legacyRouteTarget(legacyRouteTarget(old)), null, `${old} lands on a final address`);
+}
+
+console.log('✓ rutas legadas del Panel: cada pantalla vieja tiene casa nueva y su dirección vieja redirige');

@@ -142,7 +142,7 @@ export function listBackups(directory = BACKUP_DIR) {
 // Exportar es la única forma de que una copia salga del disco de la app. No se
 // automatiza a ninguna nube: el destino lo elige la persona.
 export function exportBackup(targetDir, { now = new Date() } = {}) {
-  if (!targetDir) throw new Error('Indicá la carpeta destino de la exportación');
+  if (!targetDir) throw new Error('Indica la carpeta destino de la exportación');
   const resolved = path.resolve(targetDir);
   fs.mkdirSync(resolved, { recursive: true });
   const source = createBackup({ now });
@@ -225,6 +225,6 @@ export function backupState(now = new Date()) {
     // El aviso no es decorativo: una copia en el mismo disco no sobrevive a un
     // robo, un incendio ni a un disco que muere. La UI lo muestra siempre.
     sameDiskWarning:
-      'Las copias viven en el mismo disco que tus datos: no protegen de robo, daño físico ni de un disco que muere. Exportá a otro disco si querés esa cobertura.',
+      'Las copias viven en el mismo disco que tus datos: no protegen de robo, daño físico ni de un disco que muere. Exporta a otro disco si quieres esa cobertura.',
   };
 }

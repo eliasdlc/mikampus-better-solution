@@ -250,7 +250,7 @@ export function readHomeCampus(userId = LOCAL_USER_ID) {
 // legítimo: significa "todavía no elegí".
 export function setHomeCampus(userId, campus) {
   const parsed = campus === null || campus === undefined ? { success: true, data: null } : campusCodeSchema.safeParse(campus);
-  if (!parsed.success) throw new Error(`Campus desconocido: elegí uno de ${CAMPUS_CODES.join(', ')}`);
+  if (!parsed.success) throw new Error(`Campus desconocido: elige uno de ${CAMPUS_CODES.join(', ')}`);
   const value = parsed.data;
   const updated = db
     .prepare("UPDATE profile SET home_campus = ?, updated_at = datetime('now') WHERE user_id = ?")

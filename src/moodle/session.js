@@ -1,5 +1,7 @@
 import {
-  pvaAutolinkRejected,
+  hasPvaAutolinkMark,
+  hasPvaPassword,
+  hasStoredPvaToken,
   readPvaCredential,
   readPvaToken,
   writePvaPassword,
@@ -51,8 +53,9 @@ function noCredential() {
   return new MoodleError('No hay contraseña de la PVA guardada: hay que vincularla', { kind: 'token' });
 }
 
+// Presencia, sin leer el llavero: bloqueado sigue estando vinculada.
 export function hasPvaCredential() {
-  return readPvaCredential() != null;
+  return hasPvaPassword();
 }
 
 /**
@@ -66,11 +69,11 @@ export function hasPvaCredential() {
  */
 export function pvaLinkState() {
   if (hasPvaCredential()) return { linked: true, reason: null };
-  return { linked: false, reason: pvaAutolinkRejected() ? 'misma-clave-rechazada' : 'sin-intento' };
+  return { linked: false, reason: hasPvaAutolinkMark() ? 'misma-clave-rechazada' : 'sin-intento' };
 }
 
 export function hasPvaToken() {
-  return readPvaToken() != null;
+  return hasStoredPvaToken();
 }
 
 /**

@@ -4,23 +4,23 @@
 // implementación para que el número proyectado y el real no puedan discrepar.
 //
 // La escala NO está adivinada: sale de los grade points que el propio portal
-// publica por materia (Enero de 2026: A=16/4, B=12/4, C=8/4, D=4/4 créditos),
-// y el modelo entero se verifica contra los totales que el portal calcula
-// (143 créditos, 402 puntos, 131 aprobados) en test-grades-parser.mjs.
+// publica por materia (A=16/4, B=12/4, C=8/4, D=4/4 créditos), y el modelo
+// entero se verifica contra los totales del fixture sintético (139 créditos,
+// 400 puntos, 127 aprobados) en test-grades-parser.mjs.
 
 export const GRADE_POINTS: Record<string, number> = { A: 4, B: 3, C: 2, D: 1, F: 0 };
 
-// El estudiante también tiene notas S (satisfactorio), R (retirada) y EXO
+// Un historial también trae notas S (satisfactorio), R (retirada) y EXO
 // (exonerada por transferencia). Ninguna entra al índice, y no es un detalle
-// cosmético: los 8 créditos en R son exactamente la diferencia entre los 151
-// créditos cursados y los 143 que el portal cuenta para el GPA. Contarlas
+// cosmético: los créditos en R son exactamente la diferencia entre los
+// créditos cursados y los que el portal cuenta para el GPA. Contarlas
 // hundiría el índice con materias que la universidad no cuenta.
 export function countsTowardGpa(grade: string | null | undefined): boolean {
   return typeof grade === 'string' && grade.toUpperCase() in GRADE_POINTS;
 }
 
-// Aprobada = cuenta para el índice y no es F. La suma da los 131 créditos
-// "Passed" del portal.
+// Aprobada = cuenta para el índice y no es F. La suma da los créditos "Passed"
+// del portal.
 export function isPassing(grade: string | null | undefined): boolean {
   return countsTowardGpa(grade) && grade!.toUpperCase() !== 'F';
 }
@@ -35,8 +35,8 @@ const APPROVING_OUTSIDE_GPA = new Set(['S', 'EXO']);
 //   · Un laboratorio con S no cuenta para el índice pero SÍ está aprobado, y es
 //     prerrequisito de la física del año siguiente.
 //   · Una materia con R (retirada) o F no está aprobada, aunque el histórico la
-//     liste como cursada. Tratarlas como aprobadas es lo que hacía que el
-//     recomendador propusiera Física II a quien todavía debe Física I.
+//     liste como cursada. Tratarlas como aprobadas haría que el
+//     recomendador propusiera una materia a quien todavía debe su prerrequisito.
 //
 // Sin nota todavía (null) no es aprobada: es una materia en curso.
 export function isApproved(grade: string | null | undefined): boolean {
@@ -91,14 +91,13 @@ export function summarizeGrades(courses: GradedCourse[]): GpaSummary {
 }
 
 // El portal publica el índice con un decimal de precisión y tres de adorno:
-// dice "2.800" donde 402/143 da 2.8112. El índice oficial del estudiante es
-// ese, así que todo lo que se muestre pasa por acá — mikampus no puede
-// contradecir a micampus sobre su propio índice.
+// dice "2.900" donde 400/139 da 2.8777. El índice oficial del estudiante es
+// ese, así que todo lo que se muestre pasa por acá: mikampus no puede
+// contradecir a MiCampus sobre su propio índice.
 //
-// Que redondea (y no trunca) está verificado, no asumido: el acumulado no
-// alcanzaba para distinguirlo (2.8112 cae en 2.8 de las dos formas), así que
-// se fue a buscar un término que sí: Enero de 2025 da 40/15 = 2.6667 y el
-// portal lo publica como 2.700, no 2.600 (fixtures/recon-grades-enero2025.html).
+// Que redondea (y no trunca) está verificado, no asumido: un término de
+// 37/15 = 2.4667 se publica como 2.500, no 2.400
+// (fixtures/recon-grades-enero2025.html).
 export function roundGpa(gpa: number): number {
   return Math.round(gpa * 10) / 10;
 }
@@ -111,8 +110,8 @@ export function formatGpa(gpa: number | null): string {
 // ── Proyecciones (Fase 10, §12.7) ────────────────────────────────────────────
 // El índice final se modela sobre lo que falta del pénsum. Todo sale de dos
 // hechos ya verificados: la aritmética de summarizeGrades reproduce al portal, y
-// PUCMM PROMEDIA los intentos de una repetida (no reemplaza) — comprobado con
-// IIS-223 (F→D, ambos cuentan) contra los totales del portal. Por eso repetir no
+// PUCMM PROMEDIA los intentos de una repetida (no reemplaza): comprobado contra
+// los totales del portal, donde los dos intentos cuentan. Por eso repetir no
 // es una palanca especial: cada crédito futuro entra al promedio igual que uno
 // nuevo, y proyectar sobre "créditos faltantes" es honesto sin caso aparte.
 //

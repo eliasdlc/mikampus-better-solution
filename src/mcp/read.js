@@ -1,5 +1,7 @@
 import { hasColumn, hasTable, readRow, readRows } from './db.js';
 import { pvaTermCode } from '../shared/pva.ts';
+import { assessSources, sourceProblems } from '../shared/sourceHealth.ts';
+import { readSourceFacts } from '../sourceFacts.js';
 
 // Las lecturas del MCP. Todo el SQL del carril de lectura vive acá y pasa por
 // readRows/readRow, que validan contra la allowlist: ningún otro módulo del MCP
@@ -51,10 +53,11 @@ export function lastSync(kind, { userId = LOCAL_USER_ID, term = null } = {}) {
 }
 
 // Nunca sincronizado y sincronizado sin resultados son estados distintos: el
-// primero significa que esa pantalla del portal jamás se abrió.
+// primero significa que esa pantalla del portal jamás se leyó bien. Una corrida
+// fallida no cuenta: también deja su fila en sync_log.
 export function everSynced(kind, userId = LOCAL_USER_ID) {
   const row = readRow(
-    'SELECT COUNT(1) AS n FROM sync_log sl WHERE sl.kind = ? AND (sl.user_id IS NULL OR sl.user_id = ?)',
+    "SELECT COUNT(1) AS n FROM sync_log sl WHERE sl.kind = ? AND sl.status = 'ok' AND (sl.user_id IS NULL OR sl.user_id = ?)",
     [kind, userId],
     { sl: 'sync_log' }
   );
@@ -76,6 +79,12 @@ export function freshnessFor(kinds, { userId = LOCAL_USER_ID, now = Date.now() }
       neverSynced: !everSynced(kind, userId),
     };
   });
+}
+
+// The sources that stopped updating, with the same verdict the agent notifies.
+export function readSourceProblems({ userId = LOCAL_USER_ID, now = Date.now() } = {}) {
+  if (!hasTable('sync_sources')) return [];
+  return sourceProblems(assessSources(readSourceFacts(readRows, userId), now), now);
 }
 
 // ── Identidad y ciclos ─────────────────────────────────────────────────────
@@ -508,6 +517,8 @@ export function readWatcher(userId = LOCAL_USER_ID) {
   );
 }
 
+// Only src/mcp/kino.js reads this: a database the old version left with a
+// scheduled enrollment, before this one starts and retires the row.
 export function readScheduledEnroll(userId = LOCAL_USER_ID) {
   return readRow(
     `SELECT sc.at_iso AS atIso, sc.state, sc.last_error AS lastError FROM schedules sc WHERE sc.user_id = ?`,

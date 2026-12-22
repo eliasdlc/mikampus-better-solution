@@ -6,7 +6,7 @@ import express from 'express';
 import { z } from 'zod';
 import { db, logAction } from './db.js';
 import { LOCAL_USER_ID } from './users.js';
-import { readCredential } from './credentialStore.js';
+import { hasCredential } from './credentialStore.js';
 import { agentHealthAuthorized } from './runtime.js';
 import { withPage } from './session.js';
 import * as scheduler from './scheduler.js';
@@ -41,6 +41,9 @@ import {
   refetchNotificationReads,
 } from './moodle/messages.js';
 import { ALERT_KINDS, alertPrefs, setAlertPrefs } from './moodle/alerts.js';
+import { assertRecordable, noteAgentEvent } from './agentLog.js';
+import { checkLaneCall } from './permissions.js';
+import { CONNECTION_HEADER, own, TOOL_AREAS } from './shared/permissions.ts';
 
 // El carril de ESCRITURA que usa el MCP, dentro del agente.
 //
@@ -61,7 +64,7 @@ import { ALERT_KINDS, alertPrefs, setAlertPrefs } from './moodle/alerts.js';
 //      si el digest no es el mismo (cambió el texto, un archivo, o el carrito
 //      del portal ya no es el que se mostró) se rechaza y el token se quema.
 //
-// El sí lo da Elias en la conversación, al ver el preview. El token no es esa
+// El sí lo da el estudiante en la conversación, al ver el preview. El token no es esa
 // confirmación: es lo que garantiza que lo que se ejecuta es exactamente lo
 // que él vio.
 //
@@ -117,15 +120,39 @@ export function consumeToken(token, kind, digest, { now = Date.now() } = {}) {
   const key = sha256(String(token ?? ''));
   const entry = tokens.get(key);
   tokens.delete(key);
-  if (!entry) throw laneError('confirmToken desconocido o ya usado. Pedí un preview nuevo.', 409);
-  if (entry.expiresAt <= now) throw laneError('El confirmToken venció. Pedí un preview nuevo y mostráselo a Elias.', 409);
+  if (!entry) throw laneError('confirmToken desconocido o ya usado. Pide un preview nuevo.', 409);
+  if (entry.expiresAt <= now) throw laneError('El confirmToken venció. Pide un preview nuevo y muéstraselo al estudiante.', 409);
   if (entry.kind !== kind) throw laneError('Ese confirmToken es de otra acción.', 409);
   if (entry.digest !== digest) {
     throw laneError(
-      'El contenido cambió desde el preview (texto, archivos, destino o el estado del portal). No se ejecutó nada: pedí un preview nuevo.',
+      'El contenido cambió desde el preview (texto, archivos, destino o el estado del portal). No se ejecutó nada: pide un preview nuevo.',
       409
     );
   }
+}
+
+// The student's grants, judged here too: the agent token opens this lane, and
+// it does not say what the student allowed. `name` is the MCP tool of the call.
+function assertGranted(req, name, args) {
+  const verdict = checkLaneCall(req.lane.userId, { connection: req.headers[CONNECTION_HEADER], name, args });
+  if (verdict.allowed) {
+    req.lane.connection = req.headers[CONNECTION_HEADER];
+    return;
+  }
+  noteAgentEvent(req.lane.userId, { tool: name, connection: req.headers[CONNECTION_HEADER], area: verdict.area, outcome: 'refused', reason: verdict.reason });
+  // A refused execute burns its token: granting again needs a new preview.
+  tokens.delete(sha256(String(req.body?.confirmToken ?? '')));
+  throw laneError(verdict.message, 403);
+}
+
+// A write that went out, for the student's record: only its name and its end.
+function writeRow(ctx, kind, ok) {
+  const outcome = ok === true ? 'done' : ok === false ? 'failed' : 'unknown';
+  return { what: 'write', connection: ctx.connection, tool: kind, area: own(TOOL_AREAS, kind), phase: 'execute', outcome };
+}
+
+function noteWrite(ctx, kind, ok) {
+  noteAgentEvent(ctx.userId, writeRow(ctx, kind, ok));
 }
 
 function laneError(message, status = 400, extra = {}) {
@@ -266,7 +293,7 @@ export const ACTIONS = {
     prepare(ctx, args) {
       const files = resolveFiles(args.files ?? []);
       const preview = previewSubmission(ctx.userId, args.assignmentId, { body: args.text ?? '', files, purpose: 'guardar' });
-      if (!preview) return { blockers: ['Esa tarea no está en el aula sincronizada. Corré sync_now con pvaAssignments.'] };
+      if (!preview) return { blockers: ['Esa tarea no está en el aula sincronizada. Corre sync_now con pvaAssignments.'] };
       const blockers = [...preview.blockers];
       if (!preview.drafts && preview.requiresStatement) {
         blockers.push(
@@ -305,7 +332,7 @@ export const ACTIONS = {
         body: args.text ?? '',
         files: prepared.files,
         // La confirmación escrita del flujo web es el nombre de la tarea; acá
-        // la confirmación es el token atado al preview que Elias aprobó.
+        // la confirmación es el token atado al preview que el estudiante aprobó.
         confirmName: prepared.assignmentName,
         dryRun: false,
         origin: 'mcp',
@@ -328,10 +355,10 @@ export const ACTIONS = {
     schema: z.object({ assignmentId: z.number().int() }),
     prepare(ctx, args) {
       const preview = previewSubmission(ctx.userId, args.assignmentId, { purpose: 'entregar' });
-      if (!preview) return { blockers: ['Esa tarea no está en el aula sincronizada. Corré sync_now con pvaAssignments.'] };
+      if (!preview) return { blockers: ['Esa tarea no está en el aula sincronizada. Corre sync_now con pvaAssignments.'] };
       const blockers = [...preview.blockers];
       if (!preview.drafts) blockers.push('Esta tarea no tiene etapa de borrador: lo que se guardó ya está entregado.');
-      else if (preview.current?.status !== 'draft') blockers.push('No hay un borrador guardado que enviar. Corré sync_now con pvaSubmissions si acabás de guardar.');
+      else if (preview.current?.status !== 'draft') blockers.push('No hay un borrador guardado que enviar. Corre sync_now con pvaSubmissions si acabas de guardar.');
       if (preview.requiresStatement) {
         blockers.push(
           'Esta tarea exige aceptar la declaración de autoría de la PVA. mikampus no acepta declaraciones por nadie: envíala tú en la plataforma.'
@@ -380,7 +407,7 @@ export const ACTIONS = {
     schema: z.object({ postId: z.number().int(), subject: z.string().max(255).optional(), message: z.string().min(1).max(20_000) }),
     prepare(ctx, args) {
       const post = postForWrite(ctx.userId, args.postId);
-      if (!post) return { blockers: ['No conozco ese post. Buscalo con get_pva_forum o get_pva_discussions y usá su postId.'] };
+      if (!post) return { blockers: ['No conozco ese post. Búscalo con get_pva_forum o get_pva_discussions y usa su postId.'] };
       const blockers = post.forumType === 'news' ? ['Es el foro de anuncios del profesor: no se responde ahí.'] : [];
       return {
         blockers,
@@ -486,7 +513,7 @@ export const ACTIONS = {
     schema: z
       .object({ notificationIds: z.array(z.number().int()).max(100).optional(), allUnread: z.boolean().optional() })
       .refine((value) => Boolean(value.notificationIds?.length) !== Boolean(value.allUnread), {
-        message: 'Pasá notificationIds o allUnread: true, uno de los dos',
+        message: 'Pasa notificationIds o allUnread: true, uno de los dos',
       }),
     prepare(ctx, args) {
       const { items, missing } = notificationsForRead(ctx.userId, args.allUnread ? null : args.notificationIds);
@@ -570,7 +597,7 @@ export const ACTIONS = {
       const cart = readCart(ctx.userId);
       const row = cart.rows.find((entry) => (args.classNbr ? entry.classNbr === args.classNbr : entry.courseCode === args.courseCode?.toUpperCase()));
       return {
-        blockers: [...mutationBlockers(), ...(row ? [] : ['Eso no está en el carrito local. Corré sync_now con cart si lo acabás de agregar.'])],
+        blockers: [...mutationBlockers(), ...(row ? [] : ['Eso no está en el carrito local. Corre sync_now con cart si lo acabas de agregar.'])],
         reversible: 'yes',
         undo: 'Se vuelve a agregar con micampus_add_to_cart, si la sección sigue teniendo cupo.',
         preview: { destino: 'MiCampus, carrito', quitar: row ?? null, carritoLeidoHaceMin: minutesSince(cart.syncedAt), efecto: 'Saca la materia del carrito. No toca tu matrícula.' },
@@ -595,7 +622,7 @@ export const ACTIONS = {
     prepare(ctx) {
       const cart = readCart(ctx.userId);
       const blockers = [...mutationBlockers()];
-      if (!cart.rows.length) blockers.push('El carrito local está vacío. Corré sync_now con cart si no lo leíste hoy.');
+      if (!cart.rows.length) blockers.push('El carrito local está vacío. Corre sync_now con cart si no lo leíste hoy.');
       const age = minutesSince(cart.syncedAt);
       return {
         blockers,
@@ -619,7 +646,7 @@ export const ACTIONS = {
       return rows;
     },
     async execute(ctx) {
-      const result = await scheduler.runEnrollNow(ctx.userId, 'mcp: confirmado por Elias');
+      const result = await scheduler.runEnrollNow(ctx.userId, 'mcp: confirmado por el estudiante');
       return {
         ok: result.ok && result.results.length > 0 && result.results.every((row) => row.success),
         portalResponse: clip(result.ok ? result.results.map((row) => `${row.classLabel}: ${row.message}`) : result.reason),
@@ -662,7 +689,7 @@ export const ACTIONS = {
           materia: course ? `${course.code} ${course.title}` : code,
           secciones: course?.sections.map((section) => ({ classNbr: section.classNbr, seccion: section.section, componente: section.component })) ?? [],
           plazos: deadlines,
-          efecto: 'Da de baja la materia completa (todas sus secciones). Según la fecha puede quedar una W en el récord: mirá plazos.',
+          efecto: 'Da de baja la materia completa (todas sus secciones). Según la fecha puede quedar una W en el récord: mira plazos.',
         },
         bind: { code, sections: course?.sections.map((section) => section.classNbr) ?? [] },
         code,
@@ -682,78 +709,34 @@ export const ACTIONS = {
     },
   },
 
-  micampus_schedule_enroll: {
-    title: 'Programar la inscripción a una hora',
-    schema: z.object({ atISO: z.string().nullable() }),
-    prepare(ctx, args) {
-      const current = scheduler.getState(ctx.userId).schedule;
-      const blockers = args.atISO ? mutationBlockers() : [];
-      if (args.atISO) {
-        const at = new Date(args.atISO).getTime();
-        if (Number.isNaN(at) || at <= Date.now()) blockers.push('La hora tiene que ser futura y válida (ISO con zona, ej. 2027-01-08T08:30:00-04:00).');
-      }
-      const cart = readCart(ctx.userId);
-      return {
-        blockers,
-        warnings: args.atISO && cart.rows.length === 0 ? ['El carrito local está vacío hoy: si sigue así a esa hora, el disparo no inscribe nada.'] : [],
-        reversible: 'yes',
-        undo: 'Se cancela llamando esta misma herramienta con atISO: null antes de la hora. Lo que se inscriba a esa hora ya no se deshace.',
-        preview: {
-          destino: 'mikampus, disparo programado',
-          antes: current?.atISO ?? null,
-          despues: args.atISO ? new Date(args.atISO).toISOString() : null,
-          efecto: args.atISO
-            ? 'A esa hora mikampus inscribe TODO lo que haya en el carrito en ese momento (hoy hay estas materias), sin volver a preguntar.'
-            : 'Cancela el disparo programado.',
-          carritoHoy: cart.rows.map((row) => `${row.courseCode} ${row.section ?? ''} (${row.classNbr})`.trim()),
-        },
-        bind: { antes: current?.atISO ?? null },
-      };
-    },
-    async execute(ctx, args) {
-      if (args.atISO) scheduler.scheduleFixedTime(ctx.userId, args.atISO);
-      else scheduler.cancelSchedule(ctx.userId);
-      return { ok: true, portalResponse: args.atISO ? `programada para ${new Date(args.atISO).toISOString()}` : 'disparo cancelado', detail: {} };
-    },
-    async verify(ctx, args) {
-      const schedule = scheduler.getState(ctx.userId).schedule;
-      const ok = args.atISO ? schedule?.atISO === new Date(args.atISO).toISOString() : !schedule;
-      return { verified: ok, state: schedule, note: 'Estado del disparo leído del agente (no es una escritura en el portal).' };
-    },
-  },
-
+  // Un agente no inscribe por su cuenta (AGENT_REFUSED abajo): el vigía solo
+  // avisa. Inscribir es micampus_enroll, con su preview y el sí del estudiante.
   micampus_watch: {
-    title: 'Vigilar cupo (y opcionalmente inscribir solo)',
-    schema: z.object({
-      enabled: z.boolean(),
-      autoEnroll: z.boolean().default(false),
-      appointmentAt: z.string().nullable().default(null),
-      scope: z.enum(['seats', 'groups', 'both']).default('both'),
-    }),
+    title: 'Vigilar cupo y avisar',
+    schema: z
+      .object({
+        enabled: z.boolean(),
+        scope: z.enum(['seats', 'groups', 'both']).default('both'),
+      })
+      .strict(),
     prepare(ctx, args) {
       const state = scheduler.getState(ctx.userId);
       return {
-        blockers: args.enabled && args.autoEnroll ? mutationBlockers() : [],
+        blockers: [],
         reversible: 'yes',
-        undo: 'Se apaga con enabled: false. Si autoEnroll inscribió algo mientras estuvo encendido, eso ya no se deshace.',
+        undo: 'Se apaga con enabled: false.',
         preview: {
           destino: 'mikampus, vigía de cupo',
-          antes: state.watcher ? { status: state.watcher.status, autoEnroll: state.watcher.autoEnroll, scope: state.watcher.scope } : null,
-          despues: args.enabled ? { autoEnroll: args.autoEnroll, scope: args.scope, appointmentAt: args.appointmentAt } : 'apagado',
-          efecto: !args.enabled
-            ? 'Apaga el vigía.'
-            : args.autoEnroll
-              ? 'Revisa el cupo de lo que está en el carrito y, cuando haya, INSCRIBE solo, sin volver a preguntar.'
-              : 'Revisa el cupo y avisa. No inscribe nada.',
+          antes: state.watcher ? { status: state.watcher.status, scope: state.watcher.scope } : null,
+          despues: args.enabled ? { scope: args.scope } : 'apagado',
+          efecto: args.enabled ? 'Revisa el cupo y avisa. No inscribe nada.' : 'Apaga el vigía.',
         },
         bind: { antes: state.watcher?.status ?? null },
       };
     },
     async execute(ctx, args) {
       if (args.enabled) {
-        const appointment = args.appointmentAt ? new Date(args.appointmentAt) : null;
-        if (appointment && Number.isNaN(appointment.getTime())) throw laneError('appointmentAt no es una fecha válida');
-        scheduler.startWatcher(ctx.userId, { autoEnroll: args.autoEnroll, appointmentAt: appointment?.toISOString() ?? null, scope: args.scope });
+        scheduler.startWatcher(ctx.userId, { autoEnroll: false, appointmentAt: null, scope: args.scope });
       } else {
         scheduler.stopWatcher(ctx.userId);
       }
@@ -810,9 +793,31 @@ export const ACTION_KINDS = Object.keys(ACTIONS);
 
 // ── prepare y execute ──────────────────────────────────────────────────────
 
-function parseArgs(kind, args) {
-  const action = ACTIONS[kind];
+// Lo que un agente nunca pide por este carril, aunque llame directo con el
+// token del agente: que mikampus inscriba solo, a una hora o al aparecer cupo.
+// Inscribir lo confirma el estudiante, uno por uno, con micampus_enroll.
+const AGENT_NO_AUTO_ENROLL =
+  'Un agente no inscribe por su cuenta: ni a una hora programada ni al aparecer cupo. Prepara la inscripción con micampus_enroll y el estudiante la confirma.';
+export const AGENT_REFUSED_KINDS = ['micampus_schedule_enroll'];
+const AGENT_REFUSED_INPUTS = { micampus_watch: ['autoEnroll', 'appointmentAt'] };
+
+function refuseForAgents(kind, args) {
+  if (AGENT_REFUSED_KINDS.includes(kind)) throw laneError(AGENT_NO_AUTO_ENROLL, 403);
+  const refused = own(AGENT_REFUSED_INPUTS, kind) ?? [];
+  if (args && typeof args === 'object' && refused.some((key) => Object.hasOwn(args, key))) {
+    throw laneError(AGENT_NO_AUTO_ENROLL, 403);
+  }
+}
+
+function actionOf(kind, args) {
+  refuseForAgents(kind, args);
+  const action = own(ACTIONS, kind);
   if (!action) throw laneError(`Acción desconocida: ${kind}`, 404);
+  return action;
+}
+
+function parseArgs(kind, args) {
+  const action = actionOf(kind, args);
   const parsed = action.schema.safeParse(args ?? {});
   if (!parsed.success) throw laneError(`Argumentos inválidos: ${parsed.error.issues.map((issue) => `${issue.path.join('.') || '(raíz)'} ${issue.message}`).join('; ')}`);
   return { action, args: parsed.data };
@@ -851,13 +856,20 @@ export async function prepareAction(ctx, kind, args) {
 }
 
 export async function executeAction(ctx, kind, args, confirmToken) {
-  if (!confirmToken) throw laneError('Falta el confirmToken: primero va el preview (dryRun) y el sí explícito de Elias.', 400);
+  if (!confirmToken) throw laneError('Falta el confirmToken: primero va el preview (dryRun) y el sí explícito del estudiante.', 400);
   // refresh: lo que depende del portal (el carrito) se relee antes de comparar.
   const { action, args: parsed, prepared, digest } = await prepareFor(ctx, kind, args, { refresh: true });
   consumeToken(confirmToken, kind, digest);
   if (prepared.blockers?.length) {
     logAction({ userId: ctx.userId, action: `mcp:${kind}`, detail: 'rechazada antes de salir', response: prepared.blockers.join(' '), ok: false });
     throw laneError(prepared.blockers.join(' '), 409, { blockers: prepared.blockers });
+  }
+
+  // What cannot be recorded does not go out (docs/permisos-de-agentes.md).
+  try {
+    assertRecordable(ctx.userId, writeRow(ctx, kind, null));
+  } catch {
+    throw laneError('No pude anotar esta acción en el registro de agentes, así que no la mandé. Pide un preview nuevo en un momento.', 503);
   }
 
   const detail = summaryLine(kind, prepared.preview);
@@ -868,9 +880,11 @@ export async function executeAction(ctx, kind, args, confirmToken) {
   } catch (err) {
     // ok null: puede que la escritura haya salido y la respuesta no llegara.
     logAction({ userId: ctx.userId, action: `mcp:${kind}`, detail, response: clip(err.message), ok: err.code === 'MIKAMPUS_CONSENT_GATE' ? false : null });
+    noteWrite(ctx, kind, err.code === 'MIKAMPUS_CONSENT_GATE' ? false : null);
     throw laneError(err.message, err.status ?? 502, { code: err.code ?? null });
   }
   logAction({ userId: ctx.userId, action: `mcp:${kind}`, detail, response: clip(executed.portalResponse), ok: executed.ok });
+  noteWrite(ctx, kind, executed.ok);
 
   let verification;
   try {
@@ -946,13 +960,14 @@ export function laneGuard(req, res, next) {
   if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)) return res.status(421).json({ error: 'el carril de escritura solo acepta loopback' });
   if (req.headers.origin) return res.status(403).json({ error: 'el carril de escritura no acepta peticiones de un navegador' });
   if (!agentHealthAuthorized(req)) return res.status(401).json({ error: 'token del agente inválido' });
-  if (!readCredential()) return res.status(401).json({ error: 'No hay credencial guardada en mikampus: iniciá sesión en la app.' });
+  if (!hasCredential()) return res.status(401).json({ error: 'No hay credencial guardada en mikampus: inicia sesión en la app.' });
   req.lane = { userId: LOCAL_USER_ID };
   next();
 }
 
-function reply(res, promise) {
-  promise
+function reply(res, run) {
+  Promise.resolve()
+    .then(run)
     .then((body) => res.json(body))
     .catch((err) => res.status(err.status ?? 500).json({ error: err.message, blockers: err.blockers ?? null, code: err.code ?? null }));
 }
@@ -971,26 +986,40 @@ export function createWriteLaneRouter() {
   router.post('/sync', (req, res) => {
     const parsed = syncSchema.safeParse(req.body ?? {});
     if (!parsed.success) return res.status(400).json({ error: parsed.error.message });
-    reply(res, syncNow(req.lane, parsed.data));
+    reply(res, () => {
+      assertGranted(req, 'sync_now', parsed.data);
+      return syncNow(req.lane, parsed.data);
+    });
   });
 
-  router.post('/prepare', (req, res) => reply(res, prepareAction(req.lane, String(req.body?.kind ?? ''), req.body?.args)));
+  router.post('/prepare', (req, res) =>
+    reply(res, () => {
+      const kind = String(req.body?.kind ?? '');
+      actionOf(kind, req.body?.args);
+      assertGranted(req, kind);
+      return prepareAction(req.lane, kind, req.body?.args);
+    })
+  );
 
   router.post('/execute', (req, res) =>
-    reply(res, executeAction(req.lane, String(req.body?.kind ?? ''), req.body?.args, req.body?.confirmToken))
+    reply(res, () => {
+      const kind = String(req.body?.kind ?? '');
+      actionOf(kind, req.body?.args);
+      assertGranted(req, kind);
+      return executeAction(req.lane, kind, req.body?.args, req.body?.confirmToken);
+    })
   );
 
   // Lectura en vivo, sin efecto: las discusiones de un foro para saber a qué
   // postId responder.
   router.post('/foro/discusiones', (req, res) => {
     const forumId = Number(req.body?.forumId);
-    reply(
-      res,
-      listDiscussions(req.lane.userId, forumId).then((data) => {
-        if (!data) throw laneError('Ese foro no está en el aula sincronizada', 404);
-        return data;
-      })
-    );
+    reply(res, async () => {
+      assertGranted(req, 'get_pva_discussions');
+      const data = await listDiscussions(req.lane.userId, forumId);
+      if (!data) throw laneError('Ese foro no está en el aula sincronizada', 404);
+      return data;
+    });
   });
 
   router.use((req, res) => res.status(404).json({ error: 'no existe en el carril de escritura' }));

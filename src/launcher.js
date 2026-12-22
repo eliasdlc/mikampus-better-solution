@@ -21,16 +21,18 @@ configureRuntimePaths();
 // usan. Un argumento desconocido es un error explícito y no un arranque
 // silencioso: equivocarse de comando no puede levantar un proceso de fondo.
 const first = process.argv[2];
+const HELP = `Comandos: ${CLI_COMMANDS.join(', ')}\nSin comando, mikampus arranca en primer plano. Guía: docs/uso.md`;
 
 if (first === 'cli') {
   process.argv.splice(2, 1);
   await import('./cli.js');
 } else if (isCliCommand(first)) {
   await import('./cli.js');
+} else if (['--help', '-h', 'help'].includes(first)) {
+  console.log(HELP);
 } else if (first != null) {
   console.error(`mikampus: comando desconocido: ${first}`);
-  console.error(`Comandos: ${CLI_COMMANDS.join(', ')}`);
-  console.error('Sin comando, mikampus arranca el agente en primer plano.');
+  console.error(HELP);
   process.exit(1);
 } else {
   await import('./server.js');

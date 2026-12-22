@@ -1,15 +1,14 @@
 # La transcripcion de una clase, desde Teams
 
-Tres de los cuatro profesores de Elias activan la transcripcion de Teams: los
-VTT que baja a mano traen `<v NOMBRE>` de Beato, Pena y Dorville, entre 1.173 y
-1.712 intervenciones cada uno. El cuarto, Alonso, no graba sus clases, y eso no
-lo arregla ningun automatismo.
+Muchos profesores activan la transcripcion de Teams: el VTT de esa clase trae
+cada intervencion con su `<v NOMBRE>`. Otros no graban sus clases, y eso no lo
+arregla ningun automatismo.
 
 El destino de esos archivos es `agents class-watch`, el vigilante del
 repositorio de agentes: mira `~/Downloads` y `~/.local/share/mikampus/teams`
 cada diez minutos, y le pasa cada transcripcion nueva a un agente que la
 convierte en notas y tareas. Lo que falta aqui es llenar el segundo directorio
-sin que Elias tenga que bajar nada.
+sin que el estudiante tenga que bajar nada.
 
 ## Por que no se usa Microsoft Graph
 
@@ -18,11 +17,11 @@ Dos puertas independientes, y las dos las abre el administrador de
 
 | Puerta | Que pasa hoy |
 |---|---|
-| El permiso delegado sobre transcripciones atiende al **organizador** de la reunion | Los profesores organizan; Elias es participante |
+| El permiso delegado sobre transcripciones atiende al **organizador** de la reunion | Los profesores organizan; el estudiante es participante |
 | El acceso de Graph a transcripciones nace **apagado** en todo tenant | Nadie lo ha encendido, y pedirlo es un ticket sin fecha |
 
-Asi que la via es la interfaz, con la sesion de Elias, que es el mismo patron
-con el que este proyecto lee MiCampus y la PVA.
+Asi que la via es la interfaz, con la sesion del estudiante, que es el mismo
+patron con el que este proyecto lee MiCampus y la PVA.
 
 ## La sesion
 
@@ -49,7 +48,7 @@ un cron que no corre.
 
 La descarga. Y no esta escrita porque escribirla sin mirar seria inventar
 selectores: `CONTRIBUTING.md` pide recon antes de tocar un scraper, y el recon
-necesita la sesion, que necesita las manos de Elias.
+necesita la sesion, que necesita las manos del estudiante.
 
 ```bash
 mikampus teams-login
@@ -62,6 +61,6 @@ Nunca el texto: al otro lado hay nombres de companeros y de profesores. El
 volcado no entra al repositorio; de ahi se derivan a mano los selectores de la
 lista de reuniones y del boton de descarga, y se escriben en `src/teams/`.
 
-Mientras tanto el sistema funciona entero con lo que Elias baja a mano: el
-vigilante recoge el `.vtt` de `~/Downloads` igual, y lo unico que cambia el dia
+Mientras tanto el sistema funciona entero con lo que el estudiante baja a mano:
+el vigilante recoge el `.vtt` de `~/Downloads` igual, y lo unico que cambia el dia
 que esta pieza exista es quien pone el archivo ahi.

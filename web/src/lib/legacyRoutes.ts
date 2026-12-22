@@ -57,3 +57,41 @@ export function legacyPlanTarget(pathname: string, search: string | URLSearchPar
   const query = next.toString();
   return `/inscripcion${query ? `?${query}` : ''}`;
 }
+
+// ── El mapa del Panel ───────────────────────────────────────────────────────
+//
+// El Panel reordena la app en cuatro destinos (Ahora, Hoy, Notas, Carrera) y
+// páginas empujadas. Las pantallas viejas siguen existiendo dentro de su
+// destino hasta que se rehagan, pero su dirección cambió: un bookmark o un
+// enlace de una pantalla vieja no puede caer en el inicio ni en un 404.
+//
+// Devuelve la dirección nueva, o null si `pathname` no es una dirección vieja.
+// Es pura por la misma razón que legacyPlanTarget: se prueba sin montar router.
+
+const FIXED: Record<string, string> = {
+  '/horario': '/hoy/semana',
+  '/aula': '/hoy/aula',
+  '/aula/escondidas': '/hoy/aula/escondidas',
+  '/academico': '/notas/historial',
+  '/trayectoria': '/carrera',
+  '/ciclo': '/inscripcion/ciclo',
+  '/holds': '/tramites',
+};
+
+export function legacyRouteTarget(pathname: string, search: string | URLSearchParams = ''): string | null {
+  // "/aula/" y "/aula" son la misma dirección.
+  const path = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+
+  let target: string | undefined = FIXED[path];
+  if (!target) {
+    // El contenido de una materia del aula cuelga de esa materia en Notas.
+    // "escondidas" ya se resolvió arriba, así que acá cualquier segmento es un id.
+    const course = path.match(/^\/aula\/([^/]+)$/);
+    if (course) target = `/notas/${course[1]}/aula`;
+  }
+  if (!target) return null;
+
+  const params = typeof search === 'string' ? new URLSearchParams(search) : search;
+  const query = params.toString();
+  return query ? `${target}?${query}` : target;
+}

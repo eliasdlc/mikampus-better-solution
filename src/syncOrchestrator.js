@@ -1,4 +1,4 @@
-import { db, lastSync } from './db.js';
+import { db, lastSync, logSync } from './db.js';
 import { readMeta, writeMeta } from './appMeta.js';
 import { hasLiveCredentials, withPage } from './session.js';
 import { readTerms, reconcileTerms, planningTerm } from './terms.js';
@@ -7,6 +7,8 @@ import { syncSchedule, latestScheduledTerm } from './peoplesoft/mySchedule.js';
 import { fetchGrades, saveGrades, diffPublishedGrades, readGrades } from './peoplesoft/grades.js';
 import { fetchAdvisement, saveRequirementTree, earliestGradeTerm } from './peoplesoft/advisement.js';
 import { fetchHolds, saveHolds } from './peoplesoft/holds.js';
+import { fetchAccount, saveAccount } from './peoplesoft/account.js';
+import { fetchEvaluations, saveEvaluations } from './peoplesoft/evaluations.js';
 import { syncEnrollmentWindows } from './peoplesoft/enrollmentWindows.js';
 import { syncAcademicCalendar } from './academicCalendar.js';
 import { hasPvaCredential } from './moodle/session.js';
@@ -19,6 +21,8 @@ import { syncForums, syncNotifications } from './moodle/forums.js';
 import { syncFiles, filesUsage } from './moodle/files.js';
 import { deliverAlerts, alertPrefs } from './moodle/alerts.js';
 import { recordHeartbeat } from './runtime.js';
+import { checkSourceHealth } from './sourceHealth.js';
+import { pausedSources } from './readingPrefs.js';
 import * as scheduler from './scheduler.js';
 
 // El orquestador de sincronización (P1). Antes cada pantalla decidía por su
@@ -402,6 +406,34 @@ export const SOURCES = [
       return { detail: parsed.holds.length ? `${parsed.holds.length} hold(s) activos` : 'sin holds' };
     },
   },
+  {
+    key: 'account',
+    label: 'Cuenta',
+    dependsOn: [],
+    ttlMs: 12 * HOUR,
+    needsPortal: true,
+    invalidates: ['account', 'dashboard'],
+    async run({ userId }) {
+      const account = await withPage(userId, (page) => fetchAccount(page, { userId }));
+      saveAccount(userId, account);
+      // Counts only: no amount reaches the sync detail.
+      return { detail: `${account.charges.length} cargo(s) pendiente(s), ${account.payments.length} pago(s)` };
+    },
+  },
+  {
+    key: 'evaluations',
+    label: 'Evaluación profesoral',
+    dependsOn: [],
+    ttlMs: 12 * HOUR,
+    needsPortal: true,
+    invalidates: ['evaluations', 'dashboard'],
+    async run({ userId }) {
+      const parsed = await withPage(userId, (page) => fetchEvaluations(page, { userId }));
+      saveEvaluations(userId, parsed.evaluations);
+      const pending = parsed.evaluations.filter((evaluation) => evaluation.state === 'pending').length;
+      return { detail: `${pending} evaluación(es) pendiente(s)` };
+    },
+  },
 ];
 
 const BY_KEY = new Map(SOURCES.map((source) => [source.key, source]));
@@ -429,7 +461,7 @@ function enrollmentTerm() {
 }
 
 // El carrito importa cuando hay inscripción en juego: ya hay materias adentro,
-// hay una ventana que no cerró, o hay un watcher/disparo esperando algo.
+// hay una ventana que no cerró, o hay un watcher vigilando un cupo.
 function cartIsRelevant() {
   const hasRows = db.prepare('SELECT 1 FROM cart_rows LIMIT 1').get();
   if (hasRows) return true;
@@ -437,9 +469,7 @@ function cartIsRelevant() {
     .prepare("SELECT 1 FROM enrollment_windows WHERE ends_at >= date('now', '-1 day') LIMIT 1")
     .get();
   if (openWindow) return true;
-  const watching = db.prepare("SELECT 1 FROM watchers WHERE status = 'running' LIMIT 1").get();
-  if (watching) return true;
-  return Boolean(db.prepare('SELECT 1 FROM schedules LIMIT 1').get());
+  return Boolean(db.prepare("SELECT 1 FROM watchers WHERE status = 'running' LIMIT 1").get());
 }
 
 // ── Orden por dependencias ──────────────────────────────────────────────────
@@ -668,7 +698,7 @@ export function setSessionProbe(fn) {
 export function portalHold(userId) {
   const critical = scheduler.portalPriorityHold(userId);
   if (critical) return critical;
-  if (!sessionProbe(userId)) return 'sin sesión activa: iniciá sesión para volver a consultar el portal';
+  if (!sessionProbe(userId)) return 'sin sesión activa: inicia sesión para volver a consultar el portal';
   return null;
 }
 
@@ -686,8 +716,18 @@ export function setPvaProbe(fn) {
 }
 
 export function pvaHold(userId) {
-  if (!pvaProbe(userId)) return 'la PVA no está vinculada: agregá su contraseña para consultar el aula';
+  if (!pvaProbe(userId)) return 'la PVA no está vinculada: agrega su contraseña para consultar el aula';
   return null;
+}
+
+// Most scrapers log only their successes, and some log their own failure before
+// throwing. Every failed run has to leave exactly one row, because the health
+// check counts failures in a row from sync_log.
+function logFailure(userId, source, error, lastLogId) {
+  const logged = db
+    .prepare("SELECT 1 FROM sync_log WHERE id > ? AND kind = ? AND status = 'error' LIMIT 1")
+    .get(lastLogId, source.key);
+  if (!logged) logSync({ userId: source.shared ? null : userId, kind: source.key, status: 'error', detail: error.message });
 }
 
 // ── La corrida ──────────────────────────────────────────────────────────────
@@ -722,10 +762,21 @@ async function executeSync(userId, { force, keys, emit }) {
   const hold = portalHold(userId);
   const pvaPaused = pvaHold(userId);
   const failed = new Set();
+  const turnedOff = pausedSources(SOURCES);
 
   for (const source of orderedSources(keys)) {
     const { syncedAt, expired } = freshness(userId, source, now);
     const base = { key: source.key, label: source.label, syncedAt };
+
+    // The student turned this group off in Ajustes: never read, `force` and a
+    // request by name included. Skipped keeps the last success and the last
+    // error as they were, so what was read stays and nothing reads as failing.
+    const off = turnedOff.get(source.key);
+    if (off) {
+      writeRow(userId, source.key, { status: 'skipped', touchRun: false });
+      results.push({ ...base, status: 'skipped', off: off.group, reason: `apagaste ${off.label} en Ajustes` });
+      continue;
+    }
 
     // Una dependencia que falló invalida a quien depende de ella: refrescar el
     // avance contra unas notas que no se pudieron traer produce un número que
@@ -771,6 +822,7 @@ async function executeSync(userId, { force, keys, emit }) {
     }
 
     emit({ type: 'log', userId, message: `Actualizando ${source.label.toLowerCase()}…` });
+    const lastLogId = db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM sync_log').get().id;
     try {
       const runner = runnerOverrides.get(source.key) ?? source.run;
       const outcome = await runner({
@@ -792,6 +844,7 @@ async function executeSync(userId, { force, keys, emit }) {
     } catch (err) {
       failed.add(source.key);
       writeRow(userId, source.key, { status: 'error', error: err.message });
+      logFailure(userId, source, err, lastLogId);
       results.push({ ...base, status: 'error', error: err.message });
       emit({ type: 'log', userId, message: `No se pudo actualizar ${source.label.toLowerCase()}: ${err.message}` });
       emit({ type: 'sync-source', userId, key: source.key, status: 'error' });
@@ -830,14 +883,42 @@ export async function syncTick(userId, { now = Date.now(), emit = scheduler.emit
   }
 
   const state = syncState(userId, { now });
+  // Sources that do not apply are not due, so runSync never sees them. Without
+  // this, a cart that broke in enrollment season would count as failing in March.
+  // A source turned off in Ajustes is the same case: it is never due, and with
+  // its last status left as it was the student would hear it stopped updating.
+  const turnedOff = pausedSources(SOURCES);
+  for (const source of state.sources) {
+    if ((!source.relevant || turnedOff.has(source.key)) && source.lastStatus !== 'skipped') {
+      writeRow(userId, source.key, { status: 'skipped', touchRun: false });
+    }
+  }
   // `cooling` deja fuera lo que acaba de fallar. Un refresco pedido a mano no
   // pasa por acá: llama a runSync con sus keys y sale al portal igual.
-  const due = state.sources.filter((source) => source.expired && source.relevant && !source.cooling);
-  if (!due.length) return { ran: false, resumed, gapMs };
+  // A source whose dependency is cooling waits with it: asking for it would drag
+  // the dependency back to the platform on every tick, a login a minute included.
+  const cooling = new Set(state.sources.filter((source) => source.cooling).map((source) => source.key));
+  const waits = (key) => cooling.has(key) || BY_KEY.get(key).dependsOn.some(waits);
+  const due = state.sources.filter(
+    (source) => source.expired && source.relevant && !waits(source.key) && !turnedOff.has(source.key)
+  );
+  if (!due.length) {
+    notifyHealth(userId, { now, emit });
+    return { ran: false, resumed, gapMs };
+  }
   // Reanudar no dispara el replay de los ticks perdidos: es la misma pasada
   // normal, que ya colapsa todo lo vencido en una sola corrida por fuente.
   const results = await runSync(userId, { keys: due.map((source) => source.key), emit });
+  notifyHealth(userId, { now, emit });
   return { ran: true, resumed, gapMs, results };
+}
+
+// Runs after the pass, so a source that just recovered is not reported. The
+// minutes before an enrollment pause everything on purpose and belong to that
+// notice alone; the next tick checks again.
+function notifyHealth(userId, { now, emit }) {
+  if (scheduler.portalPriorityHold(userId, now)) return;
+  checkSourceHealth(userId, { now, emit });
 }
 
 export function startSyncLoop(userId, { emit = scheduler.emitEvent } = {}) {

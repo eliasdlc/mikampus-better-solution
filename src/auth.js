@@ -3,13 +3,14 @@ import { db, deleteAllUserData } from './db.js';
 import { LOCAL_USER_ID, adoptLocalUsername, getUser, touchLastLogin } from './users.js';
 import { verifyPortalCredentials, adoptSession, resetSession } from './session.js';
 import {
-  readCredential,
+  hasCredential,
   writeCredential,
   deleteCredential,
   pvaAutolinkRejected,
   markPvaAutolinkRejected,
   clearPvaAutolinkRejected,
 } from './credentialStore.js';
+import { forgetTeamsSession } from './teams/session.js';
 import { linkPvaCredential, forgetPvaSession, hasPvaCredential } from './moodle/session.js';
 
 // El login de mikampus ES el login del portal: no hay cuenta paralela. El
@@ -135,7 +136,7 @@ export async function loginWithPortal({ username, password, pvaPassword }) {
   if (!user || !password) throw Object.assign(new Error('Faltan usuario o contraseña'), { status: 400 });
   if (loginBlocked(user)) {
     throw Object.assign(
-      new Error('Demasiados intentos fallidos: esperá 15 minutos antes de reintentar'),
+      new Error('Demasiados intentos fallidos: espera 15 minutos antes de reintentar'),
       { status: 429 }
     );
   }
@@ -191,7 +192,16 @@ export async function linkPvaOnLogin({ username, portalPassword, pvaPassword = n
   if (hasPvaCredential()) return { linked: true, reason: null, mode: 'guardada' };
 
   const fingerprint = passwordFingerprint(username, portalPassword);
-  if (pvaAutolinkRejected() === fingerprint) {
+  let rejected;
+  try {
+    rejected = pvaAutolinkRejected();
+  } catch (err) {
+    // Sin poder leer la marca no se sabe si esta contraseña ya fue rechazada:
+    // no se gasta un intento contra una cuenta que se bloquea.
+    if (err?.keychainUnreadable) return { linked: false, reason: 'sin-respuesta', mode: 'misma' };
+    throw err;
+  }
+  if (rejected === fingerprint) {
     return { linked: false, reason: 'misma-clave-rechazada', mode: 'misma' };
   }
   try {
@@ -222,8 +232,9 @@ function adoptIdentity(username) {
     revokeAllSessions(LOCAL_USER_ID);
     deleteAllUserData(LOCAL_USER_ID);
     // La contraseña y el token de la PVA son de la persona anterior: irse de la
-    // cuenta también es irse de la PVA.
+    // cuenta también es irse de la PVA y de Teams.
     forgetPvaSession();
+    forgetTeamsSession();
     db.prepare('INSERT OR IGNORE INTO users (id) VALUES (?)').run(LOCAL_USER_ID);
   }
   adoptLocalUsername(username);
@@ -231,12 +242,14 @@ function adoptIdentity(username) {
 
 // Cerrar sesión vacía el archivo de credencial: sin eso, la próxima apertura
 // volvería a entrar sola. Se van las dos fuentes, y con la PVA se va su token,
-// que es lo único de mikampus que sigue valiendo aunque nadie lo use.
+// que sigue valiendo aunque nadie lo use. La sesión de Teams son cookies de la
+// misma persona, así que se va también.
 export async function logout(token) {
   const session = sessionFor(token);
   revokeSession(token);
   deleteCredential();
   forgetPvaSession();
+  forgetTeamsSession();
   if (session) await resetSession(session.userId);
 }
 
@@ -312,11 +325,13 @@ export function localRequestGuard(req, res, next) {
 export function authMiddleware(req, res, next) {
   if (PUBLIC_API.has(req.path)) return next();
 
-  if (!readCredential()) return res.status(401).json({ error: 'No hay credencial guardada: iniciá sesión' });
+  // Presencia, sin leer el llavero: un llavero bloqueado no saca a nadie, y el
+  // middleware no lanza un proceso por request.
+  if (!hasCredential()) return res.status(401).json({ error: 'No hay credencial guardada: inicia sesión' });
 
   const token = cookieValue(req.headers.cookie, SESSION_COOKIE);
   const session = sessionFor(token);
-  if (!session) return res.status(401).json({ error: 'Sesión inválida o vencida: iniciá sesión' });
+  if (!session) return res.status(401).json({ error: 'Sesión inválida o vencida: inicia sesión' });
 
   if (!SAFE_METHODS.has(req.method) && req.headers[CSRF_HEADER] !== session.csrfToken) {
     return res.status(403).json({ error: 'Falta o no coincide el token CSRF' });

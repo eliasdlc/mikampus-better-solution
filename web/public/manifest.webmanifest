@@ -1,12 +1,12 @@
 {
   "name": "mikampus",
   "short_name": "mikampus",
-  "description": "Tu centro de comando académico: horario, planes, carrito e inscripción de la PUCMM, sin micampus.",
+  "description": "Tu semestre en un solo lugar: qué toca ahora, tus notas, tu carrera y tu inscripción en la PUCMM.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#16181d",
-  "theme_color": "#16181d",
+  "background_color": "#ecebe7",
+  "theme_color": "#ecebe7",
   "lang": "es-DO",
   "icons": [
     { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
@@ -14,8 +14,8 @@
     { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "shortcuts": [
-    { "name": "Mi horario", "url": "/horario" },
-    { "name": "Buscar materias", "url": "/buscar" },
+    { "name": "Hoy", "url": "/hoy" },
+    { "name": "Notas", "url": "/notas" },
     { "name": "Inscripción", "url": "/inscripcion" }
   ]
 }

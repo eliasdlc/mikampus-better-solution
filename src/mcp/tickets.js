@@ -39,7 +39,7 @@ const TICKET_TTL_MS = 3 * 60_000;
 const MAX_ATTEMPTS = 3;
 
 const ENABLE_PUSH =
-  'Abrí mikampus en el teléfono, entrá a Ajustes > Notificaciones y activá las notificaciones en ese dispositivo.';
+  'Abre mikampus en el teléfono, entra a Ajustes, Avisos, y activa las notificaciones en ese dispositivo.';
 
 // Un canal de confirmación caído no puede degradar a "confirmado": cuando no hay
 // dónde entregar el código, la acción no se propone. Esta clase existe para que
@@ -129,7 +129,11 @@ export function describe(payload) {
     case 'pva_submit_for_grading':
       return {
         summary: `Entregar "${payload.assignmentName}" en firme para que la califiquen.`,
-        effects: ['Cierra la entrega en la PVA', 'No se puede deshacer sin que el profesor la reabra'],
+        effects: [
+          'Cierra la entrega en la PVA',
+          'No se puede deshacer sin que el profesor la reabra',
+          'Si la tarea exige la declaración de autoría, no se envía: eso lo aceptas tú',
+        ],
         reversible: false,
       };
     case 'pva_forum_reply':

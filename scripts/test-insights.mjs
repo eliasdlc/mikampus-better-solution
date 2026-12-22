@@ -98,25 +98,25 @@ assert.equal(
 
 // ── Repetidas y retiradas ────────────────────────────────────────────────────
 const historial = [
-  course('IIS-223', 'IIS', 'Abril de 2025', 'F', 3),
-  course('IIS-223', 'IIS', 'Enero de 2026', 'D', 3),
+  course('ADM-101', 'ADM', 'Abril de 2052', 'F', 3),
+  course('ADM-101', 'ADM', 'Enero de 2053', 'D', 3),
   // Mismo año, orden alfabético ≠ cronológico: Enero (01) va antes que Abril (04).
-  course('MAT-229', 'MAT', 'Abril de 2025', 'F', 4),
-  course('MAT-229', 'MAT', 'Enero de 2025', 'R', 4),
-  course('FIS-139', 'FIS', 'Septiembre de 2025', 'R', 3),
-  course('ICC-303', 'ICC', 'Enero de 2026', 'A', 4),
+  course('QUI-101', 'QUI', 'Abril de 2052', 'F', 4),
+  course('QUI-101', 'QUI', 'Enero de 2052', 'R', 4),
+  course('FIL-201', 'FIL', 'Septiembre de 2052', 'R', 3),
+  course('ICC-303', 'ICC', 'Enero de 2053', 'A', 4),
 ];
 const rep = repeatedCourses(historial);
-assert.equal(rep.courses.length, 2, 'IIS-223 y MAT-229 tienen dos intentos');
-const iis = rep.courses.find((c) => c.code === 'IIS-223');
-assert.deepEqual(iis.attempts.map((x) => x.grade), ['F', 'D'], 'IIS-223: F (2025) antes que D (2026)');
-const mat = rep.courses.find((c) => c.code === 'MAT-229');
-assert.deepEqual(mat.attempts.map((x) => x.grade), ['R', 'F'], 'MAT-229: Enero antes que Abril del mismo año');
+assert.equal(rep.courses.length, 2, 'ADM-101 y QUI-101 tienen dos intentos');
+const adm = rep.courses.find((c) => c.code === 'ADM-101');
+assert.deepEqual(adm.attempts.map((x) => x.grade), ['F', 'D'], 'ADM-101: F (2052) antes que D (2053)');
+const qui = rep.courses.find((c) => c.code === 'QUI-101');
+assert.deepEqual(qui.attempts.map((x) => x.grade), ['R', 'F'], 'QUI-101: Enero antes que Abril del mismo año');
 assert.equal(repeatedCourses([course('ICC-303', 'ICC', 'x', 'A', 4)]), null, 'sin repetidas no hay señal');
 
 const wd = withdrawnCourses(historial);
 assert.equal(wd.count, 2);
-assert.deepEqual(wd.codes.sort(), ['FIS-139', 'MAT-229']);
+assert.deepEqual(wd.codes.sort(), ['FIL-201', 'QUI-101']);
 assert.equal(withdrawnCourses([course('ICC-303', 'ICC', 'x', 'A', 4)]), null, 'sin retiradas no hay señal');
 
 // ── El agregador solo devuelve lo que pasó su umbral ─────────────────────────
@@ -142,9 +142,9 @@ console.log('✓ señales: tendencia/área/carga/repetidas/retiradas, cada una r
     term('d', '2026-01', 2.9, 15), // el último ciclo cae casi un punto
   ];
   const cursos = [
-    { code: 'IIS-223', subject: 'IIS', term: 'Enero de 2025', grade: 'F', units: 3, status: 'taken' },
-    { code: 'IIS-223', subject: 'IIS', term: 'Abril de 2025', grade: 'D', units: 3, status: 'taken' },
-    { code: 'MAT-119', subject: 'MAT', term: 'Enero de 2025', grade: 'R', units: 4, status: 'taken' },
+    { code: 'ADM-101', subject: 'ADM', term: 'Enero de 2025', grade: 'F', units: 3, status: 'taken' },
+    { code: 'ADM-101', subject: 'ADM', term: 'Abril de 2025', grade: 'D', units: 3, status: 'taken' },
+    { code: 'QUI-101', subject: 'QUI', term: 'Enero de 2025', grade: 'R', units: 4, status: 'taken' },
     { code: 'ICC-201', subject: 'ICC', term: 'Abril de 2025', grade: 'A', units: 4, status: 'taken' },
     { code: 'ICC-311', subject: 'ICC', term: 'Septiembre de 2025', grade: 'A', units: 4, status: 'taken' },
   ];

@@ -40,6 +40,17 @@ export function dataPaths(env = process.env) {
   };
 }
 
+/** A git worktree marks itself with a `.git` file; the main checkout has a folder and a release has neither. */
+export function isLinkedWorktree(root = resourceRoot) {
+  return fs.statSync(path.join(root, '.git'), { throwIfNoEntry: false })?.isFile() ?? false;
+}
+
+/** Whether a path is the student's own database, however the process got to it. */
+export function isDefaultDatabase(file, env = process.env) {
+  const withoutOverride = { ...env, MIKAMPUS_DATA_DIR: undefined };
+  return path.resolve(file) === path.join(defaultDataDir(process.platform, withoutOverride), 'mikampus.db');
+}
+
 export function configureRuntimePaths(env = process.env) {
   const paths = dataPaths(env);
   env.MIKAMPUS_DATA_DIR ??= paths.dataDir;

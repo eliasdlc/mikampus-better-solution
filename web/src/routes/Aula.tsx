@@ -95,8 +95,8 @@ export function Aula() {
           <p className="mt-2 text-sm">La PVA no está vinculada todavía.</p>
           <p className="text-muted mx-auto mt-1 max-w-md text-sm">
             {data.pvaReason === 'misma-clave-rechazada'
-              ? 'La PVA rechazó la contraseña con la que entrás al portal, así que la suya es distinta. No se reintenta sola para no acercar un bloqueo por intentos: poné la de la PVA en el archivo de credencial, o cambiala allá para que sean la misma y cerrá sesión para que mikampus vuelva a probar.'
-              : 'La próxima vez que inicies sesión, mikampus la vincula con la misma contraseña del portal. Si la PVA la rechaza, te lo dice acá.'}
+              ? 'La PVA rechazó la contraseña con la que entras al portal, así que la suya es distinta. No se reintenta sola para no acercar un bloqueo por intentos: pon la de la PVA en el archivo de credencial, o cámbiala allá para que sean la misma y cierra sesión para que mikampus vuelva a probar.'
+              : 'La próxima vez que inicies sesión, mikampus la vincula con la misma contraseña del portal. Si la PVA la rechaza, te lo dice aquí.'}
           </p>
         </div>
       ) : (
@@ -199,7 +199,7 @@ export function Aula() {
 
           {materia == null && data.courses.length > 0 && (
             <p className="text-muted text-xs">
-              Tocá una materia para filtrar, y su nombre para abrirla entera.
+              Toca una materia para filtrar, y su nombre para abrirla entera.
             </p>
           )}
         </>

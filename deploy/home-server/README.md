@@ -9,16 +9,16 @@ Acceso recomendado desde otra máquina:
 ssh -L 4173:127.0.0.1:4173 usuario@home-server
 ```
 
-Luego abrí `http://127.0.0.1:4173`. No expongas el puerto con port forwarding.
+Luego abre `http://127.0.0.1:4173`. No expongas el puerto con port forwarding.
 Para LAN se requiere un reverse proxy HTTPS y la capa de pairing/admin todavía
 no está distribuida; por eso este modo la rechaza por diseño.
 
 ## Compose
 
-1. Creá `agent-token.txt` con un valor aleatorio y permisos `0600`.
-2. Ajustá la imagen de release en `compose.yaml`.
-3. Ejecutá `docker compose up -d`.
-4. Respaldá con `docker compose exec mikampus mikampus backup`; restaurar exige
+1. Crea `agent-token.txt` con un valor aleatorio y permisos `0600`.
+2. Ajusta la imagen de release en `compose.yaml`.
+3. Ejecuta `docker compose up -d`.
+4. Respalda con `docker compose exec mikampus mikampus backup`; restaurar exige
    detener el agente primero para no copiar una DB activa.
 
 El volumen `mikampus-data` es el dato durable. Para RC1, la única plataforma
@@ -32,7 +32,7 @@ Un servidor doméstico no tiene escritorio, así que **no hay notificación
 nativa**. El transporte base es el feed local que la UI muestra; nada de eso
 abandona la máquina.
 
-Si querés que un aviso llegue a tu teléfono, hay que encender un adaptador
+Si quieres que un aviso llegue a tu teléfono, hay que encender un adaptador
 externo en *Ajustes → Avisos hacia afuera*. Cada uno se agrega **apagado** y
 muestra antes de encenderse a dónde va, de qué servicio depende y el payload
 exacto que envía:
@@ -43,8 +43,8 @@ exacto que envía:
 | Webhook | La URL que indiques | El mismo objeto en JSON |
 
 El payload nunca incluye tu credencial, tus notas ni el `class_nbr` real, y el
-enlace apunta a `127.0.0.1`: fuera de tu red no abre nada. Si usás `ntfy.sh`, el
-mensaje pasa por un tercero — eso es tráfico externo declarado y es tu decisión.
+enlace apunta a `127.0.0.1`: fuera de tu red no abre nada. Si usas `ntfy.sh`, el
+mensaje pasa por un tercero: eso es tráfico externo declarado y es tu decisión.
 
 ## Copias, updates y salida
 
@@ -55,7 +55,7 @@ mensaje pasa por un tercero — eso es tráfico externo declarado y es tu decisi
   sobrescribir, y exige el agente detenido.
 - Un cambio de esquema saca una copia `pre-upgrade-*` antes de migrar. Si la
   migración falla, el mensaje dice qué archivo restaurar.
-- `mikampus update` consulta versiones solo cuando vos lo pedís. No hay chequeo
+- `mikampus update` consulta versiones solo cuando tú lo pides. No hay chequeo
   automático.
-- `mikampus erase-data` muestra primero todo lo que borraría; agregá `--yes`
+- `mikampus erase-data` muestra primero todo lo que borraría; agrega `--yes`
   para confirmar y `--keep-backups` para conservar las copias.

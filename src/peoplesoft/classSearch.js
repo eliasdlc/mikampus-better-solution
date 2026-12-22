@@ -76,7 +76,7 @@ export async function searchClasses(page, { term, career, courseNumber }) {
 
   const exceedsLimit = await frame.locator('text=exceed the maximum limit').count();
   if (exceedsLimit > 0) {
-    throw new Error('Demasiados resultados — especificá un código de materia más exacto.');
+    throw new Error('Demasiados resultados — especifica un código de materia más exacto.');
   }
 
   return frame.evaluate(() => {

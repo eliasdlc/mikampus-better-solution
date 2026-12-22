@@ -1,6 +1,6 @@
 // La sesión de Teams. Sin red y sin navegador.
 //
-// Lo que se prueba es lo único que se puede probar sin la cuenta de Elias, y es
+// Lo que se prueba es lo único que se puede probar sin una cuenta real, y es
 // justo donde esto puede hacer daño: que el estado se guarde con permisos de
 // solo él, que un proceso automático nunca abra una ventana por su cuenta, y
 // que "hay fichero" no se confunda con "hay sesión".
@@ -36,7 +36,7 @@ try {
   // ── Un proceso automático nunca abre una ventana ──
   //
   // Es la regla dura: un cron que abre un navegador en mitad de una clase le
-  // toma la pantalla a Elias, que es lo que este proyecto no hace nunca.
+  // toma la pantalla al estudiante, que es lo que este proyecto no hace nunca.
   const err = await withTeamsPage(() => assert.fail('no debería llegar acá')).catch((e) => e);
   assert.equal(err.needsTeamsLogin, true);
   assert.match(err.message, /teams-login/);

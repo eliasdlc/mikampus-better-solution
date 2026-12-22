@@ -1,6 +1,6 @@
 import type { RequirementGroup } from './schemas.ts';
 import type { PensumPlan } from './pensumRules.ts';
-import { coreqClosure, equivalents, evaluate, unlockCount, type CourseStanding } from './eligibility.ts';
+import { coreqClosure, equivalents, evaluate, unlockChain, unlockCount, type CourseStanding } from './eligibility.ts';
 import { cycleOrdinal } from './trajectory.ts';
 import { termSortKey } from './gpa.ts';
 
@@ -36,6 +36,9 @@ import { termSortKey } from './gpa.ts';
 /** Los tres ciclos del calendario de PUCMM, por su índice dentro del año. */
 const CYCLE_NAMES = ['Enero', 'Abril', 'Septiembre'];
 
+/** What approving a course opens, by title: what asks for it directly and what follows behind. */
+export type DegreePathOpens = { direct: string[]; chain: string[] };
+
 export type DegreePathCourse = {
   code: string;
   title: string;
@@ -45,6 +48,8 @@ export type DegreePathCourse = {
   blockLabel: string;
   /** Cuántas materias del plan destraba aprobarla. */
   unlocks: number;
+  /** Cuáles, con nombre; vacío si el plan no trae prerrequisitos. */
+  opens: DegreePathOpens;
   /** Ciclos que quedan por delante contándola a ella: su cadena más larga. */
   chainLength: number;
   /** Sin holgura: atrasarla un ciclo atrasa la graduación un ciclo. */
@@ -77,7 +82,11 @@ export type DegreePathBottleneck = {
   chainLength: number;
   /** En qué ciclo de la ruta cae. */
   termIndex: number;
+  opens: DegreePathOpens;
 };
+
+/** Una materia que se cursa hoy: la ruta la da por aprobada, y por eso abre lo que sigue. */
+export type DegreePathInProgress = { code: string; title: string; credits: number | null; opens: DegreePathOpens };
 
 /** Qué restricción fija la duración: la cadena de prerrequisitos o la carga. */
 export type DegreePathBinding = 'prerrequisitos' | 'carga' | 'ambas' | 'ninguna';
@@ -102,6 +111,7 @@ export type DegreePath = {
   criticalPath: Array<{ code: string; title: string }>;
   /** Las materias que más cosas destraban, primero las de la ruta crítica. */
   bottlenecks: DegreePathBottleneck[];
+  inProgress: DegreePathInProgress[];
   /** Lo que no se pudo colocar en ningún ciclo, con su motivo. */
   unscheduled: DegreePathBlocker[];
   caveats: string[];
@@ -312,6 +322,17 @@ export function termLabelAfter(label: string | null, cycles: number): string | n
   return `${CYCLE_NAMES[index]} de ${year}`;
 }
 
+/**
+ * The term the path can start in: the asked one, unless the student already
+ * has courses running in it or later; then, the one after the last of those.
+ */
+export function firstFreeTerm(startTerm: string | null, runningTerms: readonly (string | null | undefined)[]): string | null {
+  const start = cycleOrdinal(termSortKey(startTerm ?? ''));
+  if (start === null) return startTerm;
+  const last = Math.max(...runningTerms.map((label) => cycleOrdinal(termSortKey(label ?? '')) ?? -Infinity), -Infinity);
+  return last >= start ? termLabelAfter(startTerm, last - start + 1) : startTerm;
+}
+
 // ── El planificador ──────────────────────────────────────────────────────────
 
 export type DegreePathInput = {
@@ -348,6 +369,7 @@ export function buildDegreePath({
     loadFloor: 0,
     criticalPath: [],
     bottlenecks: [],
+    inProgress: [],
     unscheduled: [],
     caveats,
   });
@@ -356,7 +378,7 @@ export function buildDegreePath({
     return empty('La carga máxima por ciclo tiene que ser mayor que cero.');
   }
   if (!requirements) {
-    return empty('Sincronizá tu informe de avance para poder trazar la ruta.');
+    return empty('Sincroniza tu informe de avance para poder trazar la ruta.');
   }
 
   const caveats: string[] = [];
@@ -383,15 +405,15 @@ export function buildDegreePath({
 
   if (standing.inProgress.size > 0) {
     caveats.push(
-      `La ruta da por aprobado lo que cursás ahora (${[...standing.inProgress].sort().join(', ')}). Si reprobás alguna, se corre.`
+      `La ruta da por aprobado lo que cursas ahora (${[...standing.inProgress].sort().join(', ')}). Si repruebas alguna, se corre.`
     );
   }
   caveats.push(
-    'Asume que cada materia se oferta todos los ciclos y que aprobás todo a la primera. Es el piso, no una promesa.'
+    'Asume que cada materia se oferta todos los ciclos y que apruebas todo a la primera. Es el piso, no una promesa.'
   );
   if (pending.some((course) => course.kind === 'electiva')) {
     caveats.push(
-      'Las electivas entran como cupos sin materia elegida: ocupan créditos pero no encadenan prerrequisitos, porque cuál tomar lo decidís vos.'
+      'Las electivas entran como cupos sin materia elegida: ocupan créditos pero no encadenan prerrequisitos, porque cuál tomar lo decides tú.'
     );
   }
 
@@ -399,6 +421,29 @@ export function buildDegreePath({
   const titles = new Map(pending.map((course) => [course.code, course.title]));
   const obligatorias = pending.filter((course) => course.kind === 'obligatoria').map((course) => course.code);
   const lengths = chainLengths(obligatorias, plan);
+
+  // What each course opens is read against what is still not approved: the
+  // pending obligatory courses and the ones in progress now.
+  const inProgressItems = new Map<string, { title: string | null; units: number | null }>();
+  for (const group of [requirements, ...descendants(requirements)]) {
+    for (const entry of group.items) {
+      if (entry.status === 'in_progress' && !inProgressItems.has(entry.code)) {
+        inProgressItems.set(entry.code, { title: entry.title, units: entry.units });
+      }
+    }
+  }
+  const relevant = new Set([...obligatorias, ...standing.inProgress]);
+  const titleOf = (code: string) => titles.get(code) ?? inProgressItems.get(code)?.title ?? plan?.courses?.[code]?.title ?? code;
+  const opensOf = (code: string): DegreePathOpens => {
+    const { direct, chain } = unlockChain(plan, code, relevant);
+    return { direct: direct.map(titleOf), chain: chain.map(titleOf) };
+  };
+  const inProgressList: DegreePathInProgress[] = [...standing.inProgress].sort().map((code) => ({
+    code,
+    title: titleOf(code),
+    credits: inProgressItems.get(code)?.units ?? plan?.courses?.[code]?.units ?? null,
+    opens: opensOf(code),
+  }));
 
   const creditsRemaining = Math.round(pending.reduce((sum, course) => sum + course.credits, 0) * 10) / 10;
   const chainFloor = Math.max(0, ...lengths.values());
@@ -489,6 +534,7 @@ export function buildDegreePath({
           kind: member.kind,
           blockLabel: member.blockLabel,
           unlocks: member.kind === 'obligatoria' ? unlockCount(plan, member.code) : 0,
+          opens: member.kind === 'obligatoria' ? opensOf(member.code) : { direct: [], chain: [] },
           chainLength: lengths.get(member.code) ?? 1,
           critical: false, // se resuelve abajo, cuando se conoce el total
           requiredBy: member.code === bundle.lead.code ? null : bundle.lead.code,
@@ -569,6 +615,7 @@ export function buildDegreePath({
       unlocks: course.unlocks,
       chainLength: course.chainLength,
       termIndex,
+      opens: course.opens,
     }));
 
   // Cuál de las dos restricciones manda. Es la pregunta que vuelve accionable el
@@ -589,7 +636,7 @@ export function buildDegreePath({
     reason:
       termsRemaining > 0
         ? null
-        : 'No se pudo colocar ninguna materia: revisá que tu informe de avance y tu histórico estén sincronizados.',
+        : 'No se pudo colocar ninguna materia: revisa que tu informe de avance y tu histórico estén sincronizados.',
     maxCredits,
     terms,
     termsRemaining,
@@ -601,6 +648,7 @@ export function buildDegreePath({
     loadFloor,
     criticalPath: longestChain(lengths, plan, titles),
     bottlenecks,
+    inProgress: inProgressList,
     unscheduled,
     caveats,
   };

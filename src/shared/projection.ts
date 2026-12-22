@@ -19,7 +19,7 @@
 
 import { GRADE_POINTS, roundGpa, type GpaLike } from './gpa.ts';
 
-// El portal publica el índice con un decimal real ("2.800"): dos acumulados que
+// El portal publica el índice con un decimal real ("2.900"): dos acumulados que
 // difieren menos que eso son el mismo número visto con distinta precisión.
 export const OFFICIAL_PRECISION = 0.05;
 
@@ -65,7 +65,7 @@ export function reconcileGpa(official: OfficialTotals | null, reconstructed: Gpa
       precision: OFFICIAL_PRECISION,
       explanation:
         theirs === null
-          ? 'Todavía no leímos el acumulado que publica PeopleSoft. Actualizá tus notas para poder proyectar.'
+          ? 'Todavía no leímos el acumulado que publica PeopleSoft. Actualiza tus notas para poder proyectar.'
           : 'Todavía no hay materias calificadas suficientes para reconstruir tu acumulado.',
     };
   }

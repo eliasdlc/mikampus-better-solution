@@ -32,7 +32,7 @@ try {
         courseCode: 'ICC-321', subject: 'ICC', catalogNbr: '321', title: 'Estructuras de Datos',
         units: 4, status: 'enrolled', grading: null, grade: null,
         sections: [{
-          classNbr: '4567', section: '01', component: 'LEC', instructor: 'Ana Pérez',
+          classNbr: '4567', section: '01', component: 'LEC', instructor: 'Docente Prueba Uno',
           meetings: [{ days: ['Mo'], start: '08:00', end: '09:30', room: 'A-201' }],
           startDate: '2026-04-20', endDate: '2026-08-10',
         }],
@@ -75,7 +75,7 @@ try {
   assert.equal(reminders.runReminderTick(USER, { now: LUNES, emit: (e) => enVentana.push(e) }), 1);
   assert.match(enVentana[0].title, /Estructuras de Datos en 20 min/);
   assert.match(enVentana[0].body, /A-201/, 'el aula va primero: es lo que se necesita caminando');
-  assert.match(enVentana[0].body, /Ana Pérez/);
+  assert.match(enVentana[0].body, /Docente Prueba Uno/);
   assert.equal(enVentana[0].link, '/horario');
   assert.match(enVentana[0].key, /class-reminder:2026-05-04:4567/, 'la clave incluye el día para no repetir hoy');
 

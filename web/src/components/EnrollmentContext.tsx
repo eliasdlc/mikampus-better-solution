@@ -1,13 +1,11 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  cancelSchedule,
   fetchEnrollmentWindows,
   fetchHolds,
   fetchState,
   fetchTermPhase,
   runSync,
-  scheduleAt,
   setWatcher,
   setWatcherInterval,
   syncEnrollmentWindows,
@@ -15,18 +13,17 @@ import {
   type WatcherScope,
 } from '../lib/api.ts';
 import type { TermInfo } from '../../../src/shared/schemas.ts';
-import { Countdown } from './Countdown.tsx';
 import { WatcherLive } from './WatcherLive.tsx';
-import { Capacidad, capabilityOf } from './Capacidad.tsx';
+import { capabilityOf } from './Capacidad.tsx';
 import { ago } from '../lib/time.ts';
 
-// La columna contextual de Inscripción (P2 §5). Antes mezclaba tres cosas que
-// no son la misma: el rango que publica la universidad, la hora personal en que
-// TE toca inscribirte, y el disparo que mikampus va a ejecutar. Confundirlas es
-// caro — alguien que lee "27 de julio" y entiende "puedo inscribirme el 27 a
-// las 00:00" pierde el cupo a las 7am.
+// La columna contextual de Inscripción (P2 §5). Separa dos cosas que no son la
+// misma: el rango que publica la universidad y la hora personal en que TE toca
+// inscribirte. Confundirlas es caro: alguien que lee "27 de julio" y entiende
+// "puedo inscribirme el 27 a las 00:00" pierde el cupo a las 7am.
 //
-// Acá van separadas, cada una con su fuente, y ninguna se infiere de la otra.
+// Nothing enrolls by itself (DESIGN.md, Inscripción ronda 4): this column
+// informs and the student confirms the enrollment in the cart.
 
 // Cada cuánto sale el watcher a mirar. Los valores no son una escala bonita:
 // son los tres modos reales de usar esto. 30s es para la mañana de tu
@@ -45,7 +42,7 @@ const SCOPE_OPTIONS: { id: WatcherScope; title: string; detail: string }[] = [
   {
     id: 'seats',
     title: 'Solo cupos de mis secciones',
-    detail: 'Avisa cuando se libere un asiento en el NRC exacto que tenés en el carrito. Entrás sin cambiar tu horario.',
+    detail: 'Avisa cuando se libere un asiento en el NRC exacto que tienes en el carrito. Entras sin cambiar tu horario.',
   },
   {
     id: 'groups',
@@ -94,38 +91,27 @@ export function EnrollmentContext({
     enabled: Boolean(termId),
   });
   // La etapa del ciclo, que es quien decide si estas tarjetas tienen algo que
-  // hacer hoy. Antes esta columna no la consultaba: el watcher y el disparo
-  // programado se dibujaban igual en plena docencia, con la inscripción cerrada
-  // hacía meses, ofreciendo botones que el portal iba a rechazar.
+  // hacer hoy: con la inscripción cerrada, el watcher no tiene nada que vigilar.
   const phase = useQuery({
     queryKey: ['term-phase', termId],
     queryFn: () => fetchTermPhase(termId),
     enabled: Boolean(termId),
   });
 
-  const [manualAt, setManualAt] = useState('');
-
   const refreshWindow = useMutation({
     mutationFn: () => syncEnrollmentWindows(termId),
     onSuccess: (fresh) => qc.setQueryData(['enrollment-windows', termId], fresh),
   });
   const validation = useMutation({ mutationFn: validateCart });
-  const unschedule = useMutation({
-    mutationFn: cancelSchedule,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['state'] }),
-  });
 
-  const programar = capabilityOf(phase.data, 'programar-inscripcion');
   const vigilar = capabilityOf(phase.data, 'vigilar-cupo');
 
   const enrollmentWindow = windows.data?.windows[0] ?? null;
-  const scheduledAt = state.data?.schedule?.atISO;
   const watcherOn = Boolean(state.data?.watcher);
   // Ya hay algo vigilándose, o vigilar todavía sirve para este ciclo. La
   // capacidad pasa a 'advertida' cuando la inscripción cerró, que es la señal
   // de que la tarjeta dejó de tener sentido en esta etapa.
   const mostrarWatcher = watcherOn || vigilar.state === 'habilitada';
-  const autoEnrollOn = state.data?.watcher?.autoEnroll ?? false;
   const activeScope = state.data?.watcher?.scope ?? 'both';
   const [pendingScope, setPendingScope] = useState<WatcherScope>('both');
   const scope: WatcherScope = watcherOn ? activeScope : pendingScope;
@@ -151,15 +137,6 @@ export function EnrollmentContext({
   // precisión de día NO autoriza a suponer una hora — ni medianoche ni ninguna.
   const portalAppointment = enrollmentWindow?.precision === 'datetime' ? enrollmentWindow.startsAt : null;
 
-  const schedule = useMutation({
-    mutationFn: () => {
-      const chosen = portalAppointment ?? manualAt;
-      if (!chosen) return Promise.reject(new Error('Escribí la hora que te comunicó tu escuela.'));
-      return scheduleAt({ atISO: new Date(chosen).toISOString() });
-    },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['state'] }),
-  });
-
   // El ritmo se puede cambiar con el watcher apagado y queda guardado: no es
   // parte de encenderlo, es una preferencia sobre cómo vigila cuando vigila.
   const interval = useMutation({
@@ -168,16 +145,7 @@ export function EnrollmentContext({
   });
 
   const watch = useMutation({
-    mutationFn: (input: { enabled: boolean; autoEnroll?: boolean; scope?: WatcherScope }) => {
-      // Encender la auto-inscripción es la única acción que puede modificar
-      // la matrícula sin la persona presente: se confirma una vez, al subir.
-      if (input.autoEnroll === true && !autoEnrollOn) {
-        if (!window.confirm('La auto-inscripción puede modificar tu matrícula sin que estés mirando. ¿Encenderla?')) {
-          return Promise.reject(new Error('No encendiste la auto-inscripción.'));
-        }
-      }
-      return setWatcher({ ...input, appointmentAt: scheduledAt ?? null });
-    },
+    mutationFn: (input: { enabled: boolean; scope?: WatcherScope }) => setWatcher(input),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['state'] }),
   });
 
@@ -185,14 +153,14 @@ export function EnrollmentContext({
   // secas: o falta el ciclo (y el selector está arriba), o falta el STRM (y hay
   // una acción concreta), o falta qué vigilar (y se dice cuál).
   const watcherBlocker = !term
-    ? { text: 'Elegí un ciclo en el selector de arriba para poder vigilar sus cupos.', action: null }
+    ? { text: 'Elige un ciclo en el selector de arriba para poder vigilar sus cupos.', action: null }
     : !term.code
       ? {
           text: `mikampus todavía no conoce el código interno de ${term.label ?? term.term}. Sin él, PeopleSoft no acepta la consulta de cupos.`,
           action: { label: 'Buscar ciclos en PeopleSoft', run: onResolveTerm },
         }
       : cartRows === 0
-        ? { text: 'Agregá al carrito la sección que querés vigilar: el watcher observa NRCs concretos, no materias en abstracto.', action: null }
+        ? { text: 'Agrega al carrito la sección que quieres vigilar: el watcher observa NRCs concretos, no materias en abstracto.', action: null }
         : null;
 
   const activeHolds = holds.data?.holds ?? [];
@@ -211,12 +179,12 @@ export function EnrollmentContext({
             </div>
             <p className="text-muted mt-0.5 text-xs">hasta el {longDate(enrollmentWindow.endsAt)}</p>
             <p className="text-muted mt-2 text-xs">
-              Es el rango que la universidad abre para todo el mundo. No es la hora en que te toca a vos.
+              Es el rango que la universidad abre para todo el mundo. No es la hora en que te toca a ti.
             </p>
           </div>
         ) : (
           <p className="text-muted text-xs">
-            {termId ? 'Todavía no leíste Enrollment Dates para este ciclo.' : 'Elegí un ciclo para leer su período.'}
+            {termId ? 'Todavía no leíste Enrollment Dates para este ciclo.' : 'Elige un ciclo para leer su período.'}
           </p>
         )}
         <div className="flex items-center justify-between">
@@ -238,67 +206,19 @@ export function EnrollmentContext({
       {/* ── 2. Tu hora personal ────────────────────────────────────────── */}
       <Card
         title="Tu hora de inscripción"
-        source={portalAppointment ? 'confirmada por PeopleSoft' : 'no publicada por el portal'}
+        source={portalAppointment ? 'confirmada por PeopleSoft' : enrollmentWindow ? 'no publicada por el portal' : 'sin leer'}
       >
-        {scheduledAt ? (
-          <div className="space-y-2">
-            <Countdown toISO={scheduledAt} />
-            <div className="text-muted text-xs">
-              {new Date(scheduledAt).toLocaleString('es-DO')}
-              <button onClick={() => unschedule.mutate()} className="text-closed ml-2 underline underline-offset-2">
-                cancelar
-              </button>
-            </div>
-            <p className="text-muted text-xs">
-              {state.data?.schedule?.prewarmed
-                ? 'El asistente ya está preparado; a la hora exacta solo se enviará.'
-                : 'mikampus prepara la sesión unos minutos antes para que a la hora exacta solo quede enviar.'}
-            </p>
-          </div>
-        ) : portalAppointment ? (
-          <div className="space-y-2">
-            <p className="text-sm">{new Date(portalAppointment).toLocaleString('es-DO')}</p>
-            <Capacidad state={programar}>
-              {(blocked) => (
-                <button
-                  onClick={() => schedule.mutate()}
-                  disabled={blocked || schedule.isPending}
-                  className="bg-accent text-accent-fg w-full rounded-[var(--radius)] px-3 py-1.5 text-sm font-medium disabled:opacity-50"
-                >
-                  Programar inscripción
-                </button>
-              )}
-            </Capacidad>
-          </div>
+        {portalAppointment ? (
+          <p className="text-sm">{new Date(portalAppointment).toLocaleString('es-DO')}</p>
+        ) : enrollmentWindow ? (
+          // A day without an hour is not an hour: mikampus does not guess one.
+          <p className="text-muted text-xs">El portal publica la fecha pero no la hora. Tu escuela te la comunica.</p>
         ) : (
-          <div className="space-y-2">
-            {/* Marcado como dato tuyo, no del portal: es la diferencia entre
-                "esto lo dijo PUCMM" y "esto lo escribí yo". */}
-            <p className="border-waitlist/40 bg-waitlist/10 text-waitlist rounded-[var(--radius)] border px-2.5 py-2 text-xs">
-              El portal publica la fecha pero no la hora. Escribí la que te comunicó tu escuela — mikampus no la va a
-              adivinar ni va a asumir medianoche.
-            </p>
-            <input
-              type="datetime-local"
-              value={manualAt}
-              onChange={(event) => setManualAt(event.target.value)}
-              aria-label="Hora de inscripción comunicada por tu escuela"
-              className="border-line bg-bg w-full rounded-[var(--radius)] border px-2 py-1.5 text-sm"
-            />
-            <Capacidad state={programar}>
-              {(blocked) => (
-                <button
-                  disabled={blocked || !manualAt || schedule.isPending}
-                  onClick={() => schedule.mutate()}
-                  className="bg-accent text-accent-fg w-full rounded-[var(--radius)] px-3 py-1.5 text-sm font-medium disabled:opacity-50"
-                >
-                  Programar inscripción
-                </button>
-              )}
-            </Capacidad>
-          </div>
+          <p className="text-muted text-xs">Se sabe al leer el período de este ciclo.</p>
         )}
-        {schedule.error && <p className="text-closed text-xs">{(schedule.error as Error).message}</p>}
+        <p className="text-muted text-xs">
+          mikampus no inscribe por su cuenta: la inscripción la confirmas tú desde el carrito.
+        </p>
       </Card>
 
       {/* ── 3. Validación previa ───────────────────────────────────────── */}
@@ -319,7 +239,7 @@ export function EnrollmentContext({
             conoce — y prometer una verificación que no existe es peor que
             decir dónde sí está. */}
         <p className="text-muted text-xs">
-          Los prerrequisitos se revisan al armar el plan recomendado, no acá: el carrito puede traer materias que el
+          Los prerrequisitos se revisan al armar el plan recomendado, no aquí: el carrito puede traer materias que el
           plan académico no lista.
         </p>
         <button
@@ -367,13 +287,13 @@ export function EnrollmentContext({
           <>
             <div className="flex items-start justify-between gap-3">
               <span className="text-muted text-xs">
-                {watcherOn ? 'Consultando el portal por tu cuenta.' : 'Apagado. Solo consulta cuando vos lo encendés.'}
+                {watcherOn ? 'Consultando el portal por tu cuenta.' : 'Apagado. Solo consulta cuando tú lo enciendes.'}
               </span>
               <button
                 role="switch"
                 aria-checked={watcherOn}
                 aria-label="Activar watcher de cupos"
-                onClick={() => watch.mutate({ enabled: !watcherOn, autoEnroll: false, scope })}
+                onClick={() => watch.mutate({ enabled: !watcherOn, scope })}
                 className={`h-6 w-10 shrink-0 rounded-full p-0.5 transition-colors duration-100 ${watcherOn ? 'bg-accent' : 'bg-surface-2 border-line border'}`}
               >
                 <span className={`block size-5 rounded-full bg-white transition-transform duration-100 ${watcherOn ? 'translate-x-4' : ''}`} />
@@ -433,13 +353,7 @@ export function EnrollmentContext({
                     disabled={watch.isPending}
                     onChange={() => {
                       setPendingScope(option.id);
-                      if (watcherOn) {
-                        watch.mutate({
-                          enabled: true,
-                          scope: option.id,
-                          autoEnroll: option.id === 'groups' ? false : autoEnrollOn,
-                        });
-                      }
+                      if (watcherOn) watch.mutate({ enabled: true, scope: option.id });
                     }}
                     className="mt-0.5"
                   />
@@ -451,32 +365,7 @@ export function EnrollmentContext({
               ))}
             </fieldset>
 
-            {watcherOn && (
-              <label className={`border-line flex items-start gap-2 rounded-[var(--radius)] border p-2.5 text-xs ${scope === 'groups' ? 'opacity-60' : ''}`}>
-                <input
-                  type="checkbox"
-                  checked={autoEnrollOn}
-                  disabled={watch.isPending || scope === 'groups'}
-                  onChange={(event) => watch.mutate({ enabled: true, autoEnroll: event.target.checked, scope })}
-                  className="mt-0.5"
-                />
-                <span>
-                  <span className="block font-medium">Inscribirme al instante si abre cupo</span>
-                  <span className="text-muted">
-                    {scope === 'groups'
-                      ? 'No aplica vigilando solo grupos nuevos: una sección que no elegiste nunca se inscribe sola.'
-                      : autoEnrollOn
-                        ? 'Activo con cola FIFO. Si no conocemos tu hora exacta, solo te avisará hasta que abra.'
-                        : 'Por defecto solo avisa; activarlo pide consentimiento explícito.'}
-                  </span>
-                </span>
-              </label>
-            )}
-            {state.data?.watcher?.queue.map((item) => (
-              <p key={item.courseCode} className="text-muted text-xs">
-                Fila de {item.courseCode}: posición {item.position} de {item.total}.
-              </p>
-            ))}
+            <p className="text-muted text-xs">El watcher solo avisa: la inscripción la confirmas tú.</p>
           </>
         )}
         {watch.error && <p className="text-closed text-xs">{(watch.error as Error).message}</p>}

@@ -13,6 +13,7 @@ import { erasePreview, eraseLocalArtifacts } from './erase.js';
 import { exportDiagnostics, listDiagnostics } from './diagnostics.js';
 import { SCHEMA_VERSION } from './migrations.js';
 import { resourceRoot } from './paths.js';
+import { readSourceProblems } from './sourceHealth.js';
 import { checkForUpdate, currentVersion, setUpdatePolicy, updatePolicy } from './updates.js';
 import { LOCAL_USER_ID } from './users.js';
 
@@ -42,7 +43,7 @@ async function start() {
   const lock = readAgentLock();
   if (lock && processIsAlive(lock.pid)) throw new Error(`Hay un proceso vivo (PID ${lock.pid}) pero su healthcheck falló; no se iniciará otro agente.`);
   const child = spawn(process.execPath, [path.join(here, 'launcher.js')], {
-    detached: true, stdio: 'ignore', env: { ...process.env, MIKAMPUS_AGENT_TOKEN: agentToken() },
+    detached: true, stdio: 'ignore', env: process.env,
   });
   child.unref();
   const ready = await waitForHealth();
@@ -61,12 +62,16 @@ async function status() {
   const lock = readAgentLock(); const live = await health();
   const watcher = db.prepare('SELECT status, last_check_at AS lastCheckAt, next_check_at AS nextCheckAt, pause_reason AS pauseReason, consecutive_failures AS consecutiveFailures FROM watchers WHERE user_id = 1').get() ?? null;
   const backup = backupState();
+  const { credentialStoreInfo } = await import('./credentialStore.js');
+  const { store, keychain, pendingDelete } = credentialStoreInfo();
   console.log(JSON.stringify({
     version: currentVersion(),
     running: Boolean(live?.ok), pid: lock?.pid ?? null, port, runtimeDir, lock: lockPath, watcher,
+    credentialStore: { store, keychain: { backend: keychain.backend, state: keychain.state }, pendingDelete },
     schema: { version: SCHEMA_VERSION, applied: schemaState.applied },
     backup: { lastSuccessfulAt: backup.lastSuccessfulAt, nextRunAt: backup.nextRunAt, keep: backup.keep, copies: backup.copies.length },
     updates: updatePolicy(),
+    sourceProblems: readSourceProblems(LOCAL_USER_ID),
   }, null, 2));
   if (!live?.ok) process.exitCode = 1;
 }
@@ -74,7 +79,7 @@ async function open() {
   if (!(await health())?.ok) await start();
   const opener = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', baseUrl]] : process.platform === 'darwin' ? ['open', [baseUrl]] : ['xdg-open', [baseUrl]];
   const result = spawnSync(opener[0], opener[1], { stdio: 'ignore' });
-  if (result.error) console.log(`Abrí ${baseUrl} en tu navegador.`);
+  if (result.error) console.log(`Abre ${baseUrl} en tu navegador.`);
 }
 async function doctor() {
   const browser = await browserStatus();
@@ -88,8 +93,8 @@ async function doctor() {
     ['hay al menos una copia verificable', backup.copies.length > 0],
   ];
   for (const [name, ok] of checks) console.log(`${ok ? '✓' : '✗'} ${name}`);
-  if (!browser.installed) console.log('  → instalá Chrome/Chromium o corré `mikampus install-browser` (también desde el onboarding)');
-  if (backup.copies.length === 0) console.log('  → corré `mikampus backup` para crear la primera copia');
+  if (!browser.installed) console.log('  → instala Chrome/Chromium o corre `mikampus install-browser` (también desde el onboarding)');
+  if (backup.copies.length === 0) console.log('  → corre `mikampus backup` para crear la primera copia');
   if (checks.some(([, ok]) => !ok)) process.exitCode = 1;
 }
 function serviceDefinition() {
@@ -98,12 +103,31 @@ function serviceDefinition() {
   // un servicio de systemd arranca en el home del usuario. Sin esto el agente
   // durable pierde silenciosamente lo que el arranque manual sí lee (llaves
   // VAPID, topic de ntfy) y la diferencia solo se nota cuando algo no avisa.
-  if (process.platform === 'linux') return { file: path.join(process.env.XDG_CONFIG_HOME || path.join(process.env.HOME, '.config'), 'systemd/user/mikampus.service'), content: `[Unit]\nDescription=mikampus local agent\n[Service]\nWorkingDirectory=${resourceRoot}\nExecStart=${node} ${entry}\nRestart=on-failure\nRestartSec=3\nEnvironment=MIKAMPUS_AGENT_TOKEN=${agentToken()}\n[Install]\nWantedBy=default.target\n` };
+  // The unit never carries the agent token: `systemctl cat` prints it to anyone
+  // reading the unit. Agent and CLI both read runtime/agent.token.
+  if (process.platform === 'linux') return { file: path.join(process.env.XDG_CONFIG_HOME || path.join(process.env.HOME, '.config'), 'systemd/user/mikampus.service'), content: `[Unit]\nDescription=mikampus local agent\n[Service]\nWorkingDirectory=${resourceRoot}\nExecStart=${node} ${entry}\nRestart=on-failure\nRestartSec=3\n[Install]\nWantedBy=default.target\n` };
   if (process.platform === 'darwin') return { file: path.join(process.env.HOME, 'Library/LaunchAgents/dev.mikampus.agent.plist'), content: `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>dev.mikampus.agent</string><key>ProgramArguments</key><array><string>${node}</string><string>${entry}</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/></dict></plist>\n` };
   return { file: path.join(runtimeDir, 'mikampus-task.cmd'), content: `@echo off\r\n"${node}" "${entry}"\r\n` };
 }
+/**
+ * There is one unit per user, whatever copy of mikampus wrote it. A second copy
+ * (a test, another checkout, an uninstaller) must not take down the one in use.
+ */
+function belongsToAnotherCopy(def) {
+  let installed;
+  try {
+    installed = fs.readFileSync(def.file, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+  return !installed.includes(path.join(here, 'launcher.js'));
+}
 function installService(remove = false) {
   const def = serviceDefinition();
+  if (process.env.MIKAMPUS_SKIP_SERVICE === '1') return console.log('El servicio no se toca (MIKAMPUS_SKIP_SERVICE=1).');
+  if (remove && belongsToAnotherCopy(def)) return console.log(`El servicio de ${def.file} es de otra copia de mikampus. No se tocó.`);
+  if (remove && !fs.existsSync(def.file)) return console.log('No hay un servicio de mikampus instalado.');
   if (remove) { try { fs.unlinkSync(def.file); } catch (error) { if (error.code !== 'ENOENT') throw error; } }
   else { fs.mkdirSync(path.dirname(def.file), { recursive: true }); fs.writeFileSync(def.file, def.content, { mode: 0o600 }); }
   if (process.platform === 'linux') spawnSync('systemctl', ['--user', 'daemon-reload']);
@@ -113,9 +137,9 @@ function installService(remove = false) {
   console.log(`${remove ? 'Servicio retirado' : 'Servicio instalado'}: ${def.file}`);
 }
 function restore(file) {
-  if (!file || !fs.existsSync(file)) throw new Error('Indicá un backup SQLite existente para restore');
+  if (!file || !fs.existsSync(file)) throw new Error('Indica un backup SQLite existente para restore');
   const lock = readAgentLock();
-  if (lock && processIsAlive(lock.pid)) throw new Error('Detené el agente antes de restaurar para evitar corrupción');
+  if (lock && processIsAlive(lock.pid)) throw new Error('Detén el agente antes de restaurar para evitar corrupción');
   // La misma verificación que se hace al crear la copia: integridad, esquema
   // legible por esta versión y contenido real. Restaurar sin verificar es cómo
   // se descubre a destiempo que el respaldo estaba vacío.
@@ -139,21 +163,31 @@ function printErasePreview(preview) {
   for (const target of preview.targets) {
     console.log(`  ${target.exists ? '•' : '·'} ${target.label}: ${target.path}${target.exists ? ` (${target.bytes} bytes)` : ' (no existe)'}`);
   }
-  for (const item of preview.external) console.log(`  • ${item.label} — ${item.purpose}`);
+  for (const item of preview.external) console.log(`  • ${item.label}: ${item.purpose}`);
   console.log(preview.note);
   console.log('Queda fuera del alcance de mikampus:');
-  for (const item of preview.outsideReach) console.log(`  · ${item.label} — ${item.purpose}`);
+  for (const item of preview.outsideReach) console.log(`  - ${item.label}: ${item.purpose}`);
 }
 async function eraseData() {
   const preview = erasePreview();
   printErasePreview(preview);
   if (!process.argv.includes('--yes')) {
-    console.log('\nNada se borró todavía. Repetí con --yes para confirmar (agregá --keep-backups para conservar las copias).');
+    console.log('\nNada se borró todavía. Repite con --yes para confirmar (agrega --keep-backups para conservar las copias).');
     return;
   }
   await stop();
   const keep = process.argv.includes('--keep-backups') ? ['backups'] : [];
-  const removed = eraseLocalArtifacts({ keep });
+  let removed;
+  try {
+    removed = eraseLocalArtifacts({ keep });
+  } catch (error) {
+    if (!error?.secretsNotErased) throw error;
+    for (const target of error.removed) console.log(`borrado: ${target}`);
+    const credentialFile = preview.targets.find((target) => target.id === 'credentials')?.path;
+    console.error(`${error.message} ${credentialFile} se conservó como registro de lo que quedó.`);
+    process.exitCode = 1;
+    return;
+  }
   for (const target of removed) console.log(`borrado: ${target}`);
   console.log(keep.length ? 'Datos y secretos eliminados; las copias quedaron donde estaban.' : 'Datos locales, secretos, copias, diagnósticos y runtime eliminados.');
 }
@@ -223,7 +257,7 @@ async function aulaAKino() {
  */
 async function teamsLogin() {
   const { teamsLogin: login, teamsStatePath } = await import('./teams/session.js');
-  console.log('Se va a abrir una ventana de Chromium en Teams. Entrá con tu cuenta de PUCMM.');
+  console.log('Se va a abrir una ventana de Chromium en Teams. Entra con tu cuenta de PUCMM.');
   console.log('Cuando la aplicacion cargue, la sesion se guarda sola y la ventana se cierra.\n');
   try {
     await login();
@@ -245,8 +279,8 @@ async function teamsStatus() {
     const state = await teamsSessionState();
     const messages = {
       alive: 'Teams: sesion viva.',
-      expired: 'Teams: sesion caducada. Corré `mikampus teams-login` en una maquina con pantalla.',
-      missing: 'Teams: sin sesion. Corré `mikampus teams-login` en una maquina con pantalla.',
+      expired: 'Teams: sesion caducada. Corre `mikampus teams-login` en una maquina con pantalla.',
+      missing: 'Teams: sin sesion. Corre `mikampus teams-login` en una maquina con pantalla.',
     };
     console.log(messages[state]);
     if (state !== 'alive') process.exitCode = 2;
@@ -254,7 +288,7 @@ async function teamsStatus() {
   }
   return import('./teams/session.js').then(({ hasTeamsSession, teamsStatePath }) => {
     if (!hasTeamsSession()) {
-      console.log('Teams: sin sesion. Corré `mikampus teams-login`.');
+      console.log('Teams: sin sesion. Corre `mikampus teams-login`.');
       return;
     }
     const stat = fs.statSync(teamsStatePath());
@@ -283,7 +317,7 @@ async function teamsSync() {
   const res = await sync({ dryRun, hours });
 
   if (res.needsLogin) {
-    console.error('teams-sync: no hay sesion de Teams. Corré `mikampus teams-login` una vez.');
+    console.error('teams-sync: no hay sesion de Teams. Corre `mikampus teams-login` una vez.');
     process.exitCode = 1;
     return;
   }
@@ -301,6 +335,69 @@ async function teamsSync() {
   if (res.fallos.length && !res.bajadas.length) process.exitCode = 1;
 }
 
+/**
+ * `mikampus llavero estado` dice dónde vive cada secreto, sin enseñarlo.
+ * `mikampus llavero mover` pasa al llavero lo que sigue en el archivo: escribe,
+ * vuelve a leer, compara y solo entonces vacía el archivo. Mover nunca pasa
+ * solo, porque un llavero que se bloquea después de mover deja fuera al
+ * servicio que corre sin nadie delante; es una decisión de quien lo corre.
+ */
+async function llavero() {
+  const sub = process.argv[3] || 'estado';
+  const store = await import('./credentialStore.js');
+  const { keychainStateLabel, keychainReasonLabel } = await import('./keychain.js');
+  const labels = store.SECRET_LABELS;
+  if (sub === 'estado') {
+    const report = store.verifyKeychainSecrets();
+    const { keychain } = report;
+    console.log(`Archivo: ${store.credentialFilePath()}`);
+    const reason = keychainReasonLabel(keychain.reason);
+    console.log(`Llavero: ${keychain.backend ?? 'ninguno'}, ${keychainStateLabel(keychain.state)}${reason ? ` (${reason})` : ''}`);
+    for (const key of store.SECRET_KEYS) {
+      const where = report.locations[key];
+      let text = 'no guardada';
+      if (where === 'file') text = 'en el archivo';
+      if (where === 'keychain') {
+        const check = report.checks[key];
+        text = check === 'present' ? 'en el llavero (verificada)' : check === 'missing' ? 'falta en el llavero' : `en el llavero, sin poder leerla: ${keychainStateLabel(check)}`;
+      }
+      console.log(`  ${labels[key]}: ${text}`);
+    }
+    if (report.pendingDelete.length) {
+      console.log(`Pendiente de borrar del llavero: ${report.pendingDelete.map((key) => labels[key]).join(', ')}. Se reintenta con \`mikampus llavero mover\`.`);
+    }
+    if (Object.values(report.locations).includes('file') && keychain.state !== 'off') {
+      console.log('Hay secretos en el archivo. Para pasarlos al llavero: `mikampus llavero mover`.');
+    }
+    return;
+  }
+  if (sub === 'mover') {
+    const result = store.moveSecretsToKeychain();
+    if (!result.ok) {
+      const why = result.state === 'off' ? 'MIKAMPUS_KEYCHAIN=off' : keychainStateLabel(result.state);
+      console.error(`No se movió nada: el llavero ${why}${result.failedKey ? ` (al guardar ${labels[result.failedKey]})` : ''}. El archivo no se tocó.`);
+      process.exitCode = 1;
+      return;
+    }
+    if (result.moved.length === 0) console.log('No había secretos en el archivo: nada que mover.');
+    else console.log(`${result.moved.length} secreto(s) movido(s) al llavero: ${result.moved.map((key) => labels[key]).join(', ')}. Cada uno se leyó de vuelta antes de vaciarlo del archivo.`);
+    if (result.conflicts?.length) {
+      console.log(`Otro proceso de mikampus cambió a la vez: ${result.conflicts.map((key) => labels[key]).join(', ')}. Si algo deja de entrar, vuelve a iniciar sesión en la app.`);
+    }
+    if (result.pendingDelete?.length) console.log(`Siguen pendientes de borrar del llavero: ${result.pendingDelete.map((key) => labels[key]).join(', ')}.`);
+    return;
+  }
+  console.error('Uso: mikampus llavero estado | mikampus llavero mover');
+  process.exitCode = 1;
+}
+// `mikampus permisos`: what each AI agent may do, by connection and area
+// (src/permissions.js). The way to grant and revoke on a machine with no browser.
+async function permisos() {
+  const { runPermissionsCommand } = await import('./permissions.js');
+  const result = runPermissionsCommand(process.argv.slice(3), { userId: LOCAL_USER_ID });
+  for (const line of result.lines) (result.ok ? console.log : console.error)(line);
+  if (!result.ok) process.exitCode = 1;
+}
 function diagnostics() {
   const index = process.argv.indexOf('--export');
   if (index === -1) {
@@ -310,7 +407,7 @@ function diagnostics() {
     return;
   }
   const result = exportDiagnostics(process.argv[index + 1]);
-  console.log(`${result.files.length} archivo(s) exportado(s) a ${result.directory}. Revisalos antes de compartirlos.`);
+  console.log(`${result.files.length} archivo(s) exportado(s) a ${result.directory}. Revísalos antes de compartirlos.`);
 }
 async function update() {
   const index = process.argv.indexOf('--policy');
@@ -331,6 +428,8 @@ async function main() {
   if (command === 'aula-a-kino') return aulaAKino();
   if (command === 'teams-login') return teamsLogin(); if (command === 'teams-status') return teamsStatus();
   if (command === 'teams-sync') return teamsSync();
+  if (command === 'llavero') return llavero();
+  if (command === 'permisos') return permisos();
   // La lista de CLI_COMMANDS y este dispatch tienen que decir lo mismo: si se
   // agrega un comando arriba y no a la lista, el launcher lo manda al server.
   throw new Error(`Comando desconocido: ${command}. Comandos: ${CLI_COMMANDS.join(', ')}`);

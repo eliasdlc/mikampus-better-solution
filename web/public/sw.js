@@ -9,7 +9,10 @@
 // enterarse: el horario diría "actualizado hace instantes" mostrando lo de
 // ayer. Sin el server local no hay datos, y eso está bien: es más honesto que
 // mentir con datos rancios.
-const CACHE = 'mikampus-shell-v1';
+// v2 (Panel): el shell, las fuentes y los tokens cambiaron de identidad. Subir
+// el nombre hace que `activate` borre el cache del shell viejo, así que nadie
+// abre el Panel con el CSS de la versión anterior.
+const CACHE = 'mikampus-shell-v2';
 
 // Los assets del build llevan hash en el nombre (index-DNukDLZs.js), así que un
 // hit de cache es siempre el archivo correcto: cuando el build cambia, cambia
@@ -36,6 +39,24 @@ self.addEventListener('fetch', (event) => {
           return res;
         })
         .catch(() => caches.match('/index.html'))
+    );
+    return;
+  }
+
+  // Lo que no vive en /assets/ no lleva hash en el nombre (las fuentes, los
+  // íconos, el manifest): cache-first lo dejaría sirviendo la versión vieja para
+  // siempre. Va primero a la red y el cache es solo el respaldo sin conexión.
+  if (!url.pathname.startsWith('/assets/')) {
+    event.respondWith(
+      fetch(request)
+        .then((res) => {
+          if (res.ok && res.type === 'basic') {
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put(request, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(request))
     );
     return;
   }

@@ -15,7 +15,7 @@ import {
   resolveTermPhase,
 } from '../src/shared/termPhase.ts';
 
-// El ciclo real de Elias: Septiembre de 2026, con las fechas que el portal sí
+// Un ciclo público: Septiembre de 2026, con las fechas que el portal sí
 // publica (MTG_DATES del horario inscrito).
 const TERM = { startDate: '2026-09-01', endDate: '2026-12-07' };
 const SIN_FECHAS_DE_CICLO = { startDate: null, endDate: null };
@@ -53,9 +53,6 @@ const CASES = [
       assert.equal(state(r, 'mandar-al-carrito'), 'habilitada');
       assert.equal(state(r, 'dar-de-baja'), 'advertida');
       assert.equal(state(r, 'vigilar-cupo'), 'habilitada');
-      // La única excepción, y es de seguridad: sin fecha de cierre no hay hasta
-      // cuándo guardar la credencial cifrada, y el servidor se niega igual.
-      assert.equal(state(r, 'programar-inscripcion'), 'cerrada');
       assert.deepEqual(r.missing.length, 6, 'los seis eventos figuran como faltantes para que la UI los ofrezca');
       assert.equal(r.daysLeft, null);
     },
@@ -84,7 +81,7 @@ const CASES = [
       assert.equal(r.daysLeft, 33);
       assert.equal(state(r, 'inscribir'), 'habilitada');
       assert.equal(state(r, 'mandar-al-carrito'), 'habilitada');
-      assert.equal(state(r, 'programar-inscripcion'), 'habilitada');
+      assert.equal(r.capabilities['programar-inscripcion'], undefined, 'nothing enrolls at a fixed time');
     },
   },
   {
@@ -112,12 +109,6 @@ const CASES = [
       // si el portal rechaza, lo dice el portal.
       assert.equal(state(r, 'inscribir'), 'advertida');
       assert.equal(state(r, 'mandar-al-carrito'), 'advertida');
-      // Programar sí: la credencial cifrada vive hasta el cierre de Enrollment
-      // Dates, y esa fecha ya pasó.
-      const schedule = r.capabilities['programar-inscripcion'];
-      assert.equal(schedule.state, 'cerrada');
-      assert.match(schedule.reason, /3 de septiembre de 2026/);
-      assert.equal(schedule.reopensOn, null);
     },
   },
   {
@@ -247,7 +238,6 @@ const CASES = [
     expect: (r) => {
       assert.equal(r.next.event, 'inscripcion-regular');
       assert.equal(r.next.daysUntil, 15);
-      assert.equal(state(r, 'programar-inscripcion'), 'habilitada', 'la ventana existe y cierra en el futuro');
     },
   },
 ];

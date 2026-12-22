@@ -1,0 +1,35 @@
+<!-- Charges Due (SSF_CHRGS_DUE_FL), vista resumen por vencimiento. Ids y textos
+     de la página real (22 dic 2026); montos y fechas inventados. TAPROW$N es una
+     acción POST: se lee su texto y no se toca. -->
+<html><body>
+<form name="win0" method="post" action="#" onsubmit="window.__pageActions.push('submit');return false;">
+<input type="hidden" id="ICSID" name="ICSID" value="SCRUBBED_FOR_FIXTURE">
+<input type="hidden" id="ICStateNum" name="ICStateNum" value="SCRUBBED_FOR_FIXTURE">
+<span id="PANEL_TITLElbl">Charges Due</span>
+<div id="win0divSSF_DER_CHDU_FL_SSF_CHRGDUE_OPT_FL">
+  <input type="radio" id="SSF_DER_CHDU_FL_SSF_CHRGDUE_OPT_FL" name="SSF_DER_CHDU_FL_SSF_CHRGDUE_OPT_FL" value="S" checked> Summary By Due Date
+  <input type="radio" id="SSF_DER_CHDU_FL_SSF_CHRGDUE_OPT_FL$10$" name="SSF_DER_CHDU_FL_SSF_CHRGDUE_OPT_FL" value="D"
+         onclick="window.__pageActions.push('detail-radio')"> Detail Of Charges Due
+</div>
+<table class="ps_grid-flex">
+  <tr><td>Description</td><td>Due Date</td><td>Amount Due</td><td>Currency</td></tr>
+  <tr id="SSF_DUE_CHRG_VW$0_row_0">
+    <td><span id="BUS_UNIT_TBL_SF_DESCR$0">PUCMM</span></td>
+    <td><a id="TAPROW$0" href="javascript:submitAction_win0(document.win0,'TAPROW$0');" onclick="window.__pageActions.push('TAPROW$0')">01/22/2027</a></td>
+    <td><span id="DUE$0">18,450.00</span></td>
+    <td><span id="SSF_DUE_CHRG_VW_CURRENCY_CD$0">DOP</span></td>
+  </tr>
+  <tr id="SSF_DUE_CHRG_VW$0_row_1">
+    <td><span id="BUS_UNIT_TBL_SF_DESCR$1">PUCMM</span></td>
+    <td><a id="TAPROW$1" href="javascript:submitAction_win0(document.win0,'TAPROW$1');" onclick="window.__pageActions.push('TAPROW$1')">02/19/2027</a></td>
+    <td><span id="DUE$1">18,450.00</span></td>
+    <td><span id="SSF_DUE_CHRG_VW_CURRENCY_CD$1">DOP</span></td>
+  </tr>
+</table>
+<span id="TOTAL_DESCR$0">Total Amount Due</span>
+<span id="TOTAL_DUE$0">36,900.00</span>
+<span id="SSF_SS_DERIVED_CURRENCY_CD$0">DOP</span>
+<span id="DERIVED_SSF_MSG_SSF_MSG_LONG2">You have no pending Financial Aid at this time</span>
+<a id="SSF_MAP_FL_PAY_PB" href="#" onclick="window.__pageActions.push('payment');return false;">Make a Payment</a>
+</form>
+</body></html>

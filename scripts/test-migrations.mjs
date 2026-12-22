@@ -30,6 +30,22 @@ try {
   assert.equal(first.to, SCHEMA_VERSION, 'una base nueva queda en la versión actual');
   assert.equal(first.backup, null, 'una base sin datos previos no necesita copia pre-upgrade');
   assert.ok(nueva.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'app_meta'").get().n === 1);
+  // El panel guarda solo lo suyo: qué tarjetas se ven, qué cambios ya se
+  // abrieron y la foto con la que detecta fechas movidas. Nunca el orden.
+  for (const table of ['panel_card_pref', 'panel_snapshot', 'panel_change', 'panel_change_seen']) {
+    assert.equal(
+      nueva.prepare('SELECT COUNT(*) AS n FROM sqlite_master WHERE type = ? AND name = ?').get('table', table).n,
+      1,
+      `la migración del panel crea ${table}`
+    );
+  }
+  const prefColumns = nueva.prepare('PRAGMA table_info(panel_card_pref)').all().map((row) => row.name);
+  assert.ok(!prefColumns.some((name) => /order|position|sort/.test(name)), 'el orden de las tarjetas no se guarda: lo pone la fecha');
+  assert.throws(
+    () => nueva.prepare("INSERT INTO panel_card_pref (user_id, card_key, hidden, updated_at) VALUES (1, 'otra', 1, 0)").run(),
+    /CHECK/,
+    'solo las cuatro tarjetas del Tablero'
+  );
 
   // Idempotente: correrla de nuevo no aplica nada.
   const again = runMigrations(nueva, { backupDir, preexisting: true });
@@ -49,7 +65,12 @@ try {
   const rescue = new DatabaseSync(migrated.backup, { readOnly: true });
   assert.equal(rescue.prepare('SELECT id FROM courses').get().id, 7, 'la copia pre-upgrade tiene los datos previos');
   rescue.close();
-  assert.equal(minCompatibleVersion(vieja), 1, 'la migración declara hasta qué versión anterior sigue siendo legible');
+  assert.equal(minCompatibleVersion(vieja), 22, 'la migración declara hasta qué versión anterior sigue siendo legible');
+  // An app from before the grants (schema 21) would let every agent write. The
+  // ledger only reads the newest row, so each later migration has to say it too.
+  for (const migration of MIGRATIONS.filter((m) => m.version >= 22)) {
+    assert.ok(migration.minCompatibleVersion >= 22, `migration ${migration.version} must declare minCompatibleVersion 22 or more`);
+  }
   vieja.close();
 
   // ── Una migración que falla no deja cambios a medias ──────────────────────
@@ -75,7 +96,7 @@ try {
   }
   assert.ok(error instanceof MigrationFailedError, 'una migración rota levanta el error tipado');
   assert.match(error.message, /disco lleno/);
-  assert.match(error.message, /restaurá/i, 'el error explica el camino de recuperación');
+  assert.match(error.message, /restaura /i, 'el error explica el camino de recuperación');
   assert.ok(error.backup && fs.existsSync(error.backup), 'el mensaje apunta a una copia que existe');
   assert.equal(
     rota.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'a_medias'").get().n,

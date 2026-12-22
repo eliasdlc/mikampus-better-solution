@@ -12,7 +12,7 @@ import { readTermEvents, saveTermEvents, termPhase } from './termEvents.js';
 import { readMesa, mesaPlan } from './mesa.js';
 import { solveCombinations, NO_CONSTRAINTS } from './shared/solver.ts';
 import { portalCatalogNbr } from './shared/courseCode.ts';
-import { readSchedule, syncSchedule, latestScheduledTerm, removeEnrollmentCourse } from './peoplesoft/mySchedule.js';
+import { readSchedule, syncSchedule, latestScheduledTerm } from './peoplesoft/mySchedule.js';
 import { readTerms, reconcileTerms, planningTerm, currentTermCode } from './terms.js';
 import { fetchGrades, saveGrades, readGrades, termSummaries, diffPublishedGrades, readOfficialTotals } from './peoplesoft/grades.js';
 import {
@@ -59,9 +59,15 @@ import * as plans from './plans.js';
 import * as goals from './goals.js';
 import * as scheduler from './scheduler.js';
 import { createWriteLaneRouter } from './writeLane.js';
+import { createPanelRouter } from './panelApi.js';
+import { createPanelFocusRouter } from './panelFocus.js';
+import { createPanelEnrollmentRouter } from './panelEnrollment.js';
+import { createAgentLogRouter, createPermissionsRouter } from './permissionsApi.js';
+import { createReadingRouter } from './readingPrefs.js';
 import { startCatalogCron, stopCatalogCron } from './cron.js';
 import { readEnrollmentWindows, syncEnrollmentWindows } from './peoplesoft/enrollmentWindows.js';
-import { dropClass } from './peoplesoft/dropClass.js';
+import { enrollmentPortal } from './enrollments.js';
+import { createEnrollmentReviews } from './enrollmentReview.js';
 import { startBackupCron, stopBackupCron } from './backups.js';
 import { recommendationForTerm, recommendationOptions, degreePathFor, planForUser, STRATEGIES, DEFAULT_MAX_CREDITS } from './recommendations.js';
 import { vapidPublicKey, saveSubscription, removeSubscription } from './webpush.js';
@@ -72,7 +78,7 @@ import { fullStatus } from './status.js';
 import { clearNotifications, markFeedRead, readFeed, unreadCount } from './notifications.js';
 import { availableAdapters, deleteChannel, listChannels, saveChannel, setChannelEnabled, testChannel } from './channels.js';
 import { backupState, createBackup, exportBackup, setRetention } from './backups.js';
-import { erasePreview, eraseLocalArtifacts } from './erase.js';
+import { erasePreview, eraseLocalArtifacts, sendEraseResult } from './erase.js';
 import { exportDiagnostics, listDiagnostics } from './diagnostics.js';
 import { checkForUpdate, setUpdatePolicy } from './updates.js';
 import { requireScraperMutationSupport } from './scraperSupport.js';
@@ -80,6 +86,8 @@ import { markSourceSynced, pendingSync, runSync, setSyncIntervalMs, startSyncLoo
 import { readCalendar } from './academicCalendar.js';
 import { seatTrend, describeTrend } from './shared/seatTrend.ts';
 import { setReminderSettings, reminderStatus, startClassReminders, stopClassReminders } from './classReminders.js';
+import { startDigestClock, stopDigestClock } from './digest.js';
+import { createDigestRouter } from './digestApi.js';
 
 const DIST_DIR = resourcePath('public', 'dist');
 const app = express();
@@ -110,6 +118,18 @@ const secureCookies = auth.secureCookies;
 // archivo solo expone la puerta HTTP.
 
 app.use('/api', auth.localRequestGuard, auth.authMiddleware);
+app.use('/api/panel', createPanelRouter());
+app.use('/api/panel', createPanelFocusRouter());
+app.use('/api/panel', createPanelEnrollmentRouter());
+// The review before an enroll or a drop, the only way to either one.
+const enrollmentReviews = createEnrollmentReviews({ portal: enrollmentPortal, emit: scheduler.emitEvent });
+app.use('/api/panel', enrollmentReviews.router);
+// What each AI agent may do. Only the student changes it: session plus CSRF
+// from the line above, and the router refuses the agent token.
+app.use('/api/agentes/permisos', createPermissionsRouter());
+app.use('/api/agentes/registro', createAgentLogRouter());
+app.use('/api/avisos', createDigestRouter());
+app.use('/api/reading', createReadingRouter());
 
 // ── Onboarding (Fase 4 §1 y §2): primer uso sin terminal ────────────────────
 // Público: corre antes de que exista una cuenta. No expone datos personales, y
@@ -619,11 +639,10 @@ app.delete('/api/account/data', async (req, res) => {
     // y los diagnósticos, que son justamente donde quedaría una captura del
     // portal después de un "borrar todo". Los archivos restantes los elimina
     // `mikampus erase-data`, que detiene el agente primero.
-    const removed = req.body?.keepBackups
-      ? eraseLocalArtifacts({ onlyRuntimeSafe: true, keep: ['backups'] })
-      : eraseLocalArtifacts({ onlyRuntimeSafe: true });
-    res.set('Set-Cookie', auth.clearedSessionCookieHeader({ secure: secureCookies(req) }));
-    res.json({ ok: true, removed, note: 'Para borrar también la base, el vault y el browser descargado, ejecutá `mikampus erase-data --yes`.' });
+    sendEraseResult(res, {
+      cookie: auth.clearedSessionCookieHeader({ secure: secureCookies(req) }),
+      erase: () => eraseLocalArtifacts({ onlyRuntimeSafe: true, keep: req.body?.keepBackups ? ['backups'] : [] }),
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -784,7 +803,7 @@ app.get('/api/term-events', (req, res) => {
 app.put('/api/term-events', (req, res) => {
   try {
     const term = req.body?.term ? String(req.body.term) : null;
-    if (!term) throw new Error('Elegí el ciclo al que pertenece el calendario');
+    if (!term) throw new Error('Elige el ciclo al que pertenece el calendario');
     if (!Array.isArray(req.body?.events)) throw new Error('El calendario viaja como una lista de eventos');
     saveTermEvents(req.userId, term, req.body.events);
     res.json(termPhase(req.userId, { term }));
@@ -964,60 +983,11 @@ app.post('/api/my-schedule/drop-deadlines/sync', async (req, res) => {
   }
 });
 
-// Única acción destructiva de la app. El contrato exige escribir el código
-// exacto; además corre sin retry automático para que un timeout posterior al
-// submit no ejecute la baja dos veces.
-app.post('/api/my-schedule/drop', async (req, res) => {
+// Drops one course: only from a review of the student (POST
+// /api/panel/inscripcion/revision/baja/:classNbr) and with its code typed.
+app.post('/api/my-schedule/drop', (req, res) => {
   try { requireScraperMutationSupport(); } catch (err) { return res.status(503).json({ error: err.message }); }
-  const term = req.body?.term ? String(req.body.term) : null;
-  const courseCode = req.body?.courseCode ? String(req.body.courseCode).trim().toUpperCase() : '';
-  const classNbr = req.body?.classNbr ? String(req.body.classNbr) : null;
-  const confirmCode = req.body?.confirmCode ? String(req.body.confirmCode).trim().toUpperCase() : '';
-  if (!term || !courseCode || confirmCode !== courseCode) {
-    return res.status(400).json({ error: 'Para dar de baja, escribí el código exacto de la materia' });
-  }
-  try {
-    const result = await withPage(
-      req.userId,
-      (page) =>
-        dropClass(page, {
-          term,
-          courseCode,
-          classNbr,
-          onStep: (message) => scheduler.emitEvent({ type: 'log', message }),
-        }),
-      { retry: false }
-    );
-    logAction({
-      userId: req.userId,
-      action: 'drop',
-      detail: `${courseCode} (${term})`,
-      response: result.message ?? (result.ok ? 'ok' : 'fallo sin mensaje'),
-      ok: result.ok,
-    });
-    if (!result.ok) return res.status(502).json(result);
-
-    // El resultado del Paso 3 confirmó la baja. Se retira del cache local sin
-    // depender de que Mi Horario siga ofreciendo ese ciclo inmediatamente.
-    removeEnrollmentCourse(req.userId, term, courseCode);
-    scheduler.emitEvent({
-      type: 'notice',
-      title: `${courseCode} fue dada de baja`,
-      body: result.message,
-      key: `drop:${term}:${courseCode}`,
-    });
-    res.json({ ...result, schedule: readSchedule(req.userId, term) });
-  } catch (err) {
-    logAction({ userId: req.userId, action: 'drop', detail: `${courseCode} (${term})`, response: err.message, ok: null });
-    scheduler.emitEvent({
-      type: 'notice',
-      level: 'error',
-      title: `No se pudo dar de baja ${courseCode}`,
-      body: err.message,
-      key: `drop-error:${term}:${courseCode}`,
-    });
-    res.status(500).json({ error: err.message });
-  }
+  return enrollmentReviews.drop(req, res);
 });
 
 // ── Notas y avance (/academico) ─────────────────────────────────────────────
@@ -1187,7 +1157,7 @@ app.get('/api/profile', (req, res) => {
 // reordenar nada.
 app.patch('/api/profile', (req, res) => {
   try {
-    if (!('homeCampus' in (req.body ?? {}))) throw new Error('Mandá homeCampus para actualizar el perfil');
+    if (!('homeCampus' in (req.body ?? {}))) throw new Error('Manda homeCampus para actualizar el perfil');
     setHomeCampus(req.userId, req.body.homeCampus ?? null);
     res.json({ profile: readProfile(req.userId), syncedAt: lastSync('advisement', { userId: req.userId }) });
   } catch (err) {
@@ -1394,14 +1364,11 @@ app.post('/api/holds/sync', async (req, res) => {
   }
 });
 
-app.post('/api/enroll', async (req, res) => {
-  try {
-    requireScraperMutationSupport();
-    const result = await scheduler.runEnrollNow(req.userId, 'manual');
-    res.json(result);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+// Enrolls: only from a review of the student (POST
+// /api/panel/inscripcion/revision), which is all the body carries.
+app.post('/api/enroll', (req, res) => {
+  try { requireScraperMutationSupport(); } catch (err) { return res.status(503).json({ error: err.message }); }
+  return enrollmentReviews.enroll(req, res);
 });
 
 app.get('/api/search/options', async (req, res) => {
@@ -1844,18 +1811,13 @@ app.get('/api/actions', (req, res) => {
   res.json({ actions: readActions(req.userId) });
 });
 
+// Fixed-time enrollment no longer exists (DESIGN.md, Inscripción ronda 4).
+// 410 Gone, so an old client learns why instead of a bare 404.
 app.post('/api/schedule', (req, res) => {
-  try {
-    requireScraperMutationSupport();
-    const at = new Date(req.body?.atISO).getTime();
-    if (Number.isNaN(at) || at <= Date.now()) throw new Error('La hora debe ser futura y válida');
-    scheduler.scheduleFixedTime(req.userId, req.body.atISO);
-    res.json({ ok: true });
-  } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
+  res.status(410).json({ error: scheduler.SCHEDULE_RETIRED_NOTICE });
 });
 
+// Still clears what an old version left.
 app.delete('/api/schedule', (req, res) => {
   scheduler.cancelSchedule(req.userId);
   res.json({ ok: true });
@@ -1863,27 +1825,15 @@ app.delete('/api/schedule', (req, res) => {
 
 app.post('/api/watch', (req, res) => {
   try {
-    const {
-      enabled,
-      autoEnroll = false,
-      appointmentAt = null,
-      scope = scheduler.DEFAULT_WATCHER_SCOPE,
-      intervalMs,
-    } = req.body ?? {};
+    // Refuses autoEnroll or appointmentAt out loud, never in silence.
+    const { enabled, scope, intervalMs } = scheduler.parseWatchRequest(req.body);
     // El ritmo se aplica antes de arrancar para que el primer tick ya use el
     // valor nuevo, y también cuando se apaga: quedarse con la preferencia
     // guardada es lo esperable al volver a encenderlo.
     if (intervalMs !== undefined) scheduler.setWatcherTickMs(intervalMs);
     if (enabled) {
       if (!scheduler.WATCHER_SCOPES.includes(scope)) throw new Error(`Alcance de watcher desconocido: ${scope}`);
-      if (autoEnroll) requireScraperMutationSupport();
-      const parsedAppointment = appointmentAt ? new Date(appointmentAt) : null;
-      if (appointmentAt && Number.isNaN(parsedAppointment.getTime())) throw new Error('La hora de inscripción no es válida');
-      scheduler.startWatcher(req.userId, {
-        autoEnroll: Boolean(autoEnroll),
-        appointmentAt: parsedAppointment?.toISOString() ?? null,
-        scope,
-      });
+      scheduler.startWatcher(req.userId, { scope });
     } else {
       scheduler.stopWatcher(req.userId);
     }
@@ -1893,7 +1843,7 @@ app.post('/api/watch', (req, res) => {
   }
 });
 
-// Solo el ritmo, sin tocar el encendido ni la auto-inscripción.
+// Solo el ritmo, sin tocar el encendido.
 app.patch('/api/watch', (req, res) => {
   try {
     const tickMs = scheduler.setWatcherTickMs(req.body?.intervalMs);
@@ -1941,6 +1891,15 @@ const PORT = process.env.PORT || 4173;
 // host separado, con pairing y TLS explícitos; HOST no es un escape hatch.
 const HOST = '127.0.0.1';
 
+// The lock goes before anything that writes: a second start has to leave
+// without touching a send that the running agent is waiting on.
+try {
+  acquireAgentLock({ port: PORT });
+} catch (error) {
+  console.error(`[agent] ${error.message}`);
+  process.exit(1);
+}
+
 // Cruza los términos que ya están en disco (STRM inscritos + etiquetas de
 // grades) al arrancar, para que el modelo de tiempo esté al día sin esperar a
 // una sync. Es barato: son pocas filas y upserts idempotentes.
@@ -1953,22 +1912,14 @@ const runtimeStart = recordRuntimeStart();
 // crea vacío si no existe, para que la persona sepa dónde va.
 auth.purgeExpiredSessions();
 console.log(`[agent] credencial del portal: ${ensureCredentialFile()}`);
-// Los disparos y watchers persistidos se rearman: el reboot de las 5:59 no
-// puede costar el cupo de las 6:00.
+// The seat watcher comes back; what an old version left to enroll by itself is
+// turned off, with one notice.
 const timers = scheduler.restoreTimers();
-if (timers.schedules || timers.watchers) {
-  console.log(`[scheduler] restaurado: ${timers.schedules} disparo(s), ${timers.watchers} watcher(s)`);
-}
+if (timers.watchers) console.log(`[scheduler] restaurado: ${timers.watchers} watcher(s)`);
+if (timers.retired) console.log('[scheduler] inscripción automática de una versión anterior: apagada');
 if (runtimeStart.hadGap) console.warn('[agent] se registró un intervalo no vigilado; el watcher hará una consulta fresca');
 // Nunca reintenta un submit incierto: solo refresca el estado real del portal.
 scheduler.reconcileUncertainSchedules().catch((error) => console.warn(`[scheduler] no se pudo reconciliar un submit incierto: ${error.message}`));
-
-try {
-  acquireAgentLock({ port: PORT });
-} catch (error) {
-  console.error(`[agent] ${error.message}`);
-  process.exit(1);
-}
 
 const server = app.listen(PORT, HOST, () => {
   console.log(`mikampus en http://localhost:${PORT}`);
@@ -1992,6 +1943,9 @@ const server = app.listen(PORT, HOST, () => {
   // El aviso antes de clase corre en el agente, no en la pestaña: el sentido
   // entero es que llegue con el navegador cerrado.
   startClassReminders(LOCAL_USER_ID);
+  // Avisos: one digest a day and the three notices apart. It only reads the
+  // database; on start it decides right away, so a wake after the hour counts.
+  startDigestClock(LOCAL_USER_ID);
 });
 server.on('error', (error) => {
   releaseAgentLock();
@@ -2020,6 +1974,7 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
     stopBackupCron();
     stopSyncLoop();
     stopClassReminders();
+    stopDigestClock();
     await shutdown();
 
     const cerrar = () => {

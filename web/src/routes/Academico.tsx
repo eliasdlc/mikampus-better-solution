@@ -71,7 +71,7 @@ function WhatIf({ data }: { data: GradesResponse }) {
   // El delta se calcula sobre los índices YA redondeados, no sobre los exactos:
   // el índice oficial del estudiante es el que publica el portal (un decimal),
   // y un delta exacto contra números redondeados no cierra en pantalla — decía
-  // "2.800 → 3.000" y al lado "+0.139".
+  // "2.900 → 3.000" y al lado "+0.075".
   const delta =
     proyectado !== null && data.summary.gpa !== null ? roundGpa(proyectado) - roundGpa(data.summary.gpa) : 0;
   const algunaNota = Object.values(hipo).some(Boolean);
@@ -113,7 +113,7 @@ function WhatIf({ data }: { data: GradesResponse }) {
         <div>
           <div className="text-muted text-xs tracking-wide uppercase">Índice proyectado</div>
           <div className="text-muted mt-0.5 text-xs">
-            {algunaNota ? `sobre ${creditos} créditos` : 'elegí notas hipotéticas para proyectar'}
+            {algunaNota ? `sobre ${creditos} créditos` : 'elige notas hipotéticas para proyectar'}
           </div>
         </div>
         <div className="text-right">
@@ -143,9 +143,9 @@ function veredicto(g: GoalEvaluation): { label: string; tone: string; detail: st
     case 'met':
       return { label: 'Ya la alcanzaste', tone: 'text-open', detail: null };
     case 'secured':
-      return { label: 'Asegurada', tone: 'text-open', detail: 'llegás aunque saques F en lo que falta' };
+      return { label: 'Asegurada', tone: 'text-open', detail: 'llegas aunque saques F en lo que falta' };
     case 'reachable':
-      return { label: 'Alcanzable', tone: 'text-open', detail: avg ? `necesitás promedio ${avg.toFixed(1)} en lo que falta` : null };
+      return { label: 'Alcanzable', tone: 'text-open', detail: avg ? `necesitas promedio ${avg.toFixed(1)} en lo que falta` : null };
     case 'tight':
       return { label: 'Al límite', tone: 'text-waitlist', detail: avg ? `exige casi todo A (${avg.toFixed(1)})` : null };
     case 'unreachable':
@@ -205,13 +205,13 @@ function Horizontes({ report }: { report?: ProjectionReport }) {
             {scenarios.best.futureCredits === 0 ? (
               <p className="text-muted mt-1 text-xs">
                 {index === 0
-                  ? 'No tenés materias en curso en este ciclo, así que tu índice no se mueve al cerrarlo.'
+                  ? 'No tienes materias en curso en este ciclo, así que tu índice no se mueve al cerrarlo.'
                   : 'El advisement no reporta créditos pendientes.'}
               </p>
             ) : (
               <div className="mt-2 flex flex-wrap gap-x-8 gap-y-3">
                 <FanNumber label="Mejor caso" value={scenarios.best.exact?.toFixed(2) ?? '—'} tone="text-open" />
-                <FanNumber label="Si mantenés tu ritmo" value={scenarios.maintain.exact?.toFixed(2) ?? '—'} />
+                <FanNumber label="Si mantienes tu ritmo" value={scenarios.maintain.exact?.toFixed(2) ?? '—'} />
                 <FanNumber label="Piso (todo C)" value={scenarios.floor.exact?.toFixed(2) ?? '—'} />
               </div>
             )}
@@ -380,7 +380,7 @@ function SenalCard({ insight, destacada = false }: { insight: Insight; destacada
       break;
     }
     case 'area-performance':
-      title = 'Rendís distinto según el área';
+      title = 'Rindes distinto según el área';
       body = (
         <>
           Mejor: <span className="font-medium">{insight.best.subject}</span>{' '}
@@ -625,7 +625,7 @@ function ElectivaSlot({ group }: { group: RequirementGroup }) {
         {group.satisfied ? (
           <span className="text-open flex shrink-0 items-center gap-1 text-xs"><Check className="size-3.5" aria-hidden />satisfecha</span>
         ) : (
-          <span className="text-muted tabular shrink-0 text-xs">elegí 1 · {group.items.length} opciones</span>
+          <span className="text-muted tabular shrink-0 text-xs">elige 1 de {group.items.length} opciones</span>
         )}
       </div>
       {!group.satisfied && group.items.length > 0 && (

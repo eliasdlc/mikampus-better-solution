@@ -22,7 +22,6 @@ const { saveOfficialTotals } = await import('../src/peoplesoft/grades.js');
 const { summarizeGrades } = await import('../src/shared/gpa.ts');
 const { buildProjection, creditsInProgressFor } = await import('../src/shared/projection.ts');
 const { computeInsights } = await import('../src/shared/insights.ts');
-const { agendaFor } = await import('../src/shared/agenda.ts');
 const calendar = await import('../src/academicCalendar.js');
 const orchestrator = await import('../src/syncOrchestrator.js');
 
@@ -94,16 +93,6 @@ try {
   // Un ciclo que empieza a finales de abril no se etiqueta como enero.
   assert.match(conStrm[0].label, /Abril/, 'la etiqueta no se deriva mal por mes');
 
-  // ══ Journey 3 ═══════════════════════════════════════════════════════════
-  // Día con clases, día vacío, y una reunión fuera de su rango de vigencia.
-  const bloques = [
-    { id: 'a', code: 'ICC-321', title: 'Estructuras', classNbr: '4567', section: '01', component: 'LEC', room: 'A-201', instructor: null, day: 'Mo', start: '08:00', end: '09:30' },
-  ];
-  const unLunes = new Date('2026-05-04T12:00:00Z'); // lunes
-  const unDomingo = new Date('2026-05-03T12:00:00Z');
-  assert.equal(agendaFor(bloques, unLunes).length, 1, 'el lunes hay clase');
-  assert.equal(agendaFor(bloques, unDomingo).length, 0, 'el domingo no, y eso no es un error de sync');
-
   // ══ Journey 4 ═══════════════════════════════════════════════════════════
   // Ciclo próximo seleccionable, período general ausente y luego presente.
   upsertTerm({ code: '2250', label: 'Septiembre de 2026', startDate: '2026-09-01', endDate: '2026-12-20' });
@@ -126,8 +115,8 @@ try {
   // ══ Journey 5 ═══════════════════════════════════════════════════════════
   // Historial con repetición, y acumulados que coinciden y que discrepan.
   saveGrades(USER, [
-    { code: 'IIS-223', subject: 'IIS', catalogNbr: '223', title: 'Sistemas', term: 'Enero de 2025', grade: 'F', units: 3, status: 'taken' },
-    { code: 'IIS-223', subject: 'IIS', catalogNbr: '223', title: 'Sistemas', term: 'Abril de 2025', grade: 'D', units: 3, status: 'taken' },
+    { code: 'ADM-101', subject: 'ADM', catalogNbr: '101', title: 'Sistemas', term: 'Enero de 2025', grade: 'F', units: 3, status: 'taken' },
+    { code: 'ADM-101', subject: 'ADM', catalogNbr: '101', title: 'Sistemas', term: 'Abril de 2025', grade: 'D', units: 3, status: 'taken' },
     { code: 'ICC-201', subject: 'ICC', catalogNbr: '201', title: 'Programación', term: 'Enero de 2025', grade: 'A', units: 4, status: 'taken' },
     { code: 'ICC-311', subject: 'ICC', catalogNbr: '311', title: 'Redes', term: 'Septiembre de 2025', grade: 'B', units: 4, status: 'taken' },
     { code: 'ICC-321', subject: 'ICC', catalogNbr: '321', title: 'Estructuras', term: ETIQUETA, grade: null, units: 4, status: 'in_progress' },

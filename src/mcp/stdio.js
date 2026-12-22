@@ -24,7 +24,8 @@ const { createMcpServer, registerActions } = await import('./server.js');
 // se listan, y un agente no puede llamar lo que no ve.
 const allowActions = process.argv.includes('--allow-actions') || process.env.MIKAMPUS_MCP_ACTIONS === 'on';
 
-const server = createMcpServer({ allowActions });
+// stdio is always a client on this laptop: its grants are the 'laptop' ones.
+const server = createMcpServer({ connection: 'laptop', allowActions });
 if (allowActions) await registerActions(server);
 
 // stdout es el canal del protocolo: cualquier console.log lo corrompe. Los

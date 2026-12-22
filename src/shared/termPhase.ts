@@ -117,7 +117,6 @@ export type AlwaysOnCapabilityId = (typeof ALWAYS_ON_CAPABILITY_IDS)[number];
 export const GATED_CAPABILITY_IDS = [
   'mandar-al-carrito',
   'inscribir',
-  'programar-inscripcion',
   'vigilar-cupo',
   'dar-de-baja',
   'retiro-total',
@@ -377,7 +376,6 @@ function gatedCapabilities(at: (id: TermEventId) => EventWindow): Record<GatedCa
     // app sabe con certeza es que el plan sigue siendo tuyo y exportable.
     'mandar-al-carrito': enrollmentCartState(openEnrollment, enrollmentClosed, lastEnrollmentEnd),
     inscribir: enrollState(openEnrollment, enrollmentClosed, lastEnrollmentEnd, reopensOn),
-    'programar-inscripcion': scheduleState(at('inscripcion-regular'), reopensOn),
     // Un cupo se libera cuando se libera, y vigilar durante docencia es
     // exactamente el caso de uso de cara al próximo ciclo: nunca se cierra.
     'vigilar-cupo': enrollmentClosed
@@ -391,14 +389,14 @@ function gatedCapabilities(at: (id: TermEventId) => EventWindow): Record<GatedCa
     'dar-de-baja': windowState(at('retiro-parcial'), {
       future: (date) => `El retiro parcial empieza el ${date}. Antes de esa fecha, dar de baja depende de la ventana de inscripción.`,
       expired: (date) => `El retiro parcial de este ciclo venció el ${date}.`,
-      unknown: 'No sé hasta cuándo se puede dar de baja en este ciclo. Cargá esa fecha del calendario académico.',
+      unknown: 'No sé hasta cuándo se puede dar de baja en este ciclo. Carga esa fecha del calendario académico.',
     }),
     // mikampus no ejecuta un retiro total (es presencial): esta capacidad
     // gobierna una tarjeta informativa con la fecha límite, nunca un botón.
     'retiro-total': windowState(at('retiro-total'), {
-      future: (date) => `El retiro total abre el ${date}. Se hace en secretaría, no desde acá.`,
+      future: (date) => `El retiro total abre el ${date}. Se hace en secretaría, no desde aquí.`,
       expired: (date) => `El plazo de retiro total de este ciclo venció el ${date}.`,
-      unknown: 'No sé hasta cuándo se puede retirar el ciclo completo. Cargá esa fecha del calendario académico.',
+      unknown: 'No sé hasta cuándo se puede retirar el ciclo completo. Carga esa fecha del calendario académico.',
     }),
   };
 }
@@ -451,31 +449,7 @@ function enrollState(
     state: 'advertida',
     reason: reopensOn
       ? `La inscripción abre el ${readableDate(reopensOn)}: hasta entonces el portal puede rechazarla.`
-      : 'No sé en qué etapa está el ciclo. Cargá el calendario académico o actualizá tu ventana de inscripción.',
-  };
-}
-
-// La única capacidad donde no saber SÍ apaga, y la razón no es el reglamento:
-// programar una inscripción desatendida guarda tu credencial cifrada en disco
-// hasta el cierre de la ventana. Sin esa fecha no hay hasta cuándo. Mira
-// exactamente la misma ventana que el servidor (la de Enrollment Dates, no la
-// modificación ni la tardía) porque es la fila de la que sale el vencimiento de
-// la credencial en unattendedExpiry: prometer acá lo que allá se niega sería
-// peor que negarlo. Es frontera de seguridad, no una regla de calendario, y por
-// eso es la excepción declarada a "no saber nunca apaga nada".
-function scheduleState(regular: EventWindow, reopensOn: string | null): CapabilityState {
-  if (regular.state === 'vencida' && regular.endsOn) {
-    return {
-      state: 'cerrada',
-      reason: `La ventana de inscripción cerró el ${attributed(regular.endsOn, regular.source)}: no hay hasta cuándo guardar la credencial.`,
-      reopensOn,
-    };
-  }
-  if (regular.endsOn && regular.state !== 'desconocida') return HABILITADA;
-  return {
-    state: 'cerrada',
-    reason: 'Falta la ventana de inscripción del portal: la credencial cifrada solo se guarda hasta que esa fecha cierre.',
-    reopensOn: null,
+      : 'No sé en qué etapa está el ciclo. Carga el calendario académico o actualiza tu ventana de inscripción.',
   };
 }
 

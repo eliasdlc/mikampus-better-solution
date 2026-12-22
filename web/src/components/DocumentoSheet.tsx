@@ -122,11 +122,11 @@ export function DocumentoSheet({ documento, onClose }: { documento: Documento; o
             <embed src={urlDocumento(documento.fileId)} type={documento.mimetype ?? undefined} className="h-[60vh] w-full" />
           ) : documento.downloaded ? (
             <div className="p-6 text-center">
-              <p className="text-sm">Este formato no se puede mostrar acá.</p>
+              <p className="text-sm">Este formato no se puede mostrar aquí.</p>
               <p className="text-muted mt-1 text-xs">
                 {documento.indexed
-                  ? 'Su texto sí está indexado: buscá arriba, o bajalo para abrirlo con tu programa.'
-                  : 'Bajalo para abrirlo con el programa que ya usás.'}
+                  ? 'Su texto sí está indexado: busca arriba, o bájalo para abrirlo con tu programa.'
+                  : 'Bájalo para abrirlo con el programa que ya usas.'}
               </p>
             </div>
           ) : (
@@ -135,7 +135,7 @@ export function DocumentoSheet({ documento, onClose }: { documento: Documento; o
               <p className="text-muted mt-1 text-xs">
                 {documento.lastError
                   ? `El último intento falló: ${documento.lastError}`
-                  : 'Bajá el material de la materia y vuelve a aparecer acá para leerlo.'}
+                  : 'Baja el material de la materia y vuelve a aparecer aquí para leerlo.'}
               </p>
             </div>
           )}
