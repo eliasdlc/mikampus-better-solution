@@ -1,6 +1,22 @@
-import { Ajustes as AjustesAntiguo } from '../../routes/Ajustes.tsx';
+import { PageHeader } from '../ui/PageHeader.tsx';
+import { Conexiones } from './Conexiones.tsx';
+import { SettingsIndex, SettingsPage, useWideSettings } from './Shell.tsx';
 
-// The old settings page covers every section until the index of the design is built.
+// `/ajustes`. On the phone the index alone, each section a pushed page; on a
+// wide screen the index with Conexiones open beside it, as the mock opens.
 export function SettingsHome() {
-  return <AjustesAntiguo />;
+  const wide = useWideSettings();
+  if (wide) {
+    return (
+      <SettingsPage slug="conexiones">
+        <Conexiones />
+      </SettingsPage>
+    );
+  }
+  return (
+    <>
+      <PageHeader title="Ajustes" back={{ to: '/' }} />
+      <SettingsIndex current={null} wide={false} />
+    </>
+  );
 }
