@@ -293,4 +293,4 @@ mikampus permisos registro                         # qué hizo y qué se le neg�
 ```
 
 El detalle, con la lista de herramientas de cada área, está en
-[docs/permisos-de-agentes.md](docs/permisos-de-agentes.md).
+[docs/permisos-de-agentes.md](permisos-de-agentes.md).
