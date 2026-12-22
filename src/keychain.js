@@ -84,12 +84,31 @@ function secretToolAttributes(instance, account) {
   return ['service', KEYCHAIN_SERVICE, 'instance', instance, 'account', account];
 }
 
+// Medido con el secret-tool real en un dbus-run-session aislado (22 Dec 2026):
+// sin pantalla para el diálogo de desbloqueo, `lookup` y `clear` sobre una
+// colección bloqueada salen con 1 y stderr VACÍO, exactamente como "no está".
+// `search` sí separa los dos casos: lista la entrada (sin el secreto, y con
+// "Cannot get secret of a locked object" en stderr) si existe, y nada si no.
+// Solo se pregunta cuando la respuesta parece "no está"; si la entrada estaba
+// desbloqueada, lo que search escriba en stdout se descarta sin mirarlo.
+function secretToolEntryExists(instance, account, options) {
+  const out = run('secret-tool', ['search', ...secretToolAttributes(instance, account)], options);
+  if (out.failure) return { failure: out.failure, detail: out.detail };
+  return { exists: /^\[/m.test(out.stdout) };
+}
+
+function silentFailure(instance, account, options) {
+  const probe = secretToolEntryExists(instance, account, options);
+  if (probe.failure) return { state: probe.failure, detail: probe.detail };
+  return probe.exists ? { state: 'locked', detail: 'la entrada existe pero el llavero está bloqueado' } : { state: 'missing' };
+}
+
 const secretTool = {
   get(instance, account, options) {
     const out = run('secret-tool', ['lookup', ...secretToolAttributes(instance, account)], options);
     if (out.failure) return { state: out.failure, detail: out.detail };
     if (out.code === 0) return { state: 'ok', value: out.stdout.replace(/\n$/, '') };
-    if (!out.stderr.trim()) return { state: 'missing' };
+    if (!out.stderr.trim()) return silentFailure(instance, account, options);
     return { state: classifySecretTool(out.stderr), detail: detailOf(out.stderr) };
   },
   set(instance, account, value, options) {
@@ -102,10 +121,9 @@ const secretTool = {
   delete(instance, account, options) {
     const out = run('secret-tool', ['clear', ...secretToolAttributes(instance, account)], options);
     if (out.failure) return { state: out.failure, detail: out.detail };
-    // `clear` sale con 0 aunque no hubiera nada: para quien llama, borrar algo
-    // que no existe es éxito.
+    // Para quien llama, borrar algo que no existe es éxito.
     if (out.code === 0) return { state: 'ok' };
-    if (!out.stderr.trim()) return { state: 'missing' };
+    if (!out.stderr.trim()) return silentFailure(instance, account, options);
     return { state: classifySecretTool(out.stderr), detail: detailOf(out.stderr) };
   },
 };

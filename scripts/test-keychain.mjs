@@ -38,6 +38,20 @@ if (mode === 'noclear' && args[0] === 'clear') { process.stderr.write('Cannot cr
 if (mode === 'unavailable') { process.stderr.write('The name org.freedesktop.secrets was not provided by any .service files\\n'); process.exit(1); }
 const attrs = args.filter((a) => !a.startsWith('--')).slice(1);
 const file = path.join(dir, 'store', crypto.createHash('sha256').update(attrs.join('\\0')).digest('hex'));
+// 'silentlocked' imita al secret-tool real sin pantalla (medido en un
+// dbus-run-session aislado): con la colección bloqueada, lookup y clear salen
+// con 1 y stderr VACÍO, igual que "no está"; search sí lista la entrada.
+if (args[0] === 'search') {
+  if (fs.existsSync(file)) {
+    if (mode === 'silentlocked') process.stderr.write('secret-tool: Cannot get secret of a locked object\\n');
+    process.stdout.write('[/1]\\nlabel = mikampus\\n');
+  }
+  process.exit(0);
+}
+if (mode === 'silentlocked' && (args[0] === 'lookup' || args[0] === 'clear' || args[0] === 'store')) {
+  if (args[0] === 'store') process.stderr.write('secret-tool: Cannot create an item in a locked collection\\n');
+  process.exit(1);
+}
 if (args[0] === 'store') { fs.writeFileSync(file, input); process.exit(0); }
 if (args[0] === 'lookup') {
   if (!fs.existsSync(file)) process.exit(1);
@@ -117,6 +131,15 @@ try {
     const started = Date.now();
     assert.equal(keychain.keychainGet(instance, 'MIKAMPUS_PVA_TOKEN', { timeoutMs: 400 }).state, 'timeout', 'colgado es "timeout"');
     assert.ok(Date.now() - started < 5000, 'y no espera más que su timeout');
+    // El secret-tool real sin pantalla: bloqueado sale igual que "no está".
+    setMode('ok');
+    keychain.keychainSet(instance, 'MIKAMPUS_PVA_TOKEN', 'x');
+    setMode('silentlocked');
+    assert.equal(keychain.keychainGet(instance, 'MIKAMPUS_PVA_TOKEN').state, 'locked', 'una entrada bloqueada no se confunde con una que falta');
+    assert.equal(keychain.keychainDelete(instance, 'MIKAMPUS_PVA_TOKEN').state, 'locked', 'ni un borrado que no se hizo con uno que sí');
+    assert.equal(keychain.keychainGet(instance, 'MIKAMPUS_PVA_ACCESS_KEY').state, 'missing', 'lo que de verdad falta sigue siendo "missing"');
+    setMode('ok');
+    keychain.keychainDelete(instance, 'MIKAMPUS_PVA_TOKEN');
     setMode('ok');
     resetCalls();
     assert.equal(keychain.keychainGet(instance, 'MIKAMPUS_PVA_TOKEN', { env: { MIKAMPUS_KEYCHAIN: 'off' } }).state, 'off');
