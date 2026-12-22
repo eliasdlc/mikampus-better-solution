@@ -70,12 +70,10 @@ try {
   );
   db.exec('DELETE FROM watchers WHERE user_id = 99');
 
-  // ── Auto-inscribir vigilando solo grupos nuevos no significa nada. ──
-  assert.throws(
-    () => scheduler.startWatcher(1, { autoEnroll: true, scope: 'groups' }),
-    /auto-inscripción necesita vigilar el cupo/i,
-    'se rechaza en vez de aceptarse y no cumplirse en silencio'
-  );
+  // ── The watcher enrolls nothing, and says so instead of ignoring the ask. ──
+  for (const ask of [{ autoEnroll: true, scope: 'seats' }, { appointmentAt: '2027-01-19T08:30:00-04:00' }]) {
+    assert.throws(() => scheduler.startWatcher(1, ask), /solo avisa/i, 'se rechaza en vez de aceptarse y no cumplirse en silencio');
+  }
   assert.throws(() => scheduler.startWatcher(1, { scope: 'inventado' }), /desconocido/i, 'un alcance inventado no pasa');
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM watchers').get().n, 0, 'un rechazo no deja el watcher a medio encender');
 

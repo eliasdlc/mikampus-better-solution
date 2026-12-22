@@ -1,27 +1,36 @@
-import { enrollFromCart, finishPreparedEnrollment, prepareEnrollment } from './peoplesoft/enroll.js';
-import { hasLiveCredentials, withPage, resetSession } from './session.js';
+import { hasLiveCredentials, withPage } from './session.js';
 import { LOCAL_USER_ID } from './users.js';
 import { notifyFromEvent } from './notify.js';
-import { db, logAction } from './db.js';
+import { db } from './db.js';
 import { readMeta, writeMeta } from './appMeta.js';
 import { syncCatalogCourse } from './peoplesoft/catalog.js';
 import { syncSchedule } from './peoplesoft/mySchedule.js';
 import { readTerms } from './terms.js';
 import { reportOperatorFailure, reportOperatorSuccess } from './operatorNotify.js';
+import { enrollmentInFlight } from './enrollments.js';
 
-// El scheduler del único operador persiste el disparo y el watcher para que
-// sobrevivan un reinicio. user_id sigue en las tablas por compatibilidad con
-// datos locales antiguos, pero el runtime solo autentica la identidad local.
+// The student's manual enrollment lives in enrollments.js. It is re-exported
+// here only for the callers that already reach it through this module (the
+// confirmed route POST /api/enroll and the write lane). This module never
+// calls it: scripts/test-enroll-guard.mjs fails if it does.
+export { runEnrollNow } from './enrollments.js';
+
+// Nothing enrolls by itself (DESIGN.md, Inscripción ronda 4): no fixed-time
+// schedule, no automatic enrollment from the watcher. What stays is the seat
+// watcher, which only reads and notifies, persisted so it survives a restart.
+// user_id stays in the tables for old local data; the runtime only knows the
+// local identity.
 
 // Qué mira el watcher. La distinción no es cosmética: son dos hechos distintos
 // del portal y le sirven a personas distintas.
 //
 //   seats  — se liberó un asiento en LA sección que ya elegiste en el carrito.
-//            Es lo que te deja entrar sin cambiar nada de tu horario, y es lo
-//            único que puede disparar una auto-inscripción.
+//            Es lo que te deja entrar sin cambiar nada de tu horario.
 //   groups — apareció un NRC que antes no existía, con cupo. No es tu sección:
 //            es la universidad abriendo un grupo nuevo, y sirve para decidir un
-//            swap. Nunca inscribe solo.
+//            swap.
+//
+// Ninguno de los dos inscribe: avisan, y tú confirmas.
 //
 // Elegir uno no cambia lo que se le pide al portal —el scan de una materia es
 // el mismo y lo comparten todos los watchers—, solo qué te interrumpe. Por eso
@@ -65,26 +74,11 @@ function emit(event) {
 // operaciones en vivo (leer el horario, refrescar cupos) también publican acá.
 export const emitEvent = emit;
 
-// userId → { schedule: { atISO, timer } | null }. Solo existe la entrada del
-// operador; la forma mantiene migraciones locales compatibles.
-const perUser = new Map();
-
-function stateFor(userId) {
-  let s = perUser.get(userId);
-  if (!s) {
-    s = { schedule: null };
-    perUser.set(userId, s);
-  }
-  return s;
-}
-
 export function getState(userId) {
-  const s = stateFor(userId);
   const watcher = db
-    .prepare('SELECT last_check_at, auto_enroll, activation_order, appointment_at, status, next_check_at, consecutive_failures, pause_reason, last_state, scope FROM watchers WHERE user_id = ?')
+    .prepare('SELECT last_check_at, status, next_check_at, consecutive_failures, pause_reason, last_state, scope FROM watchers WHERE user_id = ?')
     .get(userId);
   return {
-    schedule: s.schedule ? { atISO: s.schedule.atISO, prewarmAtISO: s.schedule.prewarmAtISO, prewarmed: s.schedule.prewarmed } : null,
     // Es el ciclo efectivo, no una promesa de que el siguiente tick global le
     // toque a ESTA materia. Con N materias y presupuesto B, una materia se
     // revisa como máximo cada ceil(N / B) ticks.
@@ -103,16 +97,12 @@ export function getState(userId) {
           intervalMs: effectiveWatcherIntervalMs(),
           tickMs: watcherTickMs(),
           lastCheckAt: watcher.last_check_at ?? null,
-          autoEnroll: watcher.auto_enroll === 1,
           scope: watcher.scope ?? DEFAULT_WATCHER_SCOPE,
-          activationOrder: watcher.activation_order,
-          appointmentAt: watcher.appointment_at ?? null,
           status: watcher.status,
           nextCheckAt: watcher.next_check_at ?? null,
           consecutiveFailures: watcher.consecutive_failures ?? 0,
           pauseReason: watcher.pause_reason ?? null,
           lastState: watcher.last_state ?? null,
-          queue: queuePositionsForUser(userId),
         }
       : null,
   };
@@ -124,228 +114,74 @@ export function getState(userId) {
 // submit lo retrasa de verdad, y ese retraso se mide en cupos perdidos. El
 // orquestador de sincronización consulta este gate ANTES de encolar nada.
 //
-// Se cuentan las operaciones vivas en vez de mirar solo la tabla `schedules`
-// porque una auto-inscripción disparada por el watcher es igual de crítica y no
-// tiene fila propia hasta que termina.
-let criticalOps = 0;
-
-async function withEnrollmentPriority(fn) {
-  criticalOps += 1;
-  try {
-    return await fn();
-  } finally {
-    criticalOps -= 1;
-  }
-}
-
-// Desde el pre-warm hasta el submit, el portal es del que inscribe. El margen
-// duplica PREWARM_LEAD_MS a propósito: el jitter puede adelantar el pre-warm y
-// una consulta que arranca justo antes todavía estaría corriendo en T0.
-const ENROLLMENT_PRIORITY_WINDOW_MS = 2 * 8 * 60_000;
+// The critical operation is an enrollment the student confirmed
+// (enrollments.js counts it while it runs), or a submit a persisted row says
+// is still on its way. A pending fixed-time row no longer holds anything: it
+// never fires.
 
 /**
  * Por qué una operación no crítica no debe tocar el portal ahora. null = libre.
  */
-export function portalPriorityHold(userId, now = Date.now()) {
-  if (criticalOps > 0) return 'hay una inscripción en curso: el portal queda para esa operación';
-  const row = db
-    .prepare('SELECT at_iso, state FROM schedules WHERE user_id = ? ORDER BY at_iso LIMIT 1')
+export function portalPriorityHold(userId) {
+  if (enrollmentInFlight()) return 'hay una inscripción en curso: el portal queda para esa operación';
+  const busy = db
+    .prepare("SELECT 1 FROM schedules WHERE user_id = ? AND state IN ('preparing', 'submitting') LIMIT 1")
     .get(userId);
-  if (!row) return null;
-  if (['preparing', 'submitting'].includes(row.state)) {
-    return 'hay una inscripción programada preparándose: el portal queda para esa operación';
-  }
-  if (row.state !== 'pending') return null;
-  const at = new Date(row.at_iso).getTime();
-  if (Number.isNaN(at)) return null;
-  if (at - now <= ENROLLMENT_PRIORITY_WINDOW_MS && at + 60_000 >= now) {
-    return 'tu inscripción programada está por dispararse: no se consulta nada más hasta que termine';
-  }
+  if (busy) return 'hay una inscripción en curso: el portal queda para esa operación';
   return null;
 }
 
-export async function runEnrollNow(userId, reason) {
-  emit({ type: 'log', userId, message: `Ejecutando inscripción (${reason})...` });
-  let result;
-  try {
-    result = await withEnrollmentPriority(() => withPage(userId, (page) => enrollFromCart(page), { retry: false }));
-  } catch (err) {
-    // No se sabe si el submit llegó: el audit log lo dice tal cual (ok NULL).
-    logAction({ userId, action: 'enroll', detail: reason, response: err.message, ok: null });
-    emit({
-      type: 'notice',
-      userId,
-      level: 'error',
-      title: 'La inscripción falló',
-      body: err.message,
-      key: 'enroll-error',
-    });
-    throw err;
-  }
-
-  return recordEnrollResult(userId, result, reason);
-}
-
-function recordEnrollResult(userId, result, reason) {
-  if (!result.ok) {
-    logAction({ userId, action: 'enroll', detail: reason, response: result.reason, ok: false });
-    emit({
-      type: 'notice',
-      userId,
-      level: 'error',
-      title: 'No se pudo procesar el carrito',
-      body: result.reason,
-      key: `enroll-not-ok:${result.reason}`,
-    });
-    return result;
-  }
-
-  // Una fila del audit log por materia, con la respuesta literal del portal
-  // ("Success: ..." / "Error: Class 4521 is full"): la feature de confianza
-  // del §8 se escribe acá, en el momento.
-  for (const r of result.results) {
-    logAction({ userId, action: 'enroll', detail: r.classLabel, response: r.message, ok: r.success });
-  }
-
-  const failures = result.results.filter((r) => !r.success);
-  emit({ type: 'enroll-result', userId, results: result.results, reason });
-
-  if (failures.length > 0) {
-    emit({
-      type: 'log',
-      userId,
-      message: `Sin cupo todavía: ${failures.map((f) => f.classLabel).join(', ')}`,
-    });
-  }
-  return result;
-}
-
-// ── Disparo a hora fija (persistido) ───────────────────────────────────────
-
-const PREWARM_LEAD_MS = 8 * 60_000;
-const PREWARM_RETRY_MS = 60_000;
-// Los logins de una misma escuela llegan concentrados a la misma hora. Si
-// todos los pre-warms arrancan exactamente en T-8, solo movimos el pico de
-// las 6:00 a las 5:52. El offset es estable por usuario+disparo: reparte CPU
-// y tráfico, y un reinicio no reordena ni vuelve a concentrar los logins.
-const PREWARM_JITTER_MS = positiveEnv('PREWARM_JITTER_MS', 3 * 60_000, 0);
-
-function stableJitter(userId, atISO, maximum) {
-  if (!maximum) return 0;
-  let hash = 2166136261;
-  for (const char of `${userId}:${atISO}`) {
-    hash ^= char.charCodeAt(0);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0) % (maximum + 1);
-}
-
-// Se exporta para que el ensayo del día-D pueda comprobar la distribución sin
-// esperar timers reales ni abrir una sesión de PeopleSoft.
-export function prewarmAtFor(userId, atISO, now = Date.now()) {
-  const at = new Date(atISO).getTime();
-  if (Number.isNaN(at)) throw new Error('Fecha/hora inválida');
-  // Reservamos al menos un minuto antes de T0 para que un fallo de pre-warm
-  // tenga una oportunidad de reintento. Un disparo creado con menos margen
-  // empieza a preparar de inmediato, que es mejor que esperar al jitter.
-  const latest = at - PREWARM_RETRY_MS;
-  const jitter = Math.min(PREWARM_JITTER_MS, Math.max(0, PREWARM_LEAD_MS - PREWARM_RETRY_MS));
-  const staggered = at - PREWARM_LEAD_MS + stableJitter(userId, atISO, jitter);
-  return new Date(Math.max(now, Math.min(staggered, latest))).toISOString();
-}
-
-async function prewarmSchedule(userId, schedule) {
-  if (schedule.prewarmed || Date.now() >= new Date(schedule.atISO).getTime()) return;
-  if (!hasLiveCredentials(userId)) {
-    cancelSchedule(userId);
-    await resetSession(userId);
-    emit({ type: 'notice', userId, level: 'error', title: 'Disparo detenido: no hay credencial guardada', body: 'Iniciá sesión de nuevo antes de programar una inscripción.', key: 'schedule-credentials-required' });
-    return;
-  }
-  emit({ type: 'log', userId, message: 'Preparando sesión y asistente de inscripción…' });
-  try {
-    const result = await withEnrollmentPriority(() => withPage(userId, (page) => prepareEnrollment(page), { retry: true }));
-    if (!result.ok) throw new Error(`PeopleSoft no dejó listo el asistente (${result.reason})`);
-    schedule.prewarmed = true;
-    emit({ type: 'log', userId, message: 'Disparo preparado: a la hora exacta solo se enviará la inscripción.' });
-    reportOperatorSuccess(`prewarm:user:${userId}`);
-  } catch (err) {
-    emit({ type: 'notice', userId, level: 'error', title: 'No se pudo preparar tu inscripción', body: err.message, key: 'schedule-prewarm-error' });
-    reportOperatorFailure(`prewarm:user:${userId}`, err.message).catch(() => {});
-    const remaining = new Date(schedule.atISO).getTime() - Date.now();
-    if (remaining > PREWARM_RETRY_MS) {
-      schedule.prewarmTimer = setTimeout(() => prewarmSchedule(userId, schedule), PREWARM_RETRY_MS);
-    }
-  }
-}
-
-async function fireSchedule(userId, schedule) {
-  // La fila no se borra antes de conocer la respuesta. Un crash/timeout entre
-  // submit y respuesta es "uncertain", nunca permiso para enviar de nuevo.
-  db.prepare("UPDATE schedules SET state = 'submitting', updated_at = datetime('now'), last_error = NULL WHERE user_id = ?").run(userId);
-  const s = stateFor(userId);
-  if (s.schedule === schedule) s.schedule = null;
-  clearTimeout(schedule.prewarmTimer);
-  try {
-    // Si el pre-warm sobrevivió hasta T0, no hay navegación ni Step 1 aquí.
-    // Si no, el fallback completo es más lento pero todavía intenta inscribir.
-    if (schedule.prewarmed) {
-      const prepared = await withEnrollmentPriority(() => withPage(userId, (page) => finishPreparedEnrollment(page), { retry: false }));
-      if (prepared.ok) {
-        const result = await recordEnrollResult(userId, prepared, 'hora programada');
-        db.prepare("UPDATE schedules SET state = 'succeeded', updated_at = datetime('now') WHERE user_id = ?").run(userId);
-        return result;
-      }
-    }
-    const result = await runEnrollNow(userId, 'hora programada (sin pre-warm)');
-    db.prepare(`UPDATE schedules SET state = ?, updated_at = datetime('now'), last_error = ? WHERE user_id = ?`).run(result.ok ? 'succeeded' : 'failed', result.ok ? null : result.reason ?? 'El portal rechazó la inscripción', userId);
-    return result;
-  } catch (err) {
-    db.prepare("UPDATE schedules SET state = 'uncertain', updated_at = datetime('now'), last_error = ? WHERE user_id = ?").run(err.message, userId);
-    emit({ type: 'notice', userId, level: 'error', title: 'El disparo programado falló', body: err.message, key: 'schedule-fire-error' });
-    reportOperatorFailure(`schedule:user:${userId}`, err.message).catch(() => {});
-    throw err;
-  }
-}
-
-function armSchedule(userId, atISO) {
-  const s = stateFor(userId);
-  clearTimeout(s.schedule?.timer);
-  clearTimeout(s.schedule?.prewarmTimer);
-  const ms = new Date(atISO).getTime() - Date.now();
-  const prewarmAtISO = prewarmAtFor(userId, atISO);
-  const prewarmAt = Math.max(0, new Date(prewarmAtISO).getTime() - Date.now());
-  const schedule = { atISO, prewarmAtISO, prewarmed: false, prewarmTimer: null, timer: null };
-  schedule.prewarmTimer = setTimeout(() => prewarmSchedule(userId, schedule), prewarmAt);
-  schedule.timer = setTimeout(() => fireSchedule(userId, schedule).catch(() => {}), Math.max(ms, 0));
-  s.schedule = schedule;
-}
-
-export function scheduleFixedTime(userId, atISO) {
-  cancelSchedule(userId);
-  const at = new Date(atISO).getTime();
-  if (Number.isNaN(at)) throw new Error('Fecha/hora inválida');
-  if (at - Date.now() <= 0) throw new Error('La hora debe ser en el futuro');
-
-  db.prepare(
-    `INSERT INTO schedules (user_id, at_iso) VALUES (?, ?)
-     ON CONFLICT(user_id) DO UPDATE SET at_iso = excluded.at_iso, state = 'pending', last_error = NULL, created_at = datetime('now'), updated_at = datetime('now')`
-  ).run(userId, new Date(at).toISOString());
-  armSchedule(userId, new Date(at).toISOString());
-  emit({ type: 'schedule-set', userId, atISO });
-  emit({ type: 'log', userId, message: `Inscripción programada para ${new Date(at).toLocaleString('es-DO')}` });
-}
+// ── Lo que dejó la inscripción programada ─────────────────────────────────
+//
+// Fixed-time enrollment no longer exists. Its rows stay in `schedules` (a
+// retired row can be read back and the change undone) and DELETE /api/schedule
+// still clears them.
+export const SCHEDULE_RETIRED_NOTICE =
+  'La inscripción programada ya no existe. Te aviso cuando abra tu cita y la confirmas tú.';
 
 export function cancelSchedule(userId) {
-  const s = stateFor(userId);
-  db.prepare('DELETE FROM schedules WHERE user_id = ?').run(userId);
-  if (s.schedule) {
-    clearTimeout(s.schedule.timer);
-    clearTimeout(s.schedule.prewarmTimer);
-    s.schedule = null;
+  const { changes } = db.prepare('DELETE FROM schedules WHERE user_id = ?').run(userId);
+  if (changes) {
     emit({ type: 'schedule-set', userId, atISO: null });
-    emit({ type: 'log', userId, message: 'Programación cancelada' });
+    emit({ type: 'log', userId, message: 'Programación borrada' });
   }
+}
+
+/**
+ * Turns off what the previous version could fire by itself: a pending
+ * fixed-time schedule and a watcher with automatic enrollment. Nothing is
+ * deleted. A schedule caught mid-submit by a crash becomes 'uncertain', so
+ * reconcileUncertainSchedules reads Mi Horario instead of guessing. Each
+ * affected student gets one notice; a start that finds nothing says nothing.
+ */
+function retireSelfEnrollment() {
+  const users = new Set();
+  const retire = db.prepare(
+    "UPDATE schedules SET state = ?, updated_at = datetime('now'), last_error = ? WHERE user_id = ?"
+  );
+  for (const row of db.prepare("SELECT user_id, state FROM schedules WHERE state IN ('pending', 'preparing', 'submitting')").all()) {
+    if (row.state === 'submitting') {
+      retire.run('uncertain', 'El agente se detuvo durante el envío', row.user_id);
+    } else {
+      retire.run('retired', SCHEDULE_RETIRED_NOTICE, row.user_id);
+      users.add(row.user_id);
+    }
+  }
+  for (const row of db.prepare('SELECT user_id FROM watchers WHERE auto_enroll = 1').all()) {
+    db.prepare('UPDATE watchers SET auto_enroll = 0 WHERE user_id = ?').run(row.user_id);
+    users.add(row.user_id);
+  }
+  for (const userId of users) {
+    emit({
+      type: 'notice',
+      userId,
+      level: 'info',
+      title: 'Ya no hay inscripción automática',
+      body: SCHEDULE_RETIRED_NOTICE,
+      key: 'schedule-retired',
+    });
+  }
+  return users.size;
 }
 
 // ── Watcher compartido (persistido) ───────────────────────────────────────
@@ -444,17 +280,6 @@ export function setSharedWatcherScanner(scanner) {
   };
 }
 
-// Igual que el scanner inyectable: permite probar la política FIFO sin abrir
-// Chromium ni ejecutar una matrícula real.
-let enrollWatcherCandidate = runEnrollNow;
-export function setWatcherEnrollmentRunner(runner) {
-  const previous = enrollWatcherCandidate;
-  enrollWatcherCandidate = runner;
-  return () => {
-    enrollWatcherCandidate = previous;
-  };
-}
-
 function watcherTerm() {
   // El scraper necesita un STRM; una etiqueta como "Septiembre de 2026" no
   // sirve para el select del portal. SYNC_TERM permite operar antes del primer
@@ -483,56 +308,12 @@ function effectiveWatcherIntervalMs() {
 function watchersForCourse(courseCode) {
   return db
     .prepare(
-      `SELECT w.user_id AS user_id, c.class_nbr AS class_nbr,
-              w.auto_enroll AS auto_enroll, w.activation_order AS activation_order,
-              w.appointment_at AS appointment_at, w.scope AS scope
+      `SELECT w.user_id AS user_id, c.class_nbr AS class_nbr, w.scope AS scope
        FROM watchers w JOIN cart_rows c ON c.user_id = w.user_id
        WHERE c.course_code = ? AND w.status = 'running'
        ORDER BY w.activation_order, w.user_id`
     )
     .all(courseCode);
-}
-
-function queuePositionsForUser(userId) {
-  const mine = db.prepare('SELECT activation_order FROM watchers WHERE user_id = ?').get(userId);
-  if (!mine?.activation_order) return [];
-  return db
-    .prepare(
-      `SELECT c.course_code AS courseCode,
-              1 + (SELECT COUNT(*) FROM watchers earlier
-                   JOIN cart_rows earlier_cart ON earlier_cart.user_id = earlier.user_id
-                   WHERE earlier_cart.course_code = c.course_code
-                     AND earlier.auto_enroll = 1
-                     AND earlier.activation_order < ?) AS position,
-              (SELECT COUNT(*) FROM watchers queued
-                   JOIN cart_rows queued_cart ON queued_cart.user_id = queued.user_id
-                   WHERE queued_cart.course_code = c.course_code
-                     AND queued.auto_enroll = 1) AS total
-       FROM cart_rows c
-       WHERE c.user_id = ?
-       GROUP BY c.course_code
-       HAVING total > 1
-       ORDER BY c.course_code`
-    )
-    .all(mine.activation_order, userId);
-}
-
-// Una fecha sin hora no autoriza una matrícula automática: antes de que el
-// usuario llegue a su appointment exacto, PeopleSoft la rechazaría. El watcher
-// sigue avisando; auto-enroll se habilita cuando se conoce una hora concreta
-// (el disparo programado sirve como fuente) o cuando el portal la publique.
-function autoEnrollEligibility(owner, now = Date.now()) {
-  if (owner.auto_enroll !== 1) return { ok: false, reason: 'solo-notificar' };
-  if (owner.appointment_at && now < new Date(owner.appointment_at).getTime()) return { ok: false, reason: 'antes-de-appointment' };
-  if (!owner.appointment_at) {
-    const window = db
-      .prepare('SELECT starts_at, precision FROM enrollment_windows WHERE user_id = ? ORDER BY starts_at LIMIT 1')
-      .get(owner.user_id);
-    if (window?.precision !== 'datetime') return { ok: false, reason: 'appointment-sin-hora' };
-    if (now < new Date(window.starts_at).getTime()) return { ok: false, reason: 'antes-de-appointment' };
-  }
-  if (!hasLiveCredentials(owner.user_id)) return { ok: false, reason: 'sin-credencial' };
-  return { ok: true };
 }
 
 function seatState(courseCode, term) {
@@ -597,7 +378,7 @@ async function handleCourseScan(target, progress = {}) {
   for (const owner of owners) {
     if (!hasLiveCredentials(owner.user_id)) {
       pauseWatcher(owner.user_id, 'credentials-required', 'No hay credencial guardada');
-      emit({ type: 'notice', userId: owner.user_id, level: 'error', title: 'Watcher detenido: no hay credencial guardada', body: 'Iniciá sesión de nuevo para volver a consultar el portal.', key: 'watcher-credentials-required' });
+      emit({ type: 'notice', userId: owner.user_id, level: 'error', title: 'Watcher detenido: no hay credencial guardada', body: 'Inicia sesión de nuevo para volver a consultar el portal.', key: 'watcher-credentials-required' });
     }
   }
   const credentialedOwners = watchersForCourse(target.courseCode);
@@ -688,17 +469,15 @@ async function handleCourseScan(target, progress = {}) {
           userId,
           level: 'info',
           title: `Abrieron grupo nuevo de ${target.courseCode}`,
-          body: `${labels} tiene cupo. Entrá al carrito para cambiar de sección.`,
+          body: `${labels} tiene cupo. Entra al carrito para cambiar de sección.`,
           key: `watcher-new-section:${target.courseCode}:${newOpen.map((section) => section.class_nbr).join('|')}`,
         });
       }
     }
   }
 
-  // Solo la sección que el usuario eligió puede disparar inscripción. Otra
-  // sección abierta es una sugerencia de swap, no permiso para cambiarle el
-  // horario a alguien. Todos reciben la push de oportunidad; solo quienes
-  // aceptaron auto-enroll con credencial viva entran en la cola FIFO.
+  // A seat opening in the section the student chose is announced, never
+  // taken: the student confirms the enrollment in the app.
   const openedByUser = new Map();
   for (const owner of activeOwners) {
     if (!scopeWatches(owner.scope, 'seats')) continue;
@@ -709,34 +488,15 @@ async function handleCourseScan(target, progress = {}) {
     classNbrs.push(owner.class_nbr);
     openedByUser.set(owner.user_id, classNbrs);
   }
-  const candidates = [];
   for (const [userId, classNbrs] of openedByUser) {
-    const owner = activeOwners.find((entry) => entry.user_id === userId);
-    const eligible = autoEnrollEligibility(owner);
     emit({
       type: 'notice',
       userId,
       level: 'info',
       title: `Apareció cupo en ${target.courseCode}`,
-      body: eligible.ok
-        ? `Tu sección (NRC ${classNbrs.join(', ')}) tiene cupo; quedaste en la fila de inscripción.`
-        : `Tu sección (NRC ${classNbrs.join(', ')}) tiene cupo; entrá a confirmar.`,
+      body: `Tu sección (NRC ${classNbrs.join(', ')}) tiene cupo; entra a confirmar tu inscripción.`,
       key: `watcher-seat-open:${target.courseCode}:${classNbrs.join('|')}`,
     });
-    if (eligible.ok) candidates.push({ ...owner, classNbrs });
-    else if (eligible.reason === 'antes-de-appointment' || eligible.reason === 'appointment-sin-hora') {
-      emit({ type: 'log', userId, message: 'Hay cupo, pero tu ventana de inscripción todavía no permite auto-inscribir.' });
-    }
-  }
-
-  for (const candidate of candidates.sort((a, b) => a.activation_order - b.activation_order || a.user_id - b.user_id)) {
-    const position = candidates.findIndex((entry) => entry.user_id === candidate.user_id) + 1;
-    emit({ type: 'log', userId: candidate.user_id, message: `Se detectó cupo nuevo — posición ${position} en la fila FIFO; inscribiendo...` });
-    const result = await enrollWatcherCandidate(candidate.user_id, 'cupo detectado').catch(() => null);
-    // Un resultado exitoso consume el asiento observado. Seguir enviando
-    // asistentes después de eso solo castiga al portal y a quienes ya perdieron
-    // el cupo; en el siguiente snapshot se abre una nueva ronda si reaparece.
-    if (result?.ok && result.results.some((entry) => entry.success)) break;
   }
 }
 
@@ -792,31 +552,29 @@ function disarmSharedWatcherIfIdle() {
   lastCourseKey = null;
 }
 
+export const WATCHER_ENROLLS_NOTHING = 'El vigía solo avisa: la inscripción la confirmas tú.';
+
 export function startWatcher(userId, { autoEnroll = false, appointmentAt = null, scope = DEFAULT_WATCHER_SCOPE } = {}) {
   if (!WATCHER_SCOPES.includes(scope)) throw new Error(`Alcance de watcher desconocido: ${scope}`);
-  // Un grupo nuevo nunca inscribe a nadie: es una sección que la persona no
-  // eligió, y meterla ahí le cambiaría el horario. Por eso vigilar SOLO grupos
-  // nuevos y pedir auto-inscripción es una combinación sin significado, y se
-  // rechaza acá en vez de aceptarla y no cumplirla en silencio.
-  if (autoEnroll && scope === 'groups') {
-    throw new Error('La auto-inscripción necesita vigilar el cupo de tu sección: elegí "cupos" o "ambas"');
-  }
+  // The write lane still passes autoEnroll: false and appointmentAt: null.
+  // Anything else asks for what no longer exists, and is refused out loud.
+  if (autoEnroll || appointmentAt != null) throw new Error(WATCHER_ENROLLS_NOTHING);
   stopWatcher(userId);
   const activationOrder = db.prepare('SELECT COALESCE(MAX(activation_order), 0) + 1 AS next FROM watchers').get().next;
   db.prepare(
     `INSERT INTO watchers (user_id, interval_ms, auto_enroll, activation_order, appointment_at, scope)
-     VALUES (?, ?, ?, ?, ?, ?)
+     VALUES (?, ?, 0, ?, NULL, ?)
      ON CONFLICT(user_id) DO UPDATE SET interval_ms = excluded.interval_ms,
-       auto_enroll = excluded.auto_enroll, activation_order = excluded.activation_order,
-       appointment_at = excluded.appointment_at, scope = excluded.scope, status = 'running', pause_reason = NULL,
+       auto_enroll = 0, activation_order = excluded.activation_order,
+       appointment_at = NULL, scope = excluded.scope, status = 'running', pause_reason = NULL,
        consecutive_failures = 0, last_started_at = datetime('now'), created_at = datetime('now')`
-  ).run(userId, watcherTickMs(), autoEnroll ? 1 : 0, activationOrder, appointmentAt, scope);
+  ).run(userId, watcherTickMs(), activationOrder, scope);
   armSharedWatcher();
   publishWatcherState();
   emit({
     type: 'log',
     userId,
-    message: `Watcher compartido activado (${WATCHER_SCOPE_LABELS[scope]} · ${autoEnroll ? `auto-inscripción FIFO #${activationOrder}` : 'solo notificar'} · ciclo efectivo: ${Math.round(effectiveWatcherIntervalMs() / 1000)}s)`,
+    message: `Watcher compartido activado (${WATCHER_SCOPE_LABELS[scope]}, solo avisa, ciclo efectivo: ${Math.round(effectiveWatcherIntervalMs() / 1000)}s)`,
   });
 }
 
@@ -832,54 +590,31 @@ export function stopWatcher(userId) {
 }
 
 // ── Restauración al arrancar ───────────────────────────────────────────────
-// Un disparo cuya hora pasó mientras el server estaba caído se ejecuta igual
-// si el atraso es corto (el reboot de las 5:59 no puede costar el cupo de las
-// 6:00); si ya pasó hace rato, avisar es más honesto que someter un carrito
-// viejo sin que nadie lo pida.
-const LATE_FIRE_GRACE_MS = 30 * 60_000;
-
-export function restoreTimers(now = Date.now()) {
-  const restored = { schedules: 0, watchers: 0, dropped: 0 };
-
-  for (const row of db.prepare("SELECT user_id, at_iso FROM schedules WHERE state = 'pending'").all()) {
-    const at = new Date(row.at_iso).getTime();
-    if (at <= now - LATE_FIRE_GRACE_MS) {
-      db.prepare("UPDATE schedules SET state = 'missed', updated_at = datetime('now'), last_error = 'El agente estaba detenido fuera de la tolerancia' WHERE user_id = ?").run(row.user_id);
-      emit({
-        type: 'notice',
-        userId: row.user_id,
-        level: 'error',
-        title: 'Tu inscripción programada no se ejecutó',
-        body: `El server estuvo caído a las ${new Date(at).toLocaleString('es-DO')}. Programala de nuevo o inscribí ahora.`,
-        key: `schedule-missed:${row.at_iso}`,
-      });
-      restored.dropped++;
-      continue;
-    }
-    armSchedule(row.user_id, row.at_iso);
-    restored.schedules++;
-  }
-
-  const watcherCount = activeWatcherCount();
-  if (watcherCount) armSharedWatcher();
-  restored.watchers = watcherCount;
-  return restored;
+// Only the seat watcher comes back. Whatever the previous version left armed
+// to enroll by itself is turned off first (retireSelfEnrollment).
+export function restoreTimers() {
+  const retired = retireSelfEnrollment();
+  const watchers = activeWatcherCount();
+  if (watchers) armSharedWatcher();
+  return { watchers, retired };
 }
 
 // Un timeout durante submit no autoriza otro submit. Al iniciar, si la
 // autorización sigue disponible, refrescamos Mi Horario contra el portal y
 // dejamos evidencia de la reconciliación; la UI puede mostrar el resultado y
-// la persona decide cualquier acción posterior.
+// la persona decide cualquier acción posterior. Only old schedules produced
+// these rows; reading Mi Horario after an unknown submit is kept for them and
+// for the confirmed enrollment that comes next.
 export async function reconcileUncertainSchedules() {
   const rows = db.prepare("SELECT user_id, at_iso FROM schedules WHERE state = 'uncertain'").all();
   for (const row of rows) {
     if (!hasLiveCredentials(row.user_id)) {
-      emit({ type: 'notice', userId: row.user_id, level: 'error', title: 'Inscripción incierta requiere revisión', body: 'El agente se detuvo durante el submit y no hay credencial vigente para reconciliar. Revisá Mi Horario antes de reintentar.', key: `schedule-uncertain:${row.at_iso}` });
+      emit({ type: 'notice', userId: row.user_id, level: 'error', title: 'Inscripción incierta requiere revisión', body: 'El agente se detuvo durante el envío y no hay credencial vigente para reconciliar. Revisa Mi Horario antes de reintentar.', key: `schedule-uncertain:${row.at_iso}` });
       continue;
     }
     try {
       await withPage(row.user_id, (page) => syncSchedule(page, { userId: row.user_id }), { retry: true });
-      db.prepare("UPDATE schedules SET state = 'reconciled', updated_at = datetime('now'), last_error = 'Mi Horario fue actualizado tras un submit incierto; verificá el resultado antes de volver a programar.' WHERE user_id = ?").run(row.user_id);
+      db.prepare("UPDATE schedules SET state = 'reconciled', updated_at = datetime('now'), last_error = 'Mi Horario fue actualizado tras un envío incierto; verifica el resultado antes de volver a inscribirte.' WHERE user_id = ?").run(row.user_id);
       emit({ type: 'notice', userId: row.user_id, level: 'info', title: 'Inscripción reconciliada', body: 'Actualizamos Mi Horario tras un submit incierto. No se envió ningún segundo submit.', key: `schedule-reconciled:${row.at_iso}` });
     } catch (error) {
       emit({ type: 'notice', userId: row.user_id, level: 'error', title: 'No se pudo reconciliar la inscripción incierta', body: error.message, key: `schedule-reconcile-error:${row.at_iso}` });

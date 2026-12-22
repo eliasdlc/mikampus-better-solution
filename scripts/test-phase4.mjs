@@ -1,6 +1,6 @@
-// Contrato de las piezas que completan L4: prioridad FIFO persistida, respeto
-// por el appointment y alerta independiente al operador. No abre Chromium ni
-// toca el portal real.
+// Contrato de las piezas que completan L4: un cupo abierto se avisa a cada
+// dueño y no inscribe a nadie, y la alerta independiente al operador. No abre
+// Chromium ni toca el portal real.
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -17,6 +17,7 @@ const { saveSection } = await import('../src/peoplesoft/catalog.js');
 const { scrapedSectionSchema } = await import('../src/shared/schemas.ts');
 const { writeCredential } = await import('../src/credentialStore.js');
 const scheduler = await import('../src/scheduler.js');
+const enrollments = await import('../src/enrollments.js');
 const operator = await import('../src/operatorNotify.js');
 
 const section = (status) =>
@@ -32,14 +33,14 @@ try {
                 VALUES (?, 0, 'ICC-321', 'ICC-321', 'ICC-321', '1000', 'closed')`).run(userId);
   }
   writeCredential({ username: 'operator', password: 'secret' });
-  const past = new Date(Date.now() - 60_000).toISOString();
-  // Usuario 2 se activó primero: debe recibir el único intento aunque el rowid
-  // y el orden de inserción favorezcan al usuario 1.
-  db.prepare(`INSERT INTO watchers (user_id, interval_ms, auto_enroll, activation_order, appointment_at)
-              VALUES (1, 45000, 1, 20, ?), (2, 45000, 1, 10, ?)`).run(past, past);
+  // Two watchers on the same section, in the old FIFO order.
+  db.prepare(`INSERT INTO watchers (user_id, interval_ms, activation_order)
+              VALUES (1, 45000, 20), (2, 45000, 10)`).run();
 
   const calls = [];
-  const restoreRunner = scheduler.setWatcherEnrollmentRunner(async (userId) => {
+  const events = [];
+  const unsubscribe = scheduler.onEvent((event) => events.push(event));
+  const restoreSubmitter = enrollments.setEnrollmentSubmitter(async (userId) => {
     calls.push(userId);
     return { ok: true, results: [{ success: true, classLabel: 'ICC-321', message: 'Success' }] };
   });
@@ -47,15 +48,17 @@ try {
   try {
     await scheduler.runSharedWatcherTick();
   } finally {
-    restoreRunner();
+    restoreSubmitter();
     restoreScanner();
+    unsubscribe();
   }
-  assert.deepEqual(calls, [2], 'un asiento se intenta una vez, para el primer watcher FIFO');
+  assert.deepEqual(calls, [], 'un asiento abierto no inscribe a nadie');
   assert.deepEqual(
-    scheduler.getState(1).watcher.queue.map((item) => ({ ...item })),
-    [{ courseCode: 'ICC-321', position: 2, total: 2 }],
-    'la posición visible sale del orden persistido, no de memoria'
+    events.filter((event) => event.type === 'notice' && /Apareció cupo/.test(event.title)).map((event) => event.userId).sort(),
+    [1, 2],
+    'cada dueño recibe el aviso para confirmar'
   );
+  assert.equal('queue' in scheduler.getState(1).watcher, false, 'no hay fila de inscripción que mostrar');
 
   let alerts = 0;
   const restoreTransport = operator.setOperatorTransport(async () => {
@@ -77,4 +80,4 @@ try {
   await rm(dir, { recursive: true, force: true });
 }
 
-console.log('✓ fase 4: watcher FIFO, cola persistida y fallback del operador');
+console.log('✓ fase 4: el cupo abierto se avisa sin inscribir, y fallback del operador');
