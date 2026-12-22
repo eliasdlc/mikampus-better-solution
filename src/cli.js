@@ -326,13 +326,14 @@ async function teamsSync() {
 async function llavero() {
   const sub = process.argv[3] || 'estado';
   const store = await import('./credentialStore.js');
-  const { keychainStateLabel } = await import('./keychain.js');
+  const { keychainStateLabel, keychainReasonLabel } = await import('./keychain.js');
   const labels = store.SECRET_LABELS;
   if (sub === 'estado') {
     const report = store.verifyKeychainSecrets();
     const { keychain } = report;
     console.log(`Archivo: ${store.credentialFilePath()}`);
-    console.log(`Llavero: ${keychain.backend ?? 'ninguno'}, ${keychainStateLabel(keychain.state)}${keychain.detail ? ` (${keychain.detail})` : ''}`);
+    const reason = keychainReasonLabel(keychain.reason);
+    console.log(`Llavero: ${keychain.backend ?? 'ninguno'}, ${keychainStateLabel(keychain.state)}${reason ? ` (${reason})` : ''}`);
     for (const key of store.SECRET_KEYS) {
       const where = report.locations[key];
       let text = 'no guardada';
@@ -361,6 +362,9 @@ async function llavero() {
     }
     if (result.moved.length === 0) console.log('No había secretos en el archivo: nada que mover.');
     else console.log(`${result.moved.length} secreto(s) movido(s) al llavero: ${result.moved.map((key) => labels[key]).join(', ')}. Cada uno se leyó de vuelta antes de vaciarlo del archivo.`);
+    if (result.conflicts?.length) {
+      console.log(`Otro proceso de mikampus cambió a la vez: ${result.conflicts.map((key) => labels[key]).join(', ')}. Si algo deja de entrar, vuelve a iniciar sesión en la app.`);
+    }
     if (result.pendingDelete?.length) console.log(`Siguen pendientes de borrar del llavero: ${result.pendingDelete.map((key) => labels[key]).join(', ')}.`);
     return;
   }

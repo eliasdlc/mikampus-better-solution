@@ -190,6 +190,48 @@ conserva el archivo, porque es el único registro de qué quedó allá. Las entr
 llevan un hash de la ruta del archivo, así que un data dir de prueba nunca pisa
 las del de verdad.
 
+### Varios procesos a la vez
+
+El agente, la CLI, el timer de `aula-a-kino` y el MCP pueden escribir el
+archivo al mismo tiempo (un token nuevo de la PVA mientras otro proceso guarda
+la llave de acceso, o un login en ese momento). Cada cambio del archivo toma un
+lock entre procesos (`credenciales.env.lock`, creado con O_EXCL, que funciona
+igual en Linux, macOS y Windows), vuelve a leer el archivo y aplica solo su
+propio cambio, así que ninguna escritura borra del índice lo que agregó otra.
+El lock se tiene solo mientras se lee y se escribe el archivo, nunca durante una
+llamada al llavero. Un lock de un proceso muerto se detecta por su pid, y uno de
+un proceso colgado vence a los 10 s: ninguno bloquea un login más que eso. Las
+lecturas no toman el lock.
+
+Lo que el lock garantiza es que ningún secreto queda en el llavero sin que el
+índice lo nombre o lo anote para borrar. Lo que no garantiza es el orden: si un
+proceso cierra sesión justo mientras otro guarda un token, puede ganar
+cualquiera de los dos, y en el peor caso el token recién escrito se pierde y se
+saca uno nuevo en la próxima sincronización. Un proceso que muere entre guardar
+en el llavero y anotarlo en el índice sí puede dejar una entrada huérfana; se
+borra con "borrar todo" o a mano (abajo).
+
+### Mover o copiar la carpeta de datos
+
+Las entradas del llavero llevan un hash de la ruta real de la carpeta de datos
+(un enlace simbólico a la misma carpeta da la misma ruta). A propósito, no
+siguen a una carpeta movida o copiada: si lo hicieran, cerrar sesión en una
+copia borraría la contraseña del original. Mover la carpeta de datos es volver a
+iniciar sesión en mikampus, y las entradas viejas quedan en el llavero. Para
+quitarlas a mano, busca "mikampus" en la app de llaveros del sistema y borra las
+que ya no uses: Contraseñas y claves (Seahorse) o KWallet en Linux, Acceso a
+Llaveros en macOS, el Administrador de credenciales (Credenciales web) en
+Windows. Desde una terminal en Linux, `secret-tool clear service mikampus`
+borra todas las de mikampus de una vez, incluidas las de la carpeta actual.
+
+### Qué dice el estado cuando el llavero falla
+
+`mikampus status`, `mikampus llavero estado` y Ajustes dicen el estado del
+llavero y una razón de una lista cerrada (`REASONS` en `src/keychain.js`:
+bloqueado, sin servicio, sin respuesta y así). Lo que la herramienta escribe en
+su salida de error solo se usa para clasificar la falla y se descarta, porque
+una herramienta podría repetir ahí lo que recibió, o sea el secreto.
+
 ### Lo que el llavero no protege
 
 El llavero protege los secretos en reposo: una copia del disco, un backup del

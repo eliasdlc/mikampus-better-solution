@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 // `secret-tool` (Secret Service de freedesktop) en Linux, `security` en macOS y
 // el PasswordVault de Windows a través de PowerShell. Sin dependencias nuevas.
 //
-// Tres reglas que no se negocian:
+// Cuatro reglas que no se negocian:
 //
 // 1. El secreto nunca viaja en argv, en una variable de entorno ni en un log.
 //    argv lo ve cualquier proceso del equipo en `ps`; el entorno lo heredan los
@@ -14,6 +14,10 @@ import { spawnSync } from 'node:child_process';
 //    de systemd a las 3 de la mañana). Esperar para siempre no es una opción.
 // 3. Cada falla tiene nombre. Quien llama decide qué hacer con `locked`,
 //    `unavailable` o `timeout`; nunca recibe un error genérico ni una excepción.
+// 4. Lo que la herramienta escribe en stderr se usa para clasificar la falla y
+//    se descarta. Una herramienta indiscreta podría repetir ahí lo que recibió
+//    por stdin, o sea el secreto: por eso hacia afuera solo sale una razón de
+//    una lista cerrada (REASONS), nunca texto de la herramienta.
 //
 // Estados que devuelve cada operación:
 //   ok          la operación se hizo (y `value` trae el secreto, si era lectura)
@@ -24,12 +28,36 @@ import { spawnSync } from 'node:child_process';
 //   unsupported este sistema no tiene la herramienta
 //   timeout     la herramienta no respondió a tiempo (casi siempre: esperando
 //               que alguien desbloquee)
-//   error       cualquier otra cosa; `detail` dice qué, sin el secreto
+//   error       cualquier otra cosa; `reason` dice cuál, de la lista cerrada
 
 export const KEYCHAIN_SERVICE = 'mikampus';
 export const KEYCHAIN_TIMEOUT_MS = 5000;
 
-const MAX_DETAIL = 200;
+/** Las únicas razones que una falla puede llevar hacia afuera. */
+export const REASONS = Object.freeze({
+  'keychain-off': 'MIKAMPUS_KEYCHAIN=off',
+  'no-backend': 'este sistema no tiene un llavero conocido',
+  'tool-missing': 'la herramienta del llavero no está instalada',
+  'tool-timeout': 'la herramienta del llavero no respondió a tiempo',
+  'tool-killed': 'la herramienta del llavero terminó por una señal',
+  'spawn-failed': 'no se pudo lanzar la herramienta del llavero',
+  'collection-locked': 'el llavero está bloqueado',
+  'entry-locked': 'la entrada existe pero el llavero está bloqueado',
+  'no-secret-service': 'no hay servicio de llavero en esta sesión',
+  'foreign-format': 'la entrada del llavero no tiene el formato de mikampus',
+  'not-accepted': 'el llavero no aceptó la entrada',
+  'readback-mismatch': 'el llavero devolvió otro valor al leerlo',
+  'tool-error': 'la herramienta del llavero falló',
+});
+
+const DEFAULT_REASON = {
+  off: 'keychain-off',
+  unsupported: 'no-backend',
+  locked: 'collection-locked',
+  unavailable: 'no-secret-service',
+  timeout: 'tool-timeout',
+  error: 'tool-error',
+};
 
 /** `off` si el entorno lo apaga; `auto` en cualquier otro caso. */
 export function keychainMode(env = process.env) {
@@ -44,8 +72,8 @@ export function keychainBackend(platform = process.platform) {
   return null;
 }
 
-function detailOf(text) {
-  return String(text ?? '').trim().replace(/\s+/g, ' ').slice(0, MAX_DETAIL);
+function fail(state, reason = DEFAULT_REASON[state]) {
+  return { state, reason };
 }
 
 function run(command, args, { input = '', env, timeoutMs }) {
@@ -59,25 +87,26 @@ function run(command, args, { input = '', env, timeoutMs }) {
     maxBuffer: 1024 * 1024,
   });
   if (result.error) {
-    if (result.error.code === 'ENOENT') return { failure: 'unsupported', detail: `${command} no está instalado` };
-    if (result.error.code === 'ETIMEDOUT') return { failure: 'timeout', detail: `${command} no respondió en ${timeoutMs} ms` };
-    return { failure: 'error', detail: detailOf(result.error.message) };
+    if (result.error.code === 'ENOENT') return { failure: fail('unsupported', 'tool-missing') };
+    if (result.error.code === 'ETIMEDOUT') return { failure: fail('timeout', 'tool-timeout') };
+    return { failure: fail('error', 'spawn-failed') };
   }
-  if (result.signal) return { failure: 'timeout', detail: `${command} terminó por ${result.signal}` };
+  if (result.signal) return { failure: fail('timeout', 'tool-killed') };
   return { code: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
 }
 
 // ── Linux: secret-tool ────────────────────────────────────────────────────
 
 // secret-tool sale con 1 tanto si la entrada no existe como si el servicio
-// falló; lo que los separa es stderr: vacío significa "no está".
+// falló; lo que los separa es stderr: vacío significa "no está" (o bloqueado
+// sin pantalla, ver silentFailure).
 function classifySecretTool(stderr) {
   const text = stderr.toLowerCase();
-  if (/locked|is locked|unlock|dismissed/.test(text)) return 'locked';
+  if (/locked|is locked|unlock|dismissed/.test(text)) return fail('locked');
   if (/dbus|d-bus|org\.freedesktop\.secrets|was not provided|no such interface|autolaunch|session bus|cannot connect/.test(text)) {
-    return 'unavailable';
+    return fail('unavailable');
   }
-  return 'error';
+  return fail('error');
 }
 
 function secretToolAttributes(instance, account) {
@@ -91,40 +120,34 @@ function secretToolAttributes(instance, account) {
 // "Cannot get secret of a locked object" en stderr) si existe, y nada si no.
 // Solo se pregunta cuando la respuesta parece "no está"; si la entrada estaba
 // desbloqueada, lo que search escriba en stdout se descarta sin mirarlo.
-function secretToolEntryExists(instance, account, options) {
-  const out = run('secret-tool', ['search', ...secretToolAttributes(instance, account)], options);
-  if (out.failure) return { failure: out.failure, detail: out.detail };
-  return { exists: /^\[/m.test(out.stdout) };
-}
-
 function silentFailure(instance, account, options) {
-  const probe = secretToolEntryExists(instance, account, options);
-  if (probe.failure) return { state: probe.failure, detail: probe.detail };
-  return probe.exists ? { state: 'locked', detail: 'la entrada existe pero el llavero está bloqueado' } : { state: 'missing' };
+  const out = run('secret-tool', ['search', ...secretToolAttributes(instance, account)], options);
+  if (out.failure) return out.failure;
+  return /^\[/m.test(out.stdout) ? fail('locked', 'entry-locked') : { state: 'missing' };
 }
 
 const secretTool = {
   get(instance, account, options) {
     const out = run('secret-tool', ['lookup', ...secretToolAttributes(instance, account)], options);
-    if (out.failure) return { state: out.failure, detail: out.detail };
+    if (out.failure) return out.failure;
     if (out.code === 0) return { state: 'ok', value: out.stdout.replace(/\n$/, '') };
     if (!out.stderr.trim()) return silentFailure(instance, account, options);
-    return { state: classifySecretTool(out.stderr), detail: detailOf(out.stderr) };
+    return classifySecretTool(out.stderr);
   },
   set(instance, account, value, options) {
     const label = `${KEYCHAIN_SERVICE}: ${account}`;
     const out = run('secret-tool', ['store', `--label=${label}`, ...secretToolAttributes(instance, account)], { ...options, input: value });
-    if (out.failure) return { state: out.failure, detail: out.detail };
+    if (out.failure) return out.failure;
     if (out.code === 0) return { state: 'ok' };
-    return { state: classifySecretTool(out.stderr), detail: detailOf(out.stderr) };
+    return classifySecretTool(out.stderr);
   },
   delete(instance, account, options) {
     const out = run('secret-tool', ['clear', ...secretToolAttributes(instance, account)], options);
-    if (out.failure) return { state: out.failure, detail: out.detail };
+    if (out.failure) return out.failure;
     // Para quien llama, borrar algo que no existe es éxito.
     if (out.code === 0) return { state: 'ok' };
     if (!out.stderr.trim()) return silentFailure(instance, account, options);
-    return { state: classifySecretTool(out.stderr), detail: detailOf(out.stderr) };
+    return classifySecretTool(out.stderr);
   },
 };
 
@@ -145,9 +168,9 @@ function macService(instance) {
 // errSecAuthFailed, que es lo que un llavero bloqueado sin pantalla contesta.
 function classifySecurity(code, stderr) {
   const text = stderr.toLowerCase();
-  if (code === 44 || /could not be found/.test(text)) return 'missing';
-  if (code === 36 || code === 51 || /interaction is not allowed|locked|user canceled/.test(text)) return 'locked';
-  return 'error';
+  if (code === 44 || /could not be found/.test(text)) return { state: 'missing' };
+  if (code === 36 || code === 51 || /interaction is not allowed|locked|user canceled/.test(text)) return fail('locked');
+  return fail('error');
 }
 
 function macArgsSafe(value) {
@@ -160,32 +183,28 @@ function macArgsSafe(value) {
 const security = {
   get(instance, account, options) {
     const out = run('security', ['find-generic-password', '-s', macService(instance), '-a', account, '-w'], options);
-    if (out.failure) return { state: out.failure, detail: out.detail };
-    if (out.code !== 0) {
-      const state = classifySecurity(out.code, out.stderr);
-      return state === 'missing' ? { state } : { state, detail: detailOf(out.stderr) };
-    }
+    if (out.failure) return out.failure;
+    if (out.code !== 0) return classifySecurity(out.code, out.stderr);
     const raw = out.stdout.replace(/\n$/, '');
-    if (!raw.startsWith(MAC_PREFIX)) return { state: 'error', detail: 'la entrada del llavero no tiene el formato de mikampus' };
+    if (!raw.startsWith(MAC_PREFIX)) return fail('error', 'foreign-format');
     return { state: 'ok', value: Buffer.from(raw.slice(MAC_PREFIX.length), 'base64').toString('utf8') };
   },
   set(instance, account, value, options) {
     const data = Buffer.from(MAC_PREFIX + Buffer.from(value, 'utf8').toString('base64'), 'utf8').toString('hex');
     const line = `add-generic-password -U -s ${macArgsSafe(macService(instance))} -a ${macArgsSafe(account)} -l ${macArgsSafe(`${KEYCHAIN_SERVICE}:${account}`)} -X ${data}\n`;
     const out = run('security', ['-i'], { ...options, input: line });
-    if (out.failure) return { state: out.failure, detail: out.detail };
+    if (out.failure) return out.failure;
     // En modo interactivo el código de salida no siempre refleja el comando:
     // un error queda escrito en stderr.
     if (out.code === 0 && !out.stderr.trim()) return { state: 'ok' };
-    const state = classifySecurity(out.code, out.stderr);
-    return { state: state === 'missing' ? 'error' : state, detail: detailOf(out.stderr) };
+    const result = classifySecurity(out.code, out.stderr);
+    return result.state === 'missing' ? fail('error', 'not-accepted') : result;
   },
   delete(instance, account, options) {
     const out = run('security', ['delete-generic-password', '-s', macService(instance), '-a', account], options);
-    if (out.failure) return { state: out.failure, detail: out.detail };
+    if (out.failure) return out.failure;
     if (out.code === 0) return { state: 'ok' };
-    const state = classifySecurity(out.code, out.stderr);
-    return state === 'missing' ? { state } : { state, detail: detailOf(out.stderr) };
+    return classifySecurity(out.code, out.stderr);
   },
 };
 
@@ -219,28 +238,28 @@ function powershellRun(kind, request, options) {
 function classifyPowershell(out) {
   if (out.code === 44) return { state: 'missing' };
   const text = out.stderr.toLowerCase();
-  if (/windows\.security\.credentials|unable to find type|typenotfound/.test(text)) return { state: 'unavailable', detail: detailOf(out.stderr) };
-  return { state: 'error', detail: detailOf(out.stderr) };
+  if (/windows\.security\.credentials|unable to find type|typenotfound/.test(text)) return fail('unavailable');
+  return fail('error');
 }
 
 const powershell = {
   get(instance, account, options) {
     const out = powershellRun('get', { resource: macService(instance), account }, options);
-    if (out.failure) return { state: out.failure, detail: out.detail };
+    if (out.failure) return out.failure;
     if (out.code === 0) return { state: 'ok', value: Buffer.from(out.stdout.trim(), 'base64').toString('utf8') };
     return classifyPowershell(out);
   },
   set(instance, account, value, options) {
     const secret = Buffer.from(value, 'utf8').toString('base64');
     const out = powershellRun('set', { resource: macService(instance), account, secret }, options);
-    if (out.failure) return { state: out.failure, detail: out.detail };
+    if (out.failure) return out.failure;
     if (out.code === 0) return { state: 'ok' };
     const result = classifyPowershell(out);
-    return result.state === 'missing' ? { state: 'error', detail: 'el llavero no aceptó la entrada' } : result;
+    return result.state === 'missing' ? fail('error', 'not-accepted') : result;
   },
   delete(instance, account, options) {
     const out = powershellRun('delete', { resource: macService(instance), account }, options);
-    if (out.failure) return { state: out.failure, detail: out.detail };
+    if (out.failure) return out.failure;
     if (out.code === 0) return { state: 'ok' };
     return classifyPowershell(out);
   },
@@ -249,9 +268,9 @@ const powershell = {
 const BACKENDS = { 'secret-tool': secretTool, security, powershell };
 
 function resolve({ platform = process.platform, env = process.env, timeoutMs = KEYCHAIN_TIMEOUT_MS } = {}) {
-  if (keychainMode(env) === 'off') return { failure: { state: 'off', detail: 'MIKAMPUS_KEYCHAIN=off' } };
+  if (keychainMode(env) === 'off') return { failure: fail('off') };
   const name = keychainBackend(platform);
-  if (!name) return { failure: { state: 'unsupported', detail: `sin llavero conocido para ${platform}` } };
+  if (!name) return { failure: fail('unsupported') };
   return { backend: BACKENDS[name], options: { env, timeoutMs } };
 }
 
@@ -260,11 +279,20 @@ function guardName(instance, account) {
   if (!/^[A-Z0-9_]{1,64}$/.test(account)) throw new Error('cuenta de llavero inválida');
 }
 
+// La última puerta: hacia afuera sale el estado, el valor si era una lectura
+// exitosa, y una razón de la lista cerrada. Nada más, venga de donde venga.
+function seal(result) {
+  if (result.state === 'ok') return 'value' in result ? { state: 'ok', value: result.value } : { state: 'ok' };
+  if (result.state === 'missing') return { state: 'missing' };
+  const reason = Object.hasOwn(REASONS, result.reason) ? result.reason : (DEFAULT_REASON[result.state] ?? 'tool-error');
+  return { state: result.state, reason };
+}
+
 /** Lee un secreto. Nunca lanza por una falla del llavero: devuelve su estado. */
 export function keychainGet(instance, account, options) {
   guardName(instance, account);
   const { backend, options: runOptions, failure } = resolve(options);
-  return failure ?? backend.get(instance, account, runOptions);
+  return seal(failure ?? backend.get(instance, account, runOptions));
 }
 
 /** Guarda un secreto (reemplaza el anterior). El valor entra por stdin. */
@@ -272,14 +300,14 @@ export function keychainSet(instance, account, value, options) {
   guardName(instance, account);
   if (typeof value !== 'string' || value === '') throw new Error('el llavero no guarda valores vacíos');
   const { backend, options: runOptions, failure } = resolve(options);
-  return failure ?? backend.set(instance, account, value, runOptions);
+  return seal(failure ?? backend.set(instance, account, value, runOptions));
 }
 
 /** Borra un secreto. Borrar lo que no existe devuelve `missing`, que es éxito. */
 export function keychainDelete(instance, account, options) {
   guardName(instance, account);
   const { backend, options: runOptions, failure } = resolve(options);
-  return failure ?? backend.delete(instance, account, runOptions);
+  return seal(failure ?? backend.delete(instance, account, runOptions));
 }
 
 /** Mensaje en español para cada estado, para la UI y la CLI. */
@@ -298,4 +326,9 @@ export function keychainStateLabel(state) {
       error: 'falló',
     }[state] ?? state
   );
+}
+
+/** Mensaje en español para una razón de la lista cerrada. */
+export function keychainReasonLabel(reason) {
+  return REASONS[reason] ?? null;
 }
