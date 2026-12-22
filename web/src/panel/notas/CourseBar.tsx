@@ -13,6 +13,9 @@ export function CourseBar({ standing, label }: { standing: Standing; label: stri
   const line = need === null ? null : Math.min(100, Math.max(0, need));
   // The caption sits left of the line, or to its right when the line is near the start.
   const captionAtEnd = line !== null && line > 30;
+  // A line that crosses the end of the fill would strike the number out, so the
+  // number moves to the left of the line.
+  const crossed = line !== null && line > 14 && line <= fill && line > fill - 14;
   return (
     <div role="img" aria-label={label} className="flex flex-col gap-1">
       <div className="relative h-5">
@@ -28,8 +31,13 @@ export function CourseBar({ standing, label }: { standing: Standing; label: stri
       </div>
       <div className="bg-pv-d3 relative h-[18px] rounded-[4px] shadow-[inset_0_0_0_1px_var(--pv-d2)]" aria-hidden>
         {have !== null && (
-          <div className="bg-pv-d1 flex h-full items-center justify-end rounded-[4px] pr-1.5" style={{ width: `${fill}%` }}>
-            <span className="text-pv-sf font-mono text-[11px] leading-none font-semibold [font-stretch:75%]">{percent(have)}</span>
+          <div className="bg-pv-d1 flex h-full items-center justify-end rounded-[4px]" style={{ width: `${fill}%` }}>
+            <span
+              className="text-pv-sf absolute font-mono text-[11px] leading-none font-semibold [font-stretch:75%]"
+              style={{ right: `calc(${100 - (crossed ? line : fill)}% + 6px)` }}
+            >
+              {percent(have)}
+            </span>
           </div>
         )}
         {line !== null && (
