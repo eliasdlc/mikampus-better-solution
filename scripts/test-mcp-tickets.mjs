@@ -71,13 +71,20 @@ try {
 
   // ── Entregar una tarea de la PVA es tan irreversible como una baja ──────
   {
-    const entrega = await tickets.createTicket({
-      kind: 'pva_submit_for_grading',
-      assignmentId: 900001,
-      assignmentName: 'Práctica 3',
-      confirmName: 'Práctica 3',
-      acceptStatement: false,
+    // La declaración de autoría es una firma: aunque el modelo la mande, no
+    // llega al ticket, y el resumen dice que esa parte le toca al estudiante.
+    const { payload: entrega } = await propose.run({
+      payload: {
+        kind: 'pva_submit_for_grading',
+        assignmentId: 900001,
+        assignmentName: 'Práctica 3',
+        confirmName: 'Práctica 3',
+        acceptStatement: true,
+      },
     });
+    const guardado = db.prepare('SELECT payload FROM mcp_action_tickets WHERE id = ?').get(entrega.ticketId).payload;
+    assert.equal('acceptStatement' in JSON.parse(guardado), false, 'un agente no acepta la declaración de autoría');
+    assert.ok(entrega.effects.some((effect) => /declaración de autoría/.test(effect)), 'y el ticket lo dice');
     assert.equal(entrega.reversible, false);
     assert.equal(entrega.requiresCode, true, 'un modelo no entrega una tarea porque le pareció');
     assert.match(entrega.summary, /Práctica 3/, 'y el resumen que Elias lee lo redacta mikampus');

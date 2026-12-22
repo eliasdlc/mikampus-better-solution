@@ -172,7 +172,9 @@ async function execute(payload) {
         const result = await callAgent(
           base,
           `/api/pva/tarea/${payload.assignmentId}/entregar`,
-          { confirmName: payload.confirmName, acceptStatement: payload.acceptStatement },
+          // Fijo en false: si la tarea la exige, el agente local la rechaza y el
+          // estudiante la acepta él mismo en la pantalla o en la PVA.
+          { confirmName: payload.confirmName, acceptStatement: false },
           credentials
         );
         return result.sent ? 'entregada para calificar' : 'la PVA no aceptó la entrega';
