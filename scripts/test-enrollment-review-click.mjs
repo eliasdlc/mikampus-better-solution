@@ -183,6 +183,24 @@ try {
     assert.equal(result.results.at(-1).full, false, 'a refusal is not a full class');
   }
   {
+    // The waiting list is not in, and not out either.
+    const { result } = await enroll({
+      answer: answerPage(
+        REVIEWED.map((item) => [
+          item.label,
+          item.classNbr === '5236'
+            ? 'Message: Class 5236 is full. You have been placed on the wait list in position number 3.'
+            : item.classNbr === '5234'
+              ? 'Success: This class has been added to the wait list.'
+              : 'Success: This class has been added to your schedule.',
+        ])
+      ),
+    });
+    assert.deepEqual(result.results.map((r) => r.outcome), ['in', 'in', 'in', 'waitlisted', 'in', 'waitlisted']);
+    assert.equal(result.results.at(-1).success, false);
+    assert.equal(result.complete, true, 'it is a clear answer');
+  }
+  {
     const { result, finals } = await enroll({ answer: null });
     assert.equal(finals, 1);
     assert.equal(result.sent, true, 'the click went out');
@@ -237,6 +255,15 @@ try {
     assert.equal(result.ok, false);
     assert.equal(result.outcome, 'out');
     assert.match(result.message, /cannot drop/);
+  }
+  {
+    // One class says yes and the other row is blank: nobody knows about that one.
+    const { result } = await drop({ answer: answerPage([['ICC ICC233-101 (5225)', 'Success: removed.'], ['ICC ICC233-171 (5226)', '']]) });
+    assert.equal(result.outcome, 'unknown', 'a class without an answer leaves the drop unknown');
+    assert.equal(result.ok, false);
+    // And a yes for a class nobody reviewed says nothing about these.
+    const other = await drop({ answer: answerPage([['ICC ICC471-101 (5236)', 'Success: removed.']]) });
+    assert.equal(other.result.outcome, 'unknown');
   }
   {
     // The confirmation page still there, with its legend that says "Dropped", is not an answer.

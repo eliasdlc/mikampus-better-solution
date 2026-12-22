@@ -12,7 +12,7 @@ import { choicesOf, type Enrollment } from './api.ts';
 import { courseMeetings, type EnrollmentPhase } from '../../../../src/shared/panel/enrollment.ts';
 import { fastestDrop, keepHour, openTitle, planState, readWhen, sentence, visorOf, weekSummary } from './copy.ts';
 import { BlockerLines, CostCard, CourseList, Line, Lines, SectionHeading, Steps } from './Parts.tsx';
-import { Answers, AnswerWeek, DropList, Enrolled, EnrolledList, Partial, Prepared, Stopped, Waiting } from './Answer.tsx';
+import { Answers, AnswerWeek, Closed, DropList, Enrolled, EnrolledList, Partial, Prepared, Stopped, Waiting, Waitlisted } from './Answer.tsx';
 import { pendingOut } from './reviewCopy.ts';
 import { useReviews } from './reviews.ts';
 import { useEnrollment, useSavePlan } from './useEnrollment.ts';
@@ -179,7 +179,10 @@ export function EnrollmentHome() {
   const sent = reviews.data;
   const out = sent ? pendingOut(sent) : [];
   const enrolledNow = Boolean(sent?.enrolled.courses.length);
-  const answered = sent && !sent.waiting && (out.length > 0 || enrolledNow) ? sent : null;
+  const waitlisted = sent?.waitlisted ?? [];
+  const answered = sent && !sent.waiting && (out.length > 0 || enrolledNow || waitlisted.length > 0) ? sent : null;
+  const closed = [sent?.review, sent?.drop].filter((review) => review?.state === 'closed' && !review.seen).map((review) => <Closed key={review!.id} review={review!} />);
+  const answers = answered?.review && ['done', 'reconciled'].includes(answered.review.state) ? answered.review : null;
 
   if (!sent?.waiting && !answered && (!data.term || data.proposal.courses.length === 0)) {
     return (
@@ -187,6 +190,7 @@ export function EnrollmentHome() {
         {header}
         <div className="flex max-w-[720px] flex-col gap-4">
           {offline}
+          {closed}
           <FirstTime
             title={data.term ? 'Todavía no puedo proponerte materias' : 'Todavía no sé cuál es tu próximo ciclo'}
             action={<SecondaryKey to={MORE}>Más opciones</SecondaryKey>}
@@ -201,7 +205,7 @@ export function EnrollmentHome() {
   }
 
   if (sent?.waiting || answered) {
-    const steps: EnrollmentPhase = answered && out.length === 0 ? 'enrolled' : 'open';
+    const steps: EnrollmentPhase = answered && enrolledNow && out.length === 0 ? 'enrolled' : 'open';
     return (
       <>
         <PageHeader title="Inscripción" back={{ to: '/hoy' }} hint={<Steps phase={steps} />} />
@@ -210,12 +214,14 @@ export function EnrollmentHome() {
             <div className="order-1 flex flex-col gap-4">
               {offline}
               {sent?.stopped && <Stopped review={sent.stopped} />}
-              {!answered ? <Waiting reviews={sent!} /> : out.length > 0 ? <Partial reviews={answered} out={out} /> : <Enrolled reviews={answered} now={now} />}
+              {closed}
+              {!answered ? <Waiting reviews={sent!} /> : out.length > 0 ? <Partial reviews={answered} out={out} /> : enrolledNow ? <Enrolled reviews={answered} now={now} /> : null}
+              {answered && waitlisted.length > 0 && <Waitlisted list={waitlisted} />}
               {answered && <Prepared agents={answered.agents} />}
             </div>
             {answered && (
               <div className="order-3 flex flex-col gap-4">
-                {out.length > 0 ? <Answers review={answered.review!} /> : <EnrolledList reviews={answered} />}
+                {out.length > 0 || !enrolledNow ? answers && <Answers review={answers} /> : <EnrolledList reviews={answered} />}
                 {out.length === 0 && <DropList list={answered.droppable} />}
               </div>
             )}
@@ -251,6 +257,7 @@ export function EnrollmentHome() {
           <div className="order-1 flex flex-col gap-4">
             {offline}
             {sent?.stopped && <Stopped review={sent.stopped} />}
+            {closed}
             {sent && <Prepared agents={sent.agents} />}
             <Hero data={data} now={now} />
           </div>

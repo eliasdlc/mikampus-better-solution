@@ -8,9 +8,10 @@ import { MainKey, QuietButton, SecondaryKey } from '../ui/Keys.tsx';
 import { Row, Rows } from '../ui/Row.tsx';
 import { keepHour, laterLine, listEs, meetingsLine, readWhen, seatsLine, sentence, weekSummary } from './copy.ts';
 import { Line, Lines, SectionHeading } from './Parts.tsx';
-import { answerWord, courses, credits, enrolledTitle, finishSteps, outLine, partialTitle, preparedLine, waitingWords } from './reviewCopy.ts';
+import { answerWord, courses, credits, enrolledTitle, finishSteps, mainItems, outLine, partialTitle, preparedLine, waitingWords, waitlistTitle } from './reviewCopy.ts';
 import { ClassRows, KeyRow, StateCard, Sunken } from './ReviewParts.tsx';
 import {
+  closeByHand,
   discard,
   markSeen,
   readScheduleAgain,
@@ -34,8 +35,18 @@ const REVIEW = '/inscripcion/revisar';
 export function Waiting({ reviews }: { reviews: Reviews }) {
   const refresh = useRefreshReviews();
   const read = useMutation({ mutationFn: readScheduleAgain, onSettled: (data) => refresh(data) });
+  const navigate = useNavigate();
   const waiting = reviews.waiting!;
-  const said = waitingWords({ ...waiting, reading: waiting.reading || read.isPending }, waiting.kind === 'drop' ? reviews.drop : reviews.review);
+  const sent = waiting.kind === 'drop' ? reviews.drop : reviews.review;
+  const close = useMutation({
+    mutationFn: closeByHand,
+    onSuccess: (data) => {
+      refresh(data);
+      navigate('/inscripcion', { replace: true });
+    },
+    onError: () => refresh(),
+  });
+  const said = waitingWords({ ...waiting, reading: waiting.reading || read.isPending }, sent);
   const stuck = waiting.state === 'uncertain' && !waiting.reading && !read.isPending;
   return (
     <div className="flex flex-col gap-2.5">
@@ -44,10 +55,25 @@ export function Waiting({ reviews }: { reviews: Reviews }) {
           {said.rest}
         </Sunken>
         <p className="text-pv-body m-0 text-[15px] leading-[22px]">{said.next}</p>
+        {stuck && waiting.closable && (
+          <p className="text-pv-body m-0 text-[15px] leading-[22px]">
+            Lo leí varias veces y no pude. Si ya viste en MiCampus cómo quedó, ciérralo tú: aquí se queda como “no sé” y puedes hacer otra revisión.
+          </p>
+        )}
         {stuck && (
           <KeyRow>
             <MainKey onClick={() => read.mutate()}>Leer mi horario otra vez</MainKey>
+            {waiting.closable && sent && (
+              <SecondaryKey onClick={() => close.mutate(sent.id)} disabled={close.isPending}>
+                Ya lo revisé en MiCampus
+              </SecondaryKey>
+            )}
           </KeyRow>
+        )}
+        {close.isError && (
+          <p role="alert" className="m-0 text-sm leading-5 break-words">
+            No pude cerrarlo: {close.error.message}
+          </p>
         )}
       </StateCard>
       <p className="text-pv-mute m-0 px-1 text-sm leading-5">Nunca se da por hecho lo que MiCampus no confirmó.</p>
@@ -68,6 +94,46 @@ export function Stopped({ review }: { review: Review }) {
         </SecondaryKey>
       </KeyRow>
     </Card>
+  );
+}
+
+/** One the student closed by hand: it says neither yes nor no. */
+export function Closed({ review }: { review: Review }) {
+  const refresh = useRefreshReviews();
+  const seen = useMutation({ mutationFn: () => markSeen(review.id), onSuccess: refresh });
+  const names = listEs(mainItems(review.items).map((item) => item.title));
+  return (
+    <Card title={review.kind === 'drop' ? 'Cerraste una baja sin respuesta' : 'Cerraste un envío sin respuesta'}>
+      <p className="m-0 text-[15px] leading-[22px]">
+        <strong className="font-semibold">{names}:</strong> no sé cómo quedó, porque no pude leer tu horario. Lo que cuenta es lo que viste en MiCampus.
+      </p>
+      <KeyRow>
+        <SecondaryKey onClick={() => seen.mutate()} disabled={seen.isPending}>
+          Entendido
+        </SecondaryKey>
+      </KeyRow>
+    </Card>
+  );
+}
+
+/** On the waiting list: said apart, because it is not enrolled. */
+export function Waitlisted({ list }: { list: Reviews['waitlisted'] }) {
+  const one = list.length === 1;
+  return (
+    <StateCard title={waitlistTitle(list)} label="Lista de espera" live>
+      <Sunken icon="espera" lead={one ? `${list[0].section ? `La sección ${list[0].section} todavía` : 'Todavía'} no está inscrita.` : 'Todavía no están inscritas.'}>
+        {one ? 'No suma en tus créditos. Si entra, aquí sale como inscrita cuando lea tu horario.' : 'No suman en tus créditos. La que entre sale aquí como inscrita cuando lea tu horario.'}
+      </Sunken>
+      {!one && (
+        <Lines label="En lista de espera">
+          {list.map((course) => (
+            <Line key={course.code} icon="espera" lead={course.title}>
+              {course.section ? `sección ${course.section}` : 'sección sin número'}
+            </Line>
+          ))}
+        </Lines>
+      )}
+    </StateCard>
   );
 }
 
@@ -144,7 +210,7 @@ function OutCourse({ item, reviews, main }: { item: ReviewItem; reviews: Reviews
       <p className="m-0 text-[15px] leading-[22px]">
         {main ? '' : `${item.title}. `}
         {outLine(item, reviews.review!.finishedAt, full)}
-        {main && reviews.enrolled.courses.length > 0 && ' Lo demás ya está inscrito y no hay que repetirlo.'}
+        {main && reviews.enrolled.courses.length > 0 && (reviews.waitlisted.length ? ' Lo que entró no hay que repetirlo.' : ' Lo demás ya está inscrito y no hay que repetirlo.')}
       </p>
       {best ? (
         <div className="bg-pv-bg flex flex-col gap-2 rounded-[var(--pv-r-visor)] px-3.5 py-3">
@@ -213,7 +279,7 @@ export function Answers({ review }: { review: Review }) {
           label="Lo que contestó MiCampus"
           rows={order.map((item) => ({
             key: item.classNbr,
-            glyph: item.outcome === 'in' ? 'ok' : 'falla',
+            glyph: item.outcome === 'in' ? 'ok' : item.outcome === 'waitlisted' ? 'espera' : 'falla',
             title: item.title,
             section: item.section,
             practice: item.practice,
@@ -259,7 +325,9 @@ export function AnswerWeek({ reviews, out }: { reviews: Reviews; out: readonly R
 export function Enrolled({ reviews, now }: { reviews: Reviews; now: Date }) {
   const { enrolled, finish, review } = reviews;
   const n = enrolled.courses.length;
-  const confirmed = readWhen(review?.checkedAt ?? review?.finishedAt ?? enrolled.readAt, now);
+  // One closed by hand confirmed nothing: then it is the reading of the schedule.
+  const answered = review && ['done', 'reconciled'].includes(review.state) ? review : null;
+  const confirmed = readWhen(answered?.checkedAt ?? answered?.finishedAt ?? enrolled.readAt, now);
   const start = finish.classesStart ? ` Las clases empiezan el ${shortDate(finish.classesStart)}.` : '';
   return (
     <StateCard
@@ -314,9 +382,10 @@ export function EnrolledList({ reviews }: { reviews: Reviews }) {
               glyph: 'ok' as const,
               title: course.title,
               section: section.section,
-              practice: index > 0,
+              practice: section.practice,
               meetings: section.meetings,
-              trailing: index === 0 ? credits(course.credits) : null,
+              // Once for the course, beside its first class that is not a practice.
+              trailing: index === course.sections.findIndex((own) => !own.practice) ? credits(course.credits) : null,
             }))
           )}
         />

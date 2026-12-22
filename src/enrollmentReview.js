@@ -5,7 +5,8 @@
 // exact list, valid 10 minutes and once. Confirming carries the id of the
 // review and nothing else, so there is no other list to send. One send at a
 // time per student, never an automatic retry, and after a send without an
-// answer nothing is accepted until the schedule was read.
+// answer nothing is accepted until the schedule was read, or until the student
+// closes it by hand because the schedule cannot be read.
 //
 // MiCampus is reached only through `portal`, which the caller passes: the app
 // gives the real one (src/enrollments.js), the demo and the tests one in
@@ -18,7 +19,9 @@
 //   arrangeCart(userId, term, { remove, add })    leaves the cart as the plan; enrolls nothing
 //   submit(userId, { expected, termCode, onSend })            src/peoplesoft/enroll.js
 //   drop(userId, { term, courseCode, expected, onSend })      src/peoplesoft/dropClass.js
-//   readEnrolled(userId, term)                    [classNbr] enrolled, read now
+//   readEnrolled(userId, term)                    { classes: [{ classNbr, status }], unread: [label] }, read now;
+//                                                 `status` is 'enrolled' or 'waitlisted', and `unread` is what
+//                                                 it could not read (src/peoplesoft/finalStep.js)
 import crypto from 'node:crypto';
 import express from 'express';
 import { db, lastSync, logAction } from './db.js';
@@ -37,11 +40,16 @@ import { removeEnrollmentCourse } from './peoplesoft/mySchedule.js';
 import { hasPractice, isPractice, lectureSections } from './shared/sections.ts';
 import { dropConsequence } from './shared/dropDeadlines.ts';
 import { sectionChoices } from './shared/panel/enrollment.ts';
-import { localDayKey, toLocalIso } from './shared/panel/time.ts';
+import { DAY, localDayKey, startOfLocalDay, toLocalIso } from './shared/panel/time.ts';
 
 export const REVIEW_MS = 10 * 60_000;
-// MiCampus may take a moment to show in the schedule what just entered.
+// MiCampus may take a moment to show in the schedule what just entered, so
+// nothing is read before this has passed since the click.
 const SETTLE_MS = 20_000;
+// "It is not there" needs two readings in a row that agree.
+const READINGS = 3;
+// After this many times without knowing, the student may close it by hand.
+const FAILED_READS_TO_CLOSE = 3;
 const AGENT_MS = 24 * 60 * 60_000;
 const HOUR = 60 * 60_000;
 
@@ -122,7 +130,7 @@ function nextTerm(now) {
   return { term: next.term, code: next.code, label: next.label, startDate: next.startDate ?? null };
 }
 
-function enrolledCourses(userId, terms) {
+function enrolledCourses(userId, terms, status = 'enrolled') {
   return terms.flatMap((term) => {
     const aliases = [...new Set([...termAliases(term.code ?? term.label), term.code, term.label].filter(Boolean))];
     const rows = db
@@ -130,10 +138,10 @@ function enrolledCourses(userId, terms) {
         `SELECT e.term AS storedTerm, c.id AS courseId, c.code, c.title, COALESCE(e.units, c.credits) AS credits,
                 s.id AS sectionId, s.class_nbr AS classNbr, s.section, s.component, s.meetings
          FROM enrollments e JOIN sections s ON s.id = e.section_id JOIN courses c ON c.id = e.course_id
-         WHERE e.user_id = ? AND e.status = 'enrolled' AND e.term IN (${aliases.map(() => '?').join(', ')})
+         WHERE e.user_id = ? AND e.status = ? AND e.term IN (${aliases.map(() => '?').join(', ')})
          ORDER BY c.code, s.class_nbr`
       )
-      .all(userId, ...aliases);
+      .all(userId, status, ...aliases);
     const byCourse = new Map();
     for (const row of rows) {
       const course = byCourse.get(row.courseId) ?? {
@@ -150,11 +158,15 @@ function enrolledCourses(userId, terms) {
 /**
  * What already entered in the term, by class number and by course: the saved
  * schedule, plus what MiCampus answered "Success" after that schedule was read.
- * None of it is ever sent again.
+ * None of it is ever sent again. `waiting` is what is on the waiting list: it is
+ * not enrolled and counts no credits, and it is not sent again either.
  */
 function enteredIn(userId, term) {
   const courses = enrolledCourses(userId, [term]);
   const numbers = new Set(courses.flatMap((course) => course.sections.map((section) => section.classNbr)));
+  const waiting = new Map(
+    enrolledCourses(userId, [term], 'waitlisted').flatMap(({ code, title, sections }) => sections.map((section) => [section.classNbr, { code, title, section: section.section }]))
+  );
   const readAt = Math.max(0, ...termAliases(term.code).map((alias) => utcMs(lastSync('mySchedule', { userId, term: alias })) ?? 0));
   const answered = new Map();
   for (const row of db
@@ -164,14 +176,20 @@ function enteredIn(userId, term) {
     if (readAt > row.finished_at + HOUR) continue;
     const items = new Map(parse(row.items, []).map((item) => [item.classNbr, item]));
     for (const result of parse(row.results, [])) {
+      const item = items.get(result.classNbr);
+      if (row.kind === 'enroll' && result.outcome === 'waitlisted' && item) waiting.set(result.classNbr, { code: item.code, title: item.title, section: item.section });
       if (result.outcome !== 'in') continue;
-      if (row.kind === 'enroll') answered.set(result.classNbr, items.get(result.classNbr));
+      if (row.kind === 'enroll') answered.set(result.classNbr, item);
       else {
         answered.delete(result.classNbr);
         numbers.delete(result.classNbr);
+        waiting.delete(result.classNbr);
       }
     }
   }
+  // The saved schedule says enrolled: it left the waiting list.
+  for (const number of numbers) waiting.delete(number);
+  for (const number of waiting.keys()) answered.delete(number);
   const known = new Set(courses.map((course) => course.code));
   const extra = new Map();
   for (const [number, item] of answered) {
@@ -184,7 +202,41 @@ function enteredIn(userId, term) {
     extra.set(item.code, course);
   }
   const all = [...courses, ...extra.values()].filter((course) => course.sections.some((section) => numbers.has(section.classNbr)));
-  return { courses: all, numbers, codes: new Set(all.map((course) => course.code)), readAt: readAt || null };
+  return {
+    courses: all,
+    numbers,
+    codes: new Set(all.map((course) => course.code)),
+    waiting,
+    waitingCodes: new Set([...waiting.values()].map((course) => course.code)),
+    readAt: readAt || null,
+  };
+}
+
+/** Why a class is not sent again, or null. */
+function notAgain(entered, title, { classNbr = null, code = null }) {
+  if (entered.numbers.has(classNbr) || entered.codes.has(code)) return `${title} ya está inscrita: no se vuelve a enviar.`;
+  if (entered.waiting.has(classNbr) || entered.waitingCodes.has(code)) return `${title} está en lista de espera: no se vuelve a enviar.`;
+  return null;
+}
+
+/** The same for a course already in the schedule, where the credits are of the course and not of a class. */
+const coursePractices = (course) => practiceFlags(course.sections.map(({ component }, index) => ({ component, credits: index === 0 ? 0 : null })));
+
+const LECTURES = ['LEC', 'TEO'];
+
+/**
+ * Which classes of one course are its practice, by the component MiCampus gives
+ * them. Without a component, the credits say: they belong to the lecture. A
+ * course always has one main class, whatever they say.
+ */
+function practiceFlags(classes) {
+  if (classes.length < 2) return classes.map(() => false);
+  const hasLecture = classes.some(({ component }) => LECTURES.includes(component));
+  const flags = classes.map(({ component, credits }) => {
+    if (LECTURES.includes(component)) return false;
+    return isPractice({ component }) || credits === null || (component !== null && hasLecture);
+  });
+  return flags.every(Boolean) ? flags.map((_, index) => index > 0) : flags;
 }
 
 // ── The review of an enrollment ────────────────────────────────────────────
@@ -195,7 +247,7 @@ function wantedClasses(userId, term, entered) {
   const wanted = [];
   const noSection = [];
   for (const item of plan?.items ?? []) {
-    if (entered.codes.has(item.code)) continue;
+    if (entered.codes.has(item.code) || entered.waitingCodes.has(item.code)) continue;
     if (!item.section?.classNbr) noSection.push({ code: item.code, title: item.title });
     else {
       wanted.push({
@@ -237,6 +289,7 @@ function cartAgainstPlan(rows, wanted, entered, term) {
       section: row.section,
       classNbr: String(row.classNbr),
       entered: entered.numbers.has(String(row.classNbr)),
+      waitlisted: entered.waiting.has(String(row.classNbr)),
     }));
   return { missing, extra };
 }
@@ -254,6 +307,27 @@ function itemOf(row, seats, credits) {
     status: row.status,
     seats: seats[String(row.classNbr)] ?? null,
   };
+}
+
+/**
+ * The practices of the cart, by class number. Two lectures of one course are
+ * not a course and its practice: that cart is not reviewed.
+ */
+function practicesIn(rows, term) {
+  const componentOf = db.prepare('SELECT component FROM sections WHERE class_nbr = ? AND term = ?');
+  const byCourse = new Map();
+  for (const row of rows) byCourse.set(row.courseCode, [...(byCourse.get(row.courseCode) ?? []), row]);
+  const practices = new Set();
+  for (const own of byCourse.values()) {
+    const flags = practiceFlags(own.map((row) => ({ component: componentOf.get(String(row.classNbr), term.code)?.component ?? null, credits: row.credits ?? null })));
+    const lectures = own.filter((_, index) => !flags[index]);
+    if (lectures.length > 1) {
+      const names = lectures.map((row) => row.section ?? row.classNbr).join(' y ');
+      throw refuse('two_sections', `Tu carrito tiene más de una sección de ${lectures[0].title} (${names}). Deja solo la que quieres y revisa otra vez.`);
+    }
+    own.forEach((row, index) => flags[index] && practices.add(String(row.classNbr)));
+  }
+  return practices;
 }
 
 async function readCartRows(userId, portal) {
@@ -293,9 +367,9 @@ async function enrollReview(userId, { portal, clock, reviewMs = REVIEW_MS }, { a
   const entered = enteredIn(userId, term);
   const { wanted, noSection } = wantedClasses(userId, term, entered);
   const { missing, extra } = cartAgainstPlan(rows, wanted, entered, term);
-  const repeated = extra.filter((row) => row.entered);
+  const repeated = extra.filter((row) => row.entered || row.waitlisted);
   if (rows.length === 0 && wanted.length === 0) {
-    throw refuse('empty', entered.courses.length ? 'No queda nada por inscribir de tu plan.' : 'Tu carrito de MiCampus está vacío y tu plan no tiene secciones elegidas.');
+    throw refuse('empty', entered.courses.length || entered.waiting.size ? 'No queda nada por inscribir de tu plan.' : 'Tu carrito de MiCampus está vacío y tu plan no tiene secciones elegidas.');
   }
   const follows = missing.length === 0 && (wanted.length === 0 || extra.length === 0) && repeated.length === 0;
   if (!follows && !(asCart && rows.length > 0 && repeated.length === 0)) {
@@ -305,14 +379,13 @@ async function enrollReview(userId, { portal, clock, reviewMs = REVIEW_MS }, { a
   const seats = await portal.readSeats(userId, term, [...new Set(rows.map((row) => row.courseCode))]).catch(() => ({}));
   assertNothingPending(userId); // reading took a while
   const now = clock();
-  const seenCourse = new Set();
+  const practices = practicesIn(rows, term);
   const creditsOf = db.prepare('SELECT credits FROM courses WHERE code = ?');
   const items = rows.map((row) => {
     // The credits belong to the course: its practice does not count them twice.
-    const first = !seenCourse.has(row.courseCode);
-    seenCourse.add(row.courseCode);
+    const practice = practices.has(String(row.classNbr));
     const item = itemOf(row, seats, creditsOf.get(row.courseCode)?.credits);
-    return { ...item, practice: !first, credits: first ? item.credits : null };
+    return { ...item, practice, credits: practice ? null : item.credits };
   });
   db.prepare("UPDATE panel_enrollment_review SET state = 'discarded' WHERE user_id = ? AND kind = 'enroll' AND origin = 'student' AND state = 'open'").run(userId);
   const row = insertReview({ userId, kind: 'enroll', origin: 'student', state: 'open', term, items, now, lifeMs: reviewMs });
@@ -352,7 +425,8 @@ export function arrangeCartAndReview(userId, deps, { swap = null } = {}) {
 }
 
 function swapInPlan(userId, term, entered, { code, sectionId }) {
-  if (entered.codes.has(code)) throw refuse('already_in', `${code} ya está inscrita: no se vuelve a enviar.`);
+  const again = notAgain(entered, code, { code });
+  if (again) throw refuse('already_in', again);
   const plan = mesaPlan(userId, term.term, { create: true });
   const item = plan.items.find((candidate) => candidate.code === code);
   try {
@@ -382,9 +456,8 @@ function droppableCourse(userId, classNbr, now) {
   return course;
 }
 
-/** Everything the page of a drop says. It reads mikampus only. */
-export function readDrop(userId, classNbr, now) {
-  const course = droppableCourse(userId, classNbr, now);
+/** Everything the page of a drop says about `course`. It reads mikampus only. */
+function dropFacts(userId, course, now) {
   const today = localDayKey(now);
   const numbers = new Set(course.sections.map((section) => section.classNbr));
   const deadlines = course.term.code ? readClassDropDeadlines(userId, course.term.code).find((row) => numbers.has(row.classNbr)) ?? null : null;
@@ -403,25 +476,32 @@ export function readDrop(userId, classNbr, now) {
   };
 }
 
+/**
+ * The review of a drop and the facts it is decided on, from one reading: the
+ * page never shows the ones of another moment. What a drop leaves in the record
+ * changes at midnight, so the review does not outlive its day.
+ */
 export function makeDropReview(userId, classNbr, { clock, reviewMs = REVIEW_MS }) {
   assertNothingPending(userId);
   const now = clock();
   const course = droppableCourse(userId, classNbr, now);
   if (!course.term.code) throw refuse('no_term', `MiCampus todavía no me dio el código de ${course.term.label}; sin él no puedo dar de baja en ese ciclo.`);
+  const practice = coursePractices(course);
+  const main = practice.indexOf(false);
   const items = course.sections.map((section, index) => ({
     classNbr: section.classNbr,
     name: course.title,
     code: course.code,
     title: course.title,
     section: section.section,
-    credits: index === 0 ? course.credits : null,
-    practice: index > 0,
+    credits: index === main ? course.credits : null,
+    practice: practice[index],
     meetings: section.meetings,
     storedTerm: course.storedTerm,
   }));
   db.prepare("UPDATE panel_enrollment_review SET state = 'discarded' WHERE user_id = ? AND kind = 'drop' AND origin = 'student' AND state = 'open'").run(userId);
-  const row = insertReview({ userId, kind: 'drop', origin: 'student', state: 'open', term: course.term, items, now, lifeMs: reviewMs });
-  return view(row, now);
+  const row = insertReview({ userId, kind: 'drop', origin: 'student', state: 'open', term: course.term, items, now, lifeMs: Math.min(reviewMs, startOfLocalDay(now) + DAY - now) });
+  return { review: view(row, now), facts: dropFacts(userId, course, now) };
 }
 
 // ── Confirming ─────────────────────────────────────────────────────────────
@@ -445,8 +525,8 @@ function claim(userId, id, kind, now, code) {
   }
   if (kind === 'enroll') {
     const entered = enteredIn(userId, { code: row.term, label: row.term_label });
-    const twice = items.find((item) => entered.numbers.has(item.classNbr));
-    if (twice) throw refuse('already_in', `${twice.title} ya está inscrita: no se vuelve a enviar. Revisa otra vez.`);
+    const again = items.map((item) => notAgain(entered, item.title, { classNbr: item.classNbr })).find(Boolean);
+    if (again) throw refuse('already_in', `${again} Revisa otra vez.`);
   }
   if (kind === 'drop' && String(code ?? '').trim().toUpperCase() !== items[0].code) {
     throw refuse('code', `Para dar de baja, escribe el código exacto de la materia: ${items[0].code}.`, 400);
@@ -461,10 +541,13 @@ function claim(userId, id, kind, now, code) {
   return { row, items };
 }
 
-// Written right before the click. Without this mark there is no click.
+// Written right before the click. Without this mark there is no click, and it is
+// the last look at the clock: getting here takes a while.
 function markSent(id, now) {
-  const { changes } = db.prepare("UPDATE panel_enrollment_review SET sent_at = ? WHERE id = ? AND state = 'sending'").run(now, id);
-  if (changes !== 1) throw new Error('Esa revisión ya no está en curso. No se envió nada.');
+  const { changes } = db.prepare("UPDATE panel_enrollment_review SET sent_at = ? WHERE id = ? AND state = 'sending' AND expires_at > ?").run(now, id, now);
+  if (changes === 1) return;
+  const late = now >= (rowById(id)?.expires_at ?? Infinity);
+  throw new Error(late ? 'Esa revisión venció antes de llegar a enviar. No se envió nada: revisa otra vez.' : 'Esa revisión ya no está en curso. No se envió nada.');
 }
 
 function finish(id, state, { now, results = null, note = null }) {
@@ -485,39 +568,90 @@ export async function settled() {
   while (background.size) await Promise.all(background);
 }
 
+/** For what must not take the outcome of a send with it when it fails: the history, a notice. */
+function quietly(what, run) {
+  try {
+    run();
+  } catch (error) {
+    console.warn(`[inscripción] ${what} falló: ${error.message}`);
+  }
+}
+
+/** The sends this process is waiting on. A row in 'sending' that is not here belongs to nobody. */
+const inFlight = new Set();
+
+/**
+ * Runs one send. `mark` says whether the click went out, without asking the
+ * database: `mark.send` writes the mark and only then the click happens. If
+ * saving what came back fails, the row does not stay 'sending': with the mark
+ * it is unknown and the schedule is read, without it nothing went out.
+ */
+async function whileSending(row, deps, run) {
+  const mark = {
+    sent: false,
+    send: () => {
+      markSent(row.id, deps.clock());
+      mark.sent = true;
+    },
+  };
+  inFlight.add(row.id);
+  try {
+    return await run(mark);
+  } catch (error) {
+    console.error(`[inscripción] no pude guardar qué pasó con un envío: ${error.message}`);
+    inFlight.delete(row.id);
+    releaseOrphans(row.user_id, deps);
+    return rowById(row.id);
+  } finally {
+    inFlight.delete(row.id);
+  }
+}
+
 export async function confirmEnroll(userId, reviewId, deps) {
   const { portal, clock, emit = () => {} } = deps;
   const { row, items } = claim(userId, reviewId, 'enroll', clock());
   const detail = items.map((item) => `${item.code} (${item.classNbr})`).join(', ');
-  let answer;
-  try {
-    answer = await portal.submit(userId, { expected: items, termCode: row.term, onSend: () => markSent(row.id, clock()) });
-  } catch (error) {
-    answer = { ok: false, reason: error.message, results: [] };
-  }
-  // The mark in the row decides, not what came back: it is written before the click.
-  if (rowById(row.id)?.sent_at == null) {
-    const note = answer.reason ?? 'MiCampus no dejó llegar a la confirmación. No se envió nada.';
-    logAction({ userId, action: 'enroll', detail, response: note, ok: false });
-    emit({ type: 'notice', userId, level: 'error', title: 'No se inscribió nada', body: note, key: `enroll-stopped:${row.id}` });
-    return finish(row.id, 'stopped', { now: clock(), note });
-  }
-  const results = items.map((item) => answer.results?.find((result) => result.classNbr === item.classNbr) ?? { classNbr: item.classNbr, classLabel: item.label, outcome: 'unknown', full: false, message: '' });
-  for (const result of results) {
-    logAction({
-      userId,
-      action: 'enroll',
-      detail: result.classLabel ?? result.classNbr,
-      response: result.message || 'MiCampus no contestó por esta clase',
-      ok: result.outcome === 'unknown' ? null : result.outcome === 'in',
+  return whileSending(row, deps, async (mark) => {
+    let answer;
+    try {
+      answer = await portal.submit(userId, { expected: items, termCode: row.term, onSend: mark.send });
+    } catch (error) {
+      answer = { ok: false, reason: error.message, results: [] };
+    }
+    // The mark decides, not what came back: it is written before the click.
+    if (!mark.sent) {
+      const note = answer.reason ?? 'MiCampus no dejó llegar a la confirmación. No se envió nada.';
+      const stopped = finish(row.id, 'stopped', { now: clock(), note });
+      quietly('el historial', () => logAction({ userId, action: 'enroll', detail, response: note, ok: false }));
+      quietly('el aviso', () => emit({ type: 'notice', userId, level: 'error', title: 'No se inscribió nada', body: note, key: `enroll-stopped:${row.id}` }));
+      return stopped;
+    }
+    const results = items.map((item) => answer.results?.find((result) => result.classNbr === item.classNbr) ?? unanswered(item));
+    const unknown = results.some((result) => result.outcome === 'unknown');
+    const left = finish(row.id, unknown ? 'uncertain' : 'done', { now: clock(), results, note: unknown ? answer.note ?? answer.reason ?? null : null });
+    quietly('el historial', () => {
+      for (const result of results) {
+        logAction({
+          userId,
+          action: 'enroll',
+          detail: result.classLabel ?? result.classNbr,
+          response: result.message || 'MiCampus no contestó por esta clase',
+          // The waiting list is neither a yes nor a no.
+          ok: result.outcome === 'in' ? true : result.outcome === 'out' ? false : null,
+        });
+      }
     });
-  }
-  if (results.some((result) => result.outcome === 'unknown')) return leaveUncertain(row, results, answer.note ?? answer.reason, deps);
-  const done = finish(row.id, 'done', { now: clock(), results });
-  retireAgentRows(userId, 'enroll');
-  emit({ type: 'enroll-result', userId, reason: 'revisión', results: results.map((result) => ({ classLabel: result.classLabel, success: result.outcome === 'in', message: result.message })) });
-  inBackground(lookAgain(done, deps));
-  return done;
+    if (unknown) {
+      findOut(left, deps);
+      return left;
+    }
+    quietly('lo que dejó un agente', () => retireAgentRows(userId, 'enroll'));
+    quietly('el aviso', () =>
+      emit({ type: 'enroll-result', userId, reason: 'revisión', results: results.map((result) => ({ classLabel: result.classLabel, success: result.outcome === 'in', message: result.message })) })
+    );
+    inBackground(lookAgain(left, deps));
+    return left;
+  });
 }
 
 export async function confirmDrop(userId, reviewId, confirmCode, deps) {
@@ -525,119 +659,214 @@ export async function confirmDrop(userId, reviewId, confirmCode, deps) {
   const { row, items } = claim(userId, reviewId, 'drop', clock(), confirmCode);
   const { code, title, storedTerm } = items[0];
   const detail = `${code} (${row.term})`;
-  let answer;
-  try {
-    answer = await portal.drop(userId, { term: row.term, courseCode: code, expected: items, onSend: () => markSent(row.id, clock()) });
-  } catch (error) {
-    answer = { ok: false, outcome: 'unknown', message: error.message };
-  }
-  if (rowById(row.id)?.sent_at == null) {
-    logAction({ userId, action: 'drop', detail, response: answer.message, ok: false });
-    emit({ type: 'notice', userId, level: 'error', title: `No se dio de baja ${code}`, body: answer.message, key: `drop-stopped:${row.id}` });
-    return finish(row.id, 'stopped', { now: clock(), note: answer.message });
-  }
-  const outcome = answer.outcome ?? 'unknown';
-  logAction({ userId, action: 'drop', detail, response: answer.message, ok: outcome === 'unknown' ? null : outcome === 'in' });
-  const results = items.map((item) => ({ classNbr: item.classNbr, classLabel: item.label ?? item.code, outcome, full: false, message: answer.message }));
-  if (outcome === 'unknown') return leaveUncertain(row, results, answer.message, deps);
-  const done = finish(row.id, 'done', { now: clock(), results });
-  if (outcome === 'in') {
-    removeEnrollmentCourse(userId, storedTerm, code);
-    retireAgentRows(userId, 'drop', code);
-    emit({ type: 'notice', userId, title: `${title} fue dada de baja`, body: answer.message, key: `drop:${row.id}` });
-  }
-  inBackground(lookAgain(done, deps));
-  return done;
+  return whileSending(row, deps, async (mark) => {
+    let answer;
+    try {
+      answer = await portal.drop(userId, { term: row.term, courseCode: code, expected: items, onSend: mark.send });
+    } catch (error) {
+      answer = { ok: false, outcome: 'unknown', message: error.message };
+    }
+    if (!mark.sent) {
+      const stopped = finish(row.id, 'stopped', { now: clock(), note: answer.message });
+      quietly('el historial', () => logAction({ userId, action: 'drop', detail, response: answer.message, ok: false }));
+      quietly('el aviso', () => emit({ type: 'notice', userId, level: 'error', title: `No se dio de baja ${code}`, body: answer.message, key: `drop-stopped:${row.id}` }));
+      return stopped;
+    }
+    const outcome = answer.outcome ?? 'unknown';
+    const results = items.map((item) => ({ ...unanswered(item), outcome, message: answer.message }));
+    const left = finish(row.id, outcome === 'unknown' ? 'uncertain' : 'done', { now: clock(), results, note: outcome === 'unknown' ? answer.message ?? null : null });
+    quietly('el historial', () => logAction({ userId, action: 'drop', detail, response: answer.message, ok: outcome === 'unknown' ? null : outcome === 'in' }));
+    if (outcome === 'unknown') {
+      findOut(left, deps);
+      return left;
+    }
+    if (outcome === 'in') {
+      quietly('quitarla del horario', () => removeEnrollmentCourse(userId, storedTerm, code));
+      quietly('lo que dejó un agente', () => retireAgentRows(userId, 'drop', code));
+      quietly('el aviso', () => emit({ type: 'notice', userId, title: `${title} fue dada de baja`, body: answer.message, key: `drop:${row.id}` }));
+    }
+    inBackground(lookAgain(left, deps));
+    return left;
+  });
 }
 
 // ── After sending ──────────────────────────────────────────────────────────
 
-function leaveUncertain(row, results, note, deps) {
-  const left = finish(row.id, 'uncertain', { now: deps.clock(), results, note: note ?? null });
-  deps.emit?.({
-    type: 'notice',
-    userId: row.user_id,
-    level: 'error',
-    title: row.kind === 'enroll' ? 'No sé si entraron' : 'No sé si se dio de baja',
-    body: 'MiCampus no contestó después de enviar. Leo tu horario para saberlo; no lo envíes otra vez todavía.',
-    key: `review-uncertain:${row.id}`,
-  });
+const unanswered = (item) => ({ classNbr: item.classNbr, classLabel: item.label ?? item.code, outcome: 'unknown', full: false, message: '' });
+
+/** A send without an answer: the student is told, and the schedule is read. */
+function findOut(row, deps) {
+  quietly('el aviso', () =>
+    deps.emit?.({
+      type: 'notice',
+      userId: row.user_id,
+      level: 'error',
+      title: row.kind === 'enroll' ? 'No sé si entraron' : 'No sé si se dio de baja',
+      body: 'MiCampus no contestó después de enviar. Leo tu horario para saberlo; no lo envíes otra vez todavía.',
+      key: `review-uncertain:${row.id}`,
+    })
+  );
   inBackground(reconcile(row.user_id, deps));
-  return left;
+}
+
+/**
+ * The rows in 'sending' that no send of this process is waiting on: the last
+ * process died, or the database failed when saving. The mark of the click
+ * decides. True when one is left unknown.
+ */
+function takeOrphans(now, userId = null) {
+  const rows = db
+    .prepare("SELECT * FROM panel_enrollment_review WHERE state = 'sending' AND (? IS NULL OR user_id = ?)")
+    .all(userId, userId)
+    .filter((row) => !inFlight.has(row.id));
+  for (const row of rows) {
+    if (row.sent_at === null) finish(row.id, 'stopped', { now, note: 'mikampus se detuvo antes de enviar. No se envió nada.' });
+    else finish(row.id, 'uncertain', { now, results: parse(row.items, []).map(unanswered), note: 'mikampus se detuvo antes de guardar lo que contestó MiCampus.' });
+  }
+  return rows.filter((row) => row.sent_at !== null).map((row) => rowById(row.id));
+}
+
+function releaseOrphans(userId, deps) {
+  for (const row of takeOrphans(deps.clock(), userId)) findOut(row, deps);
 }
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const reading = new Map();
 
+/** The schedule as { status by class number, unread }. A status it does not know is not read. */
+async function readSchedule(portal, row) {
+  const { classes, unread } = await portal.readEnrolled(row.user_id, { code: row.term, label: row.term_label });
+  const status = new Map();
+  const lost = [...unread];
+  for (const { classNbr, status: word } of classes) {
+    if (word === 'enrolled' || word === 'waitlisted') status.set(String(classNbr), word);
+    else lost.push(`la clase ${classNbr}`);
+  }
+  return { status, unread: lost };
+}
+
+/**
+ * What the schedule says of the reviewed classes, or `reason` when it does not
+ * say it. Being there is seen in one reading. Not being there can be a schedule
+ * that is late or half read, so it needs two readings in a row that agree and
+ * read everything.
+ */
+async function askSchedule(row, items, { portal, clock, settleMs = SETTLE_MS }) {
+  await wait(Math.min(settleMs, Math.max(0, (row.sent_at ?? 0) + settleMs - clock())));
+  let last = null;
+  for (let turn = 0; turn < READINGS; turn += 1) {
+    if (turn) await wait(settleMs / 2);
+    let read;
+    try {
+      read = await readSchedule(portal, row);
+    } catch (error) {
+      return { reason: `No pude leer tu horario: ${error.message}` };
+    }
+    const seen = items.map((item) => read.status.get(item.classNbr) ?? null);
+    if (row.kind === 'enroll' && seen.every(Boolean)) return { seen };
+    if (read.unread.length) return { reason: `No pude leer completo tu horario: ${read.unread.join(', ')}` };
+    if (last && last.every((status, index) => status === seen[index])) return { seen };
+    last = seen;
+  }
+  return { reason: 'No pude leer dos veces lo mismo en tu horario: todavía está cambiando' };
+}
+
+const SAYS = {
+  enrolled: 'Está en tu horario de MiCampus.',
+  waitlisted: 'Está en lista de espera en MiCampus: todavía no está inscrita.',
+  absent: 'No está en tu horario de MiCampus.',
+};
+
 /**
  * Reads the schedule after a send without an answer and writes what it says.
- * It only reads: it never sends again. If the schedule cannot be read the send
- * stays unknown, and nothing else is accepted.
+ * It only reads: it never sends again. If the schedule does not say it clearly
+ * the send stays unknown, and nothing else is accepted.
  */
-export function reconcile(userId, deps, { settle = true } = {}) {
+export function reconcile(userId, deps) {
   const running = reading.get(userId);
   if (running) return running;
   const promise = (async () => {
+    takeOrphans(deps.clock(), userId);
     const row = pendingSend(userId);
     if (!row || row.state !== 'uncertain') return row;
-    if (settle) await wait(deps.settleMs ?? SETTLE_MS);
-    const { portal, clock, emit = () => {} } = deps;
-    let enrolled;
-    try {
-      enrolled = new Set((await portal.readEnrolled(userId, { code: row.term, label: row.term_label })).map(String));
-    } catch (error) {
-      db.prepare("UPDATE panel_enrollment_review SET note = ?, checked_at = NULL WHERE id = ? AND state = 'uncertain'").run(`No pude leer tu horario: ${error.message}`, row.id);
+    const items = parse(row.items, []);
+    const { seen, reason } = await askSchedule(row, items, deps);
+    if (!seen) {
+      db.prepare("UPDATE panel_enrollment_review SET note = ?, checked_at = NULL, failed_reads = failed_reads + 1 WHERE id = ? AND state = 'uncertain'").run(reason, row.id);
       return rowById(row.id);
     }
-    const now = clock();
+    const now = deps.clock();
     const answered = new Map(parse(row.results, []).map((result) => [result.classNbr, result]));
-    const items = parse(row.items, []);
-    const results = items.map((item) => {
-      const there = enrolled.has(item.classNbr);
+    const results = items.map((item, index) => {
+      const status = seen[index];
       const before = answered.get(item.classNbr);
-      const outcome = (row.kind === 'enroll') === there ? 'in' : 'out';
+      let outcome;
+      if (row.kind === 'drop') outcome = status ? 'out' : 'in';
+      else outcome = status === 'waitlisted' ? 'waitlisted' : status ? 'in' : 'out';
       // Its own words stay when they agree with the schedule.
-      const message = before?.message && before.outcome === outcome ? before.message : there ? 'Está en tu horario de MiCampus.' : 'No está en tu horario de MiCampus.';
-      return { classNbr: item.classNbr, classLabel: item.label ?? item.code, outcome, full: before?.outcome === outcome && Boolean(before?.full), message };
+      const agrees = before?.outcome === outcome;
+      return { classNbr: item.classNbr, classLabel: item.label ?? item.code, outcome, full: agrees && Boolean(before.full), message: (agrees && before.message) || SAYS[status ?? 'absent'] };
     });
-    db.prepare(
-      "UPDATE panel_enrollment_review SET state = 'reconciled', finished_at = ?, checked_at = ?, results = ?, note = NULL WHERE id = ? AND state = 'uncertain'"
-    ).run(now, now, JSON.stringify(results), row.id);
-    if (row.kind === 'drop' && results.every((result) => result.outcome === 'in')) removeEnrollmentCourse(userId, items[0].storedTerm, items[0].code);
+    const { changes } = db
+      .prepare("UPDATE panel_enrollment_review SET state = 'reconciled', finished_at = ?, checked_at = ?, results = ?, note = NULL WHERE id = ? AND state = 'uncertain'")
+      .run(now, now, JSON.stringify(results), row.id);
+    // The student closed it while this was reading.
+    if (changes !== 1) return rowById(row.id);
+    if (row.kind === 'drop' && results.every((result) => result.outcome === 'in')) quietly('quitarla del horario', () => removeEnrollmentCourse(userId, items[0].storedTerm, items[0].code));
     const said = results.map((result) => `${result.classLabel}: ${result.message}`).join(' ');
-    logAction({ userId, action: row.kind, detail: 'horario leído después de un envío sin respuesta', response: said, ok: true });
-    emit({ type: 'notice', userId, level: 'info', title: 'Ya sé qué quedó en MiCampus', body: said, key: `review-reconciled:${row.id}` });
+    quietly('el historial', () => logAction({ userId, action: row.kind, detail: 'horario leído después de un envío sin respuesta', response: said, ok: true }));
+    quietly('el aviso', () => deps.emit?.({ type: 'notice', userId, level: 'info', title: 'Ya sé qué quedó en MiCampus', body: said, key: `review-reconciled:${row.id}` }));
     return rowById(row.id);
   })().finally(() => reading.delete(userId));
   reading.set(userId, promise);
   return promise;
 }
 
+const closable = (row) => row.state === 'uncertain' && row.failed_reads >= FAILED_READS_TO_CLOSE;
+
+/**
+ * The student looked in MiCampus and closes a send that mikampus could not find
+ * out. It stays unknown, never a yes or a no, and it lets a new review be made.
+ * Only the web session of the student gets here (src/mcp/actions.js lists what
+ * an agent reaches).
+ */
+function closeByHand(userId, id, now) {
+  const row = rowById(id);
+  if (!row || row.user_id !== userId || row.state !== 'uncertain') throw refuse('not_waiting', 'Ese envío ya no está esperando respuesta.');
+  if (!closable(row)) throw refuse('not_yet', 'Todavía puedo leerlo yo. Si no lo logro después de varias lecturas, lo cierras tú.');
+  const results = parse(row.items, []).map(unanswered);
+  const { changes } = db
+    .prepare("UPDATE panel_enrollment_review SET state = 'closed', finished_at = ?, results = ?, note = 'Lo cerraste tú después de revisarlo en MiCampus.' WHERE id = ? AND state = 'uncertain'")
+    .run(now, JSON.stringify(results), id);
+  if (changes !== 1) throw refuse('not_waiting', 'Ese envío ya no está esperando respuesta.');
+  quietly('el historial', () => logAction({ userId, action: row.kind, detail: 'envío sin respuesta cerrado a mano por el estudiante', response: 'mikampus no supo qué contestó MiCampus', ok: null }));
+}
+
 // After a clear answer: the schedule again, and the seats of what did not
 // enter, so another section is offered with a reading of now. Only reading; if
-// it fails, the answer of MiCampus stands.
+// it fails, the answer of MiCampus stands. The schedule corrects one thing:
+// whether what MiCampus took is enrolled or on the waiting list.
 async function lookAgain(row, { portal, clock }) {
   const term = { code: row.term, label: row.term_label };
   const items = parse(row.items, []);
-  const out = new Set(parse(row.results, []).filter((result) => result.outcome === 'out').map((result) => result.classNbr));
+  const answers = parse(row.results, []);
+  const out = new Set(answers.filter((result) => result.outcome === 'out').map((result) => result.classNbr));
   const codes = [...new Set(items.filter((item) => out.has(item.classNbr)).map((item) => item.code))];
   if (row.kind === 'enroll' && codes.length) await portal.readSeats(row.user_id, term, codes).catch(() => {});
-  await portal.readEnrolled(row.user_id, term);
-  db.prepare('UPDATE panel_enrollment_review SET checked_at = ? WHERE id = ?').run(clock(), row.id);
+  const { status, unread } = await readSchedule(portal, row);
+  const results = answers.map((result) => {
+    const now = { enrolled: 'in', waitlisted: 'waitlisted' }[status.get(result.classNbr)];
+    if (row.kind !== 'enroll' || !now || result.outcome === 'out' || result.outcome === now) return result;
+    return { ...result, outcome: now, message: SAYS[status.get(result.classNbr)] };
+  });
+  db.prepare('UPDATE panel_enrollment_review SET results = ?, checked_at = ? WHERE id = ?').run(JSON.stringify(results), unread.length ? null : clock(), row.id);
 }
 
-/**
- * On start: a send the last process left halfway. With the mark of the click it
- * is unknown and the schedule is read; without it, it never went out.
- */
+/** On start: the sends the last process left halfway, and the ones still without an answer. */
 export async function recoverReviews(deps) {
-  const now = deps.clock();
-  db.prepare("UPDATE panel_enrollment_review SET state = 'uncertain', finished_at = ? WHERE state = 'sending' AND sent_at IS NOT NULL").run(now);
-  db.prepare(
-    "UPDATE panel_enrollment_review SET state = 'stopped', finished_at = ?, note = 'mikampus se cerró antes de enviar. No se envió nada.' WHERE state = 'sending'"
-  ).run(now);
+  takeOrphans(deps.clock());
   const rows = db.prepare("SELECT user_id FROM panel_enrollment_review WHERE state = 'uncertain'").all();
-  for (const row of rows) await reconcile(row.user_id, deps, { settle: false });
+  for (const row of rows) await reconcile(row.user_id, deps);
   return rows.length;
 }
 
@@ -752,7 +981,7 @@ export function readReviews(userId, now) {
     db
       .prepare(
         `SELECT * FROM panel_enrollment_review WHERE user_id = ? AND kind = ? AND origin = 'student'
-         AND state IN ('sending','uncertain','done','reconciled')
+         AND state IN ('sending','uncertain','done','reconciled','closed')
          ORDER BY (state IN ('sending','uncertain')) DESC, created_at DESC, rowid DESC LIMIT 1`
       )
       .get(userId, kind) ?? null;
@@ -764,7 +993,8 @@ export function readReviews(userId, now) {
       .prepare("SELECT * FROM panel_enrollment_review WHERE user_id = ? AND state = 'stopped' AND seen_at IS NULL AND created_at > ? ORDER BY created_at DESC LIMIT 1")
       .get(userId, Math.max(review?.created_at ?? 0, now - AGENT_MS)) ?? null;
   const term = next?.code ? { term: next.term, code: next.code, label: next.label } : null;
-  const entered = term ? enteredIn(userId, term) : { courses: [], readAt: null };
+  const entered = term ? enteredIn(userId, term) : { courses: [], codes: new Set(), waiting: new Map(), readAt: null };
+  const waitlisted = new Map([...entered.waiting.values()].map((course) => [course.code, course]));
 
   // For what did not enter: the other sections, by course.
   const alternatives = {};
@@ -787,16 +1017,22 @@ export function readReviews(userId, now) {
   return {
     generatedAt: toLocalIso(now),
     term,
-    waiting: pending ? { kind: pending.kind, state: pending.state, reading: reading.has(userId) } : null,
+    waiting: pending ? { kind: pending.kind, state: pending.state, reading: reading.has(userId), closable: closable(pending) } : null,
     review: view(review, now),
     drop: view(lastSent('drop'), now),
     stopped: view(stopped, now),
     agents: preparedByAgents(userId, now),
     enrolled: {
-      courses: entered.courses.map(({ code, title, credits: own, sections, term: at }) => ({ code, title, credits: own, termLabel: at.label, sections })),
+      courses: entered.courses.map((course) => {
+        const practice = coursePractices(course);
+        const { code, title, credits: own, sections, term: at } = course;
+        return { code, title, credits: own, termLabel: at.label, sections: sections.map((section, index) => ({ ...section, practice: practice[index] })) };
+      }),
       credits: credits.length && credits.every((value) => Number.isFinite(value)) ? credits.reduce((sum, value) => sum + value, 0) : null,
       readAt: entered.readAt ? toLocalIso(entered.readAt) : null,
     },
+    /** On the waiting list: not enrolled, no credits, and not sent again. */
+    waitlisted: [...waitlisted.values()],
     droppable: droppable(userId, now).map((course) => ({ code: course.code, title: course.title, credits: course.credits, termLabel: course.term.label, classNbr: course.sections[0].classNbr })),
     alternatives,
     finish: {
@@ -829,24 +1065,39 @@ export function createEnrollmentReviews({ portal, clock = () => Date.now(), emit
   const deps = { portal, clock, emit, reviewMs, settleMs };
   const router = express.Router();
   const base = '/inscripcion/revision';
-  router.get(base, answer((req) => readReviews(req.userId, clock())));
+  const release = (userId) => quietly('soltar un envío a medias', () => releaseOrphans(userId, deps));
+  router.get(base, answer((req) => {
+    release(req.userId);
+    return readReviews(req.userId, clock());
+  }));
+  // What the page asks after its confirmation failed on the way: only this says
+  // whether that review went out.
+  router.get(`${base}/envio/:id`, answer((req) => {
+    release(req.userId);
+    const row = rowById(req.params.id);
+    if (!row || row.user_id !== req.userId || row.origin !== 'student') throw refuse('no_review', 'Esa revisión no existe.', 404);
+    return { review: view(row, clock()) };
+  }));
   router.post(base, answer((req) => makeEnrollReview(req.userId, deps, { asCart: req.body?.asCart === true })));
   router.post(`${base}/carrito`, answer((req) => {
     const swap = req.body?.swap;
     return arrangeCartAndReview(req.userId, deps, { swap: swap ? { code: String(swap.code), sectionId: Number(swap.sectionId) } : null });
   }));
   router.post(`${base}/leer`, answer(async (req) => {
-    await reconcile(req.userId, deps, { settle: false });
+    await reconcile(req.userId, deps);
     return readReviews(req.userId, clock());
   }));
-  router.get(`${base}/baja/:classNbr`, answer((req) => readDrop(req.userId, req.params.classNbr, clock())));
+  router.post(`${base}/:id/cerrar`, answer((req) => {
+    closeByHand(req.userId, req.params.id, clock());
+    return readReviews(req.userId, clock());
+  }));
   router.post(`${base}/baja/:classNbr`, answer((req) => makeDropReview(req.userId, req.params.classNbr, deps)));
   router.post(`${base}/:id/descartar`, answer((req) => {
     discardReview(req.userId, req.params.id);
     return readReviews(req.userId, clock());
   }));
   router.post(`${base}/:id/vista`, answer((req) => {
-    db.prepare("UPDATE panel_enrollment_review SET seen_at = ? WHERE id = ? AND user_id = ? AND state IN ('done','reconciled','stopped')").run(clock(), req.params.id, req.userId);
+    db.prepare("UPDATE panel_enrollment_review SET seen_at = ? WHERE id = ? AND user_id = ? AND state IN ('done','reconciled','closed','stopped')").run(clock(), req.params.id, req.userId);
     return readReviews(req.userId, clock());
   }));
 

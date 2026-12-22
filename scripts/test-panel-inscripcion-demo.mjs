@@ -22,6 +22,8 @@ const EXPECTED = {
   preparada: ['done', 5],
   parcial: ['ya enviada', 4],
   incierta: ['ya enviada', 0],
+  atascada: ['ya enviada', 0],
+  espera: ['ya enviada', 4],
   lista: ['ya enviada', 5],
 };
 

@@ -27,10 +27,12 @@
 // And these start after the send, for the captures:
 //   parcial        after "llena"
 //   incierta       after "sin-respuesta", with a schedule that cannot be read
+//   atascada       the same after several readings failed: the student can close it
+//   espera         Redes II went to the waiting list; the rest entered
 //   lista          the five are in; also the page of Dar de baja
 import express from 'express';
 import { createPanelEnrollmentRouter } from '../../src/panelEnrollment.js';
-import { confirmEnroll, createEnrollmentReviews, keepForStudent, makeEnrollReview, settled } from '../../src/enrollmentReview.js';
+import { confirmEnroll, createEnrollmentReviews, keepForStudent, makeEnrollReview, readReviews, reconcile, settled } from '../../src/enrollmentReview.js';
 import { readMesa } from '../../src/mesa.js';
 import { simulatedMiCampus } from './lib/micampus.mjs';
 
@@ -40,7 +42,7 @@ import { simulatedMiCampus } from './lib/micampus.mjs';
 process.env.MIKAMPUS_PORTAL_SEALED = '1';
 
 const MOMENT = process.env.MIKAMPUS_DEMO_INSCRIPCION ?? 'lejos';
-const AFTER = { parcial: 'llena', incierta: 'sin-respuesta', lista: 'entran' };
+const AFTER = { parcial: 'llena', incierta: 'sin-respuesta', atascada: 'sin-respuesta', espera: 'espera', lista: 'entran' };
 const SENDING = ['abierta', 'entran', 'llena', 'sin-respuesta', 'cambio', 'carrito', 'vencida', 'preparada', ...Object.keys(AFTER)];
 const OPEN = SENDING.includes(MOMENT);
 const REDES = '23010';
@@ -179,17 +181,18 @@ function enrolling({ db, user, clock }) {
   // Redes II fills between the review and the send, as in the mock.
   const { submit } = portal;
   portal.submit = (...args) => {
-    if (portal.state.mode === 'llena' && !portal.state.enrolled.size) portal.state.full.add(REDES);
+    if (['llena', 'espera'].includes(portal.state.mode) &&!portal.state.enrolled.size) portal.state.full.add(REDES);
     return submit(...args);
   };
 
   const sent = async () => {
     if (MOMENT === 'preparada') keepForStudent({ userId: user, kind: 'enroll', now: live() });
     if (!(MOMENT in AFTER)) return;
-    portal.state.scheduleDown = MOMENT === 'incierta';
+    portal.state.scheduleDown = ['incierta', 'atascada'].includes(MOMENT);
     const { review } = await makeEnrollReview(user, options);
     await confirmEnroll(user, review.id, options);
     await settled();
+    if (MOMENT === 'atascada') while (!readReviews(user, live()).waiting.closable) await reconcile(user, options);
     if (MOMENT !== 'lista') return;
     // What the page of a drop reads.
     portal.state.full.add(REDES);

@@ -46,20 +46,63 @@ export async function appears(page, selector) {
   }
 }
 
-/** Runs in the cart page: the classes already enrolled in its term. */
+/** Runs in the cart page: the classes of the schedule in its term, with the name of their status icon. */
 export function extractEnrolledRows() {
   const strip = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+  const iconOf = (el) => {
+    const icons = el.closest('tr[id^="trSTDNT_ENRL_SSVW"]')?.querySelectorAll('[id^="win0divDERIVED_REGFRM1_SSR_STATUS_LONG$"] img') ?? [];
+    return icons.length === 1 ? (icons[0].getAttribute('src') ?? '').match(/PS_CS_STATUS_([A-Z]+)_ICN/)?.[1] ?? null : null;
+  };
   return {
     loaded: Boolean(document.getElementById('DERIVED_REGFRM1_TITLE1')),
     termCode: (document.documentElement.innerHTML.match(/STRM:"(\d+)"/) ?? [])[1] ?? null,
-    labels: [...document.querySelectorAll('[id^="win0divE_CLASS_NAME$"]')].map(strip),
+    rows: [...document.querySelectorAll('[id^="win0divE_CLASS_NAME$"]')].map((el) => ({ label: strip(el), icon: iconOf(el) })),
   };
 }
 
-/** Their class numbers, or null when the page does not say it clearly for that term. */
-export function enrolledNumbers({ loaded, termCode, labels }, term) {
-  const numbers = labels.map(numberOf);
-  return loaded && termCode === term && numbers.every(Boolean) ? numbers : null;
+// What a send is compared with afterwards: { classes: [{ classNbr, status }],
+// unread }. `status` is 'enrolled' or 'waitlisted'. A class whose number or
+// status cannot be read goes to `unread` by its label: with something unread,
+// "it is not there" is not known.
+const ICONS = { SUCCESS: 'enrolled', WAITLIST: 'waitlisted', DROPPED: 'dropped' };
+
+/** The rows of the cart page, or null when it is not a loaded page of that term. */
+export function enrolledClasses({ loaded, termCode, rows }, term) {
+  if (!loaded || termCode !== term) return null;
+  return collect(rows.map((row) => ({ label: row.label, status: ICONS[row.icon] ?? null, numbers: [numberOf(row.label)] })));
+}
+
+/** The same from View My Classes: what extractSchedule (mySchedule.js) read, before anything is normalized. */
+export function scheduleClasses({ courses, skipped }) {
+  const read = collect(
+    courses.map((course) => ({
+      label: clean(course.label),
+      status: statusWord(course.status),
+      // A section repeats its number for each of its meetings, or leaves it blank.
+      numbers: [...new Set(course.sections.map((section) => clean(section.componentClass)).filter(Boolean))].map((text) => text.match(/(\d+)$/)?.[1] ?? null),
+    }))
+  );
+  const lost = Array.isArray(skipped) ? skipped.map((item) => clean(typeof item === 'string' ? item : item?.label ?? 'una materia')) : [];
+  return { ...read, unread: [...read.unread, ...lost] };
+}
+
+function statusWord(text) {
+  const word = clean(text);
+  if (/^(enrolled|inscrit[ao])$/i.test(word)) return 'enrolled';
+  if (/^(waiting|wait ?-?list(ed)?|en (lista de )?espera)$/i.test(word)) return 'waitlisted';
+  if (/^(dropped|dad[ao] de baja|baja)$/i.test(word)) return 'dropped';
+  return null;
+}
+
+function collect(rows) {
+  const classes = [];
+  const unread = [];
+  for (const { label, status, numbers } of rows) {
+    if (status === 'dropped') continue;
+    if (!status || !numbers.length || !numbers.every(Boolean)) unread.push(label || 'una clase sin nombre');
+    else for (const classNbr of numbers) classes.push({ classNbr, status });
+  }
+  return { classes, unread };
 }
 
 const clean = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
@@ -109,15 +152,27 @@ function namesOf(item) {
 
 const FULL = /\bfull\b|\bclosed\b|no (available|open) seats|\bllen[ao]s?\b|sin cupos?/i;
 
+const WAIT_LIST = /wait ?-?list|lista de espera/i;
+const ON_WAIT_LIST = /(been|was) (placed|added|put) (on|to|in) (the |a )?wait ?-?list|(agregad|añadid|colocad|puest)[oa]s? .*lista de espera/i;
+
+function outcomeOf(message) {
+  if (/^error/i.test(message)) return 'out';
+  if (!/^(success|message)/i.test(message)) return 'unknown';
+  if (ON_WAIT_LIST.test(message)) return 'waitlisted';
+  return /^success/i.test(message) && !WAIT_LIST.test(message) ? 'in' : 'unknown';
+}
+
 /**
  * What MiCampus answered for each reviewed class: 'in' only with its "Success",
- * 'out' only with its "Error", 'unknown' for everything else, silence included.
- * `complete` says every class has a clear answer.
+ * 'out' only with its "Error", 'waitlisted' when it says it is on the waiting
+ * list, 'unknown' for everything else, silence included. `complete` says every
+ * class has a clear answer.
  */
 export function readAnswers(expected, rows) {
   const answered = rows.filter((row) => row.message);
   const answerFor = (item) => {
-    const exact = answered.filter((row) => numberOf(row.label) === String(item.classNbr));
+    // Its own row counts even when it is blank: that is a class without an answer.
+    const exact = rows.filter((row) => numberOf(row.label) === String(item.classNbr));
     if (exact.length) return exact;
     const names = namesOf(item);
     const unnumbered = answered.filter((row) => !numberOf(row.label));
@@ -129,7 +184,7 @@ export function readAnswers(expected, rows) {
   const results = expected.map((item) => {
     const found = answerFor(item);
     const message = found.length === 1 ? clean(found[0].message) : '';
-    const outcome = /^success/i.test(message) ? 'in' : /^error/i.test(message) ? 'out' : 'unknown';
+    const outcome = outcomeOf(message);
     return {
       classNbr: String(item.classNbr),
       classLabel: item.label ?? item.name ?? String(item.classNbr),

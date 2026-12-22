@@ -3,8 +3,8 @@ import { dropClass, setUnreviewedDropHandler } from './peoplesoft/dropClass.js';
 import { removeFromCart, saveCart, syncCart } from './peoplesoft/cart.js';
 import { addExactSectionToCart } from './peoplesoft/classSearch.js';
 import { syncCatalogCourse } from './peoplesoft/catalog.js';
-import { syncSchedule } from './peoplesoft/mySchedule.js';
-import { enrolledNumbers, extractEnrolledRows } from './peoplesoft/finalStep.js';
+import { extractSchedule, syncSchedule } from './peoplesoft/mySchedule.js';
+import { enrolledClasses, extractEnrolledRows, scheduleClasses } from './peoplesoft/finalStep.js';
 import { CART_URL, CONTENT_FRAME_NAME } from './peoplesoft/constants.js';
 import { portalCatalogNbr } from './shared/courseCode.ts';
 import { withPage } from './session.js';
@@ -68,6 +68,23 @@ const lastSeats = db.prepare(
    WHERE s.term = ? AND c.code = ? AND p.id = (SELECT id FROM seats_snapshot WHERE section_id = s.id ORDER BY captured_at DESC, id DESC LIMIT 1)`
 );
 
+/**
+ * The seats of a course by class number, only from what was captured since
+ * `sinceMs`: a section that this reading did not bring has none, not the ones
+ * of another day. Snapshots are dated to the second.
+ */
+export function seatsSince(termCode, courseCode, sinceMs) {
+  const since = Math.floor(sinceMs / 1000) * 1000;
+  const seats = {};
+  for (const row of lastSeats.all(termCode, courseCode)) {
+    const at = `${row.at.replace(' ', 'T')}Z`;
+    if (Date.parse(at) < since) continue;
+    const full = row.status === 'closed' || row.status === 'waitlist' ? true : row.open === null ? null : row.open <= 0;
+    seats[row.classNbr] = { open: row.open, capacity: row.capacity, full, at };
+  }
+  return seats;
+}
+
 async function readSeats(userId, term, codes) {
   const scarce = (code) => Math.min(...lastSeats.all(term.code, code).map((row) => row.open ?? Infinity), Infinity);
   const queue = [...codes].sort((a, b) => scarce(a) - scarce(b));
@@ -76,15 +93,13 @@ async function readSeats(userId, term, codes) {
   for (const courseCode of queue) {
     if (Date.now() > until) break;
     const career = db.prepare('SELECT career FROM courses WHERE code = ?').get(courseCode)?.career ?? 'GRDO';
+    const started = Date.now();
     try {
       await withPage(userId, (page) => syncCatalogCourse(page, { term: term.code, career, courseCode, userId }));
     } catch {
       continue; // One course without a reading does not take the others away.
     }
-    for (const row of lastSeats.all(term.code, courseCode)) {
-      const full = row.status === 'closed' || row.status === 'waitlist' ? true : row.open === null ? null : row.open <= 0;
-      seats[row.classNbr] = { open: row.open, capacity: row.capacity, full, at: `${row.at.replace(' ', 'T')}Z` };
-    }
+    Object.assign(seats, seatsSince(term.code, courseCode, started));
   }
   return seats;
 }
@@ -119,25 +134,35 @@ async function arrangeCart(userId, term, { remove, add }) {
   );
 }
 
-// The class numbers enrolled in a term, read now. View My Classes may not list
-// a term with nothing enrolled, and then it refuses to answer; the cart page
-// shows the schedule of its own term, so it is the second place to look. When
-// neither says it, this throws: not knowing is not "nothing enrolled".
-async function readEnrolled(userId, term) {
-  return withPage(userId, async (page) => {
-    try {
-      const schedule = await syncSchedule(page, { userId, targetTerm: term.label });
-      return schedule.courses.flatMap((course) => course.sections.map((section) => section.classNbr));
-    } catch (error) {
-      await page.goto(CART_URL, { waitUntil: 'commit' });
-      await page.waitForTimeout(5_000);
-      const frame = page.frame({ name: CONTENT_FRAME_NAME }) || page.mainFrame();
-      const numbers = enrolledNumbers(await frame.evaluate(extractEnrolledRows), term.code);
-      if (!numbers) throw error;
-      return numbers;
+/**
+ * The classes of a term with their status, read now, and what could not be read
+ * (the shape is in src/peoplesoft/finalStep.js). View My Classes may not list a
+ * term with nothing enrolled, and then it refuses to answer; the cart page
+ * shows the schedule of its own term, so it is the second place to look. When
+ * neither says it, this throws: not knowing is not "nothing enrolled".
+ */
+export async function classesNow(page, { userId, term }) {
+  try {
+    const { termLabel } = await syncSchedule(page, { userId, targetTerm: term.label });
+    // syncSchedule saves the schedule for the app, where a status it does not
+    // know reads as enrolled. After a send that is not enough: the page is still
+    // open, so its own words are read.
+    for (const frame of page.frames()) {
+      const raw = await frame.evaluate(extractSchedule).catch(() => null);
+      if (raw?.termLabel && raw.termLabel === termLabel) return scheduleClasses(raw);
     }
-  });
+    throw new Error('MiCampus cerró el horario antes de terminar de leerlo');
+  } catch (error) {
+    await page.goto(CART_URL, { waitUntil: 'commit' });
+    await page.waitForTimeout(5_000);
+    const frame = page.frame({ name: CONTENT_FRAME_NAME }) || page.mainFrame();
+    const read = enrolledClasses(await frame.evaluate(extractEnrolledRows), term.code);
+    if (!read) throw error;
+    return read;
+  }
 }
+
+const readEnrolled = (userId, term) => withPage(userId, (page) => classesNow(page, { userId, term }));
 
 /** MiCampus for createEnrollmentReviews. A send is never retried. */
 export const enrollmentPortal = Object.freeze({
