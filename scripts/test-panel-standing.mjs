@@ -2,7 +2,7 @@
 // where the gradebook does not let mikampus know, which are said, never guessed.
 // Every course and number is invented. Pure.
 import assert from 'node:assert/strict';
-import { courseStanding, exampleToPass, mostUrgent } from '../src/shared/panel/standing.ts';
+import { courseStanding, exampleToPass, mostUrgent, sortByUrgency } from '../src/shared/panel/standing.ts';
 
 let next = 1;
 const item = (grademax, raw = null, extra = {}) => ({
@@ -99,5 +99,19 @@ const worst = mostUrgent([
   { name: 'c', standing: fresh },
 ]);
 assert.equal(worst.name, 'b', 'la tarjeta de Notas lleva la materia que más pide');
+
+assert.deepEqual(
+  sortByUrgency([{ name: 'a', standing: done }, { name: 'c', standing: fresh }, { name: 'b', standing: bd }]).map((c) => c.name),
+  ['b', 'c', 'a'],
+  'Notas lista primero la que más pide'
+);
+
+// Same verdict: the thinner margin over what is needed comes first (Ética 70 vs 70 before Métodos 73 vs 69).
+const margin = (name, raw) => ({ name, standing: courseStanding([item(15, raw), item(85), total()]) });
+assert.deepEqual(
+  sortByUrgency([margin('amplio', 15), margin('justo', 10.5), margin('medio', 12)]).map((c) => c.name),
+  ['justo', 'medio', 'amplio'],
+  'con el mismo veredicto va primero la que menos margen tiene'
+);
 
 console.log('✓ panel: ¿voy a pasar? por materia, y lo que no se sabe se dice');

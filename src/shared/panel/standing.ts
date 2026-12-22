@@ -104,8 +104,28 @@ export function courseStanding(items: readonly GradeItemInput[]): Standing {
 /** The verdict that asks the most of the student, for the Notas card. */
 const URGENCY: Record<Verdict, number> = { ya_no_alcanza: 0, pide_subir: 1, justo: 2, no_se_sabe: 3, a_tu_ritmo: 4 };
 
+// How far the average is above what is needed; unknown is the safest place to wait.
+function margin(standing: Standing): number {
+  if (standing.averagePct === null || standing.neededPct === null || !Number.isFinite(standing.neededPct)) return Infinity;
+  return standing.averagePct - standing.neededPct;
+}
+
+/**
+ * The courses most urgent first. Inside one verdict the thinner margin over
+ * what is needed comes first; a full tie keeps the order it came in.
+ */
+export function sortByUrgency<T extends { standing: Standing }>(courses: readonly T[]): T[] {
+  return [...courses].sort((a, b) => {
+    const byVerdict = URGENCY[a.standing.verdict] - URGENCY[b.standing.verdict];
+    if (byVerdict !== 0) return byVerdict;
+    const ma = margin(a.standing);
+    const mb = margin(b.standing);
+    return ma === mb ? 0 : ma < mb ? -1 : 1;
+  });
+}
+
 export function mostUrgent<T extends { standing: Standing }>(courses: readonly T[]): T | null {
-  return [...courses].sort((a, b) => URGENCY[a.standing.verdict] - URGENCY[b.standing.verdict])[0] ?? null;
+  return sortByUrgency(courses)[0] ?? null;
 }
 
 /** An item is "small" when it is worth under a tenth of the course. */
