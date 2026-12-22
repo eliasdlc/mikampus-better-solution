@@ -158,7 +158,7 @@ function Finished({ done, task, progress, next, today, now, busy, onUndo, onStar
           Deshacer
         </QuietButton>
       </div>
-      <hr className="bg-pv-ln m-0 h-px border-0" />
+      <hr className="bg-pv-sf2 m-0 h-px border-0" />
       {next ? (
         <>
           <p className={LABEL}>Lo siguiente</p>
