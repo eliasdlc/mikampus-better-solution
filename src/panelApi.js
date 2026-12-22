@@ -7,7 +7,7 @@
 // Mounted under /api in src/server.js, after localRequestGuard and
 // authMiddleware, so loopback, Origin, session and CSRF cover every route.
 import express from 'express';
-import { db } from './db.js';
+import { db, lastSync } from './db.js';
 import { readTerms } from './terms.js';
 import { latestScheduledTerm } from './peoplesoft/mySchedule.js';
 import { readHolds } from './peoplesoft/holds.js';
@@ -20,7 +20,7 @@ import { DAY, dayKeyToMs, localDayKey, toLocalIso } from './shared/panel/time.ts
 import { agendaOf, nextItem, weekOf } from './shared/panel/today.ts';
 import { CARD_KEYS, buildBoard, isCardKey } from './shared/panel/cards.ts';
 import { asksForAction, courseStanding, gradeReportUrl, mostUrgent } from './shared/panel/standing.ts';
-import { HISTORY_DAYS, NEW_FOR_MS, buildChanges, diffSnapshot, isChangeId } from './shared/panel/changes.ts';
+import { HISTORY_DAYS, NEW_FOR_MS, NO_HOLDS, buildChanges, diffSnapshot, isChangeId } from './shared/panel/changes.ts';
 import { dineroSummary, dueRows, estimateNextTerm } from './shared/panel/finance.ts';
 import { buildProcedures, evaluationsSummary } from './shared/panel/procedures.ts';
 import { ACCOUNT_LINKS, readAccount } from './peoplesoft/account.js';
@@ -183,7 +183,9 @@ function readDeadlines(userId, now, movedSubjects) {
 }
 
 function readHoldEntries(userId) {
-  return readHolds(userId).map((hold) => ({
+  const holds = readHolds(userId);
+  if (holds.length === 0) return lastSync('holds', { userId }) ? [NO_HOLDS] : [];
+  return holds.map((hold) => ({
     key: `hold:${hold.code || hold.title}`,
     kind: 'hold',
     value: `${hold.title} (${hold.severity})`,
@@ -225,7 +227,9 @@ function sameSnapshot(previous, entries, now) {
  * Deadlines are merged (one that leaves the window is not gone), classes and
  * holds replaced (one that leaves is a change).
  */
-export function recordSnapshot(userId, entries, now) {
+export function recordSnapshot(userId, read, now) {
+  // Two holds can share a title, and with it their key.
+  const entries = [...new Map(read.map((entry) => [entry.key, entry])).values()];
   const previous = db
     .prepare('SELECT subject_key AS key, kind, value, label, course_id AS courseId, read_at AS readAt FROM panel_snapshot WHERE user_id = ?')
     .all(userId);
@@ -274,7 +278,13 @@ function readAll(userId, now) {
   const classes = readClasses(userId, now);
   const holds = readHoldEntries(userId);
   const first = readDeadlines(userId, now, new Set());
-  recordSnapshot(userId, [...first.snapshot, ...classes.snapshot, ...holds], now);
+  try {
+    recordSnapshot(userId, [...first.snapshot, ...classes.snapshot, ...holds], now);
+  } catch (err) {
+    // Another process holds the database: this read still answers, and the next
+    // one finds the same difference.
+    if (!/database is locked/.test(err.message)) throw err;
+  }
   // Read again so a date that moved in this very read is already marked.
   const { deadlines } = readDeadlines(userId, now, movedSubjects(userId, now));
   return { ...classes, deadlines };

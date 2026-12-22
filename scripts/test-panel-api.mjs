@@ -259,6 +259,15 @@ try {
   const informe = (await call('GET', '/hoy')).body.week.days[1].items.find((item) => item.title === 'Informe 1');
   assert.equal(informe.dateChanged, true, 'la fecha nueva se marca en Esta semana');
 
+  // Two holds with one title share a key; that is not a difference on every read.
+  db.prepare("INSERT INTO holds (user_id, code, title, severity) VALUES (?, NULL, 'Biblioteca', 'unknown'), (?, NULL, 'Biblioteca', 'unknown')").run(USER, USER);
+  await call('GET', '/cambios');
+  const written = db.prepare('SELECT total_changes() AS n');
+  const quiet = written.get().n;
+  await call('GET', '/cambios');
+  assert.equal(written.get().n, quiet, 'leer lo mismo no escribe nada');
+  db.prepare("DELETE FROM holds WHERE title = 'Biblioteca'").run();
+
   // Opened: no longer new, stored in mikampus only.
   const seen = await call('POST', '/cambios/grade:1/visto');
   assert.equal(seen.status, 200);

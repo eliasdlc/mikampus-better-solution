@@ -1,7 +1,7 @@
 // Cambios: what moved between two reads, what is new and what is "desde ayer".
 // Pure.
 import assert from 'node:assert/strict';
-import { buildChanges, diffSnapshot, isChangeId } from '../src/shared/panel/changes.ts';
+import { NO_HOLDS, buildChanges, diffSnapshot, isChangeId } from '../src/shared/panel/changes.ts';
 
 const at = (local) => Date.parse(`${local}:00-04:00`);
 const HOUR = 3_600_000;
@@ -30,6 +30,14 @@ assert.ok(!found.some((c) => c.includes('deadline:2')), 'una tarea nueva la dice
 
 // A kind that comes back empty is an empty read, not everything removed.
 assert.deepEqual(diffSnapshot(first, [entry('deadline:1', 'deadline', '100')]), []);
+
+// "Read, and there are none" is a reading: the first hold and the last one count.
+const debt = entry('hold:H1', 'hold', 'Deuda');
+const holdsMoved = (before, now) => diffSnapshot(before, now).map((c) => `${c.kind}:${c.subjectKey}`);
+assert.deepEqual(holdsMoved([], [NO_HOLDS]), []);
+assert.deepEqual(holdsMoved([NO_HOLDS], [debt]), ['hold_added:hold:H1']);
+assert.deepEqual(holdsMoved([debt], [NO_HOLDS]), ['hold_removed:hold:H1']);
+assert.deepEqual(holdsMoved([NO_HOLDS], [NO_HOLDS]), []);
 
 // ── New until opened or a day passes; desde ayer counts from 00:00 of yesterday ─
 const NOW = at('2027-01-19T13:50');

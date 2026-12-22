@@ -305,29 +305,31 @@ export const MIGRATIONS = [
   {
     version: 22,
     name: 'permisos-de-agentes',
-    // Tabla nueva: una app de esquema 21 no la conoce, y su MCP no mira permisos.
-    minCompatibleVersion: 1,
+    // An app of schema 21 does not know the grants: its MCP and its write lane
+    // would let every agent through. It must refuse this database, and so must
+    // every later migration say 22 or more (scripts/test-migrations.mjs).
+    minCompatibleVersion: 22,
     up: createAgentGrantTable,
   },
   {
     version: 23,
     name: 'cuenta-y-evaluacion-profesoral',
     // Tablas nuevas y nada más: una app de esquema anterior no las conoce.
-    minCompatibleVersion: 1,
+    minCompatibleVersion: 22,
     up: createAccountTables,
   },
   {
     version: 24,
     name: 'panel-foco',
     // Tabla nueva y nada más: una app de esquema 23 no la conoce y no la toca.
-    minCompatibleVersion: 1,
+    minCompatibleVersion: 22,
     up: createPanelFocusTable,
   },
   {
     version: 25,
     name: 'registro-de-agentes',
     // Tabla nueva y nada más: una app de esquema 24 no la conoce, y su MCP no anota.
-    minCompatibleVersion: 1,
+    minCompatibleVersion: 22,
     up: createAgentLogTable,
   },
 ];

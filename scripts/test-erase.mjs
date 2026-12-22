@@ -23,6 +23,7 @@ const env = {
 Object.assign(process.env, env);
 
 const { erasePreview, eraseTargets, eraseLocalArtifacts, sendEraseResult } = await import('../src/erase.js');
+const { teamsStatePath, writeTeamsState } = await import('../src/teams/session.js');
 const { diagnosticsDir } = await import('../src/diagnostics.js');
 
 function fakeResponse() {
@@ -61,6 +62,8 @@ try {
   fs.writeFileSync(path.join(diagnosticsDir, '2026-login.png'), 'captura');
   fs.writeFileSync(path.join(env.MIKAMPUS_RUNTIME_DIR, 'agent.token'), 'token');
 
+  writeTeamsState(teamsStatePath(), { cookies: [] });
+
   const preview = erasePreview();
   // Antes de borrar nada: ningún objetivo puede caer fuera del temporal. Este
   // test ejecuta un borrado real, así que una ruta heredada del entorno no
@@ -72,7 +75,7 @@ try {
     );
   }
   const ids = preview.targets.map((target) => target.id);
-  for (const required of ['db', 'db-wal', 'db-shm', 'credentials', 'backups', 'diagnostics', 'runtime', 'browsers']) {
+  for (const required of ['db', 'db-wal', 'db-shm', 'credentials', 'backups', 'diagnostics', 'runtime', 'browsers', 'teams']) {
     assert.ok(ids.includes(required), `el preview enumera ${required}`);
   }
   assert.ok(
@@ -91,6 +94,7 @@ try {
   const runtimeSafe = eraseLocalArtifacts({ onlyRuntimeSafe: true });
   assert.equal(fs.existsSync(diagnosticsDir), false, 'las capturas del portal se van con el borrado en caliente');
   assert.equal(fs.existsSync(env.MIKAMPUS_BACKUP_DIR), false, 'las copias también');
+  assert.equal(fs.existsSync(teamsStatePath()), false, 'y las cookies de Teams, que siguen abiertas en Microsoft');
   assert.equal(fs.existsSync(env.MIKAMPUS_DB), true, 'la base abierta no se borra bajo el proceso');
   assert.ok(runtimeSafe.length >= 2);
   // Pero los secretos sí se van en caliente, de los dos lugares: "borrar todo"

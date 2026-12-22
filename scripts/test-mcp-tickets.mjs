@@ -52,7 +52,7 @@ try {
     (error) => {
       assert.equal(error.name, 'NoConfirmationChannelError');
       assert.match(error.message, /no se propuso nada/, 'la respuesta dice que no pasó nada');
-      assert.match(error.message, /Ajustes > Notificaciones/, 'y dice cómo habilitarlo');
+      assert.match(error.message, /Ajustes, Avisos/, 'y dice cómo habilitarlo');
       return true;
     }
   );

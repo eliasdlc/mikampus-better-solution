@@ -3,6 +3,7 @@ import path from 'node:path';
 import { dataPaths } from './paths.js';
 import { diagnosticsDir } from './diagnostics.js';
 import { eraseAllSecrets, SECRET_LABELS } from './credentialStore.js';
+import { teamsStatePath } from './teams/session.js';
 
 /**
  * El borrado terminó todo lo demás, pero el llavero no soltó estos secretos.
@@ -62,6 +63,7 @@ export function eraseTargets(env = process.env) {
     { id: 'db-wal', label: 'Journal WAL', path: `${paths.db}-wal`, purpose: 'Escrituras pendientes de la base' },
     { id: 'db-shm', label: 'Memoria compartida SQLite', path: `${paths.db}-shm`, purpose: 'Índice del WAL' },
     { id: 'credentials', label: 'Archivo de credencial', path: paths.credentials, purpose: 'Usuario, índice del llavero y, donde no hay llavero, las contraseñas y el token de la PVA en claro' },
+    { id: 'teams', label: 'Sesión de Teams', path: teamsStatePath(env), purpose: 'Cookies de tu cuenta de Microsoft, con las que mikampus lee los avisos de tus clases', runtimeSafe: true },
     { id: 'pva-files', label: 'Archivos del aula', path: paths.pvaFiles, purpose: 'Copia local de los materiales de la PVA (PDF, presentaciones, páginas)', keepable: true, runtimeSafe: true },
     { id: 'backups', label: 'Copias de seguridad', path: paths.backups, purpose: 'Copias diarias y pre-upgrade', keepable: true, runtimeSafe: true },
     { id: 'diagnostics', label: 'Diagnósticos', path: diagnosticsDir, purpose: 'Capturas y textos de fallas (pueden contener PII del portal)', runtimeSafe: true },
