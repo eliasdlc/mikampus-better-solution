@@ -205,19 +205,13 @@ try {
     'un fetch a una página pública no le quita el turno a la inscripción, así que no cede'
   );
 
-  // Un disparo inminente (todavía pending) tiene la misma prioridad.
+  // Nothing enrolls by itself any more: a pending row from the old version
+  // never fires, so even five minutes before its hour it holds nothing.
   db.prepare("UPDATE schedules SET state = 'pending', at_iso = ? WHERE user_id = ?").run(
     new Date(Date.now() + 5 * 60_000).toISOString(),
     USER
   );
-  assert.match(orchestrator.portalHold(USER), /por dispararse/i, 'T-5min ya es zona de prioridad');
-
-  // Un disparo lejano no bloquea nada.
-  db.prepare('UPDATE schedules SET at_iso = ? WHERE user_id = ?').run(
-    new Date(Date.now() + 6 * 3_600_000).toISOString(),
-    USER
-  );
-  assert.equal(orchestrator.portalHold(USER), null, 'un disparo de dentro de seis horas no bloquea el refresh');
+  assert.equal(orchestrator.portalHold(USER), null, 'una fila programada vieja no le quita el turno a nadie');
 
   // Con un disparo guardado, el carrito SÍ pasa a ser relevante.
   const conDisparo = orchestrator.syncState(USER).sources.find((source) => source.key === 'cart');

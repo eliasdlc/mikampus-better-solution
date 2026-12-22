@@ -30,8 +30,8 @@ Hoy funciona:
 3. **Inscripción** — un solo recorrido de tres etapas (plan → grupos → carrito y
    ejecución) sobre un ciclo elegido una vez. La unidad que se guarda es la
    materia con su grupo y la práctica de ese grupo: el portal nunca elige el
-   laboratorio en silencio. Watcher de cupos, hora fija de pre-matrícula,
-   inscripción manual y la hoja para llevar a secretaría.
+   laboratorio en silencio. Watcher de cupos que solo avisa, inscripción que
+   confirmas tú y la hoja para llevar a secretaría. Nada se inscribe solo.
 4. **Notas y avance** — histórico, pénsum, trayectoria del índice acumulado y
    proyecciones que se suspenden si no reconcilian con el acumulado oficial.
 5. **Buscar materias** — ⌘K, resultados instantáneos del catálogo cacheado
@@ -119,7 +119,7 @@ un comando de desarrollo local.
 
 **Compatibilidad del scraper.** Un release de corrección puede arrancar con
 `MIKAMPUS_SCRAPER_MUTATIONS=blocked` cuando el portal cambió: así se detienen
-inscripción, baja, envío al carrito y auto-inscripción, sin borrar la base local
+inscripción, baja y envío al carrito, sin borrar la base local
 ni las copias. Actualizá con un release cuya integridad hayas verificado o
 conservá tus datos y esperá la corrección.
 
@@ -555,7 +555,8 @@ node scripts/make-fixture.mjs screenshots/recon-schedule-list.html  # revisar y 
 - `src/peoplesoft/cart.js` — lee el carrito y el estado (Open/Closed/Wait List) de cada materia.
 - `src/peoplesoft/enroll.js` — corre el asistente de inscripción (Step 1→2→3) sobre todo el carrito y reporta éxito/error por materia.
 - `src/peoplesoft/classSearch.js` — busca clases por término/carrera/código y las agrega al carrito, incluyendo los pasos intermedios que PeopleSoft pida (sección relacionada, preferencias de inscripción).
-- `src/scheduler.js` — programación a hora fija + watcher periódico, con notificaciones de escritorio (`notify-send`).
+- `src/scheduler.js`: watcher periódico de cupos que solo avisa, con notificaciones de escritorio (`notify-send`). Al arrancar apaga, una vez y con un aviso, lo que una versión vieja dejó programado.
+- `src/enrollments.js`: la inscripción manual del carrito, que solo llaman las rutas que el estudiante confirma y la write lane (`scripts/test-enroll-guard.mjs`).
 - `src/peoplesoft/catalog.js` — lee/escribe el catálogo en SQLite y barre el class search de un término. `GET /api/catalog` lo sirve cacheado con ETag. El portal corta en 50 secciones por búsqueda y no pagina, así que el barrido trocea por prefijo de `catalog_nbr` y subdivide cuando un trozo excede.
 - `src/peoplesoft/mySchedule.js` — horario inscrito. `GET /api/my-schedule` lo sirve desde SQLite (no dispara scraping); el refresh en vivo es `POST /api/my-schedule/sync`. Ojo: `/api/schedule` es otra cosa, el scheduler de inscripción.
 - `src/db.js` — SQLite (`node:sqlite`): catálogo, secciones, snapshots de cupo, inscripciones, planes, notas, holds y `sync_log`.

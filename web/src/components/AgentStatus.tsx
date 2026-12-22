@@ -66,7 +66,7 @@ export function AgentStatusBar() {
 
       {data.power.mustStayAwake && (
         <span className="text-fg" title={data.power.note}>
-          {active ? 'este equipo tiene que seguir encendido y despierto' : 'hay trabajo programado: no apagues el equipo'}
+          {active ? 'este equipo tiene que seguir encendido y despierto' : 'hay trabajo pendiente: no apagues el equipo'}
         </span>
       )}
     </div>
@@ -87,10 +87,6 @@ export function AgentStatusDetail({ status }: { status: AgentStatus }) {
         : 'apagado',
     ],
     ['Próxima consulta', status.watcher?.nextCheckAt ? new Date(status.watcher.nextCheckAt).toLocaleString('es-DO') : '—'],
-    [
-      'Disparo programado',
-      status.schedule ? `${new Date(status.schedule.atISO).toLocaleString('es-DO')} (${status.schedule.state})` : 'ninguno',
-    ],
     ['Credencial del portal', status.credential ? `${status.credential.username} · ${status.credential.path}` : 'ninguna guardada'],
     [
       'Última copia',

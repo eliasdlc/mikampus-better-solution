@@ -256,12 +256,12 @@ export function Docs() {
                   navegador headless trabajando en ese momento.
                 </P>
               </Step>
-              <Step n={6} title="El scheduler vigila por vos">
+              <Step n={6} title="El watcher vigila, tú confirmas">
                 <P>
-                  Podés programar la inscripción a hora fija (la ventana de pre-matrícula) y activar un watcher de
-                  cupos que revisa periódicamente — nunca más agresivo que ~30-45 segundos en la ventana de alta
-                  demanda, para no sumar carga en el pico (<K>src/scheduler.js</K>). Los timers se persisten por
-                  usuario y cada acción queda en un <K>action_log</K> auditable.
+                  Puedes activar un watcher de cupos que revisa periódicamente, nunca más agresivo que ~30-45 segundos
+                  en la ventana de alta demanda, para no sumar carga en el pico (<K>src/scheduler.js</K>). Solo avisa:
+                  nada se inscribe solo, ni a una hora programada ni al abrir un cupo. La inscripción la confirmas tú,
+                  y cada acción queda en un <K>action_log</K> auditable.
                 </P>
               </Step>
               <Step n={7} title="Los datos se mantienen frescos sin molestar">
@@ -315,7 +315,7 @@ export function Docs() {
 │   ├── server.js         API REST + SSE + sirve la SPA compilada
 │   ├── login.js          login contra el signon real de PUCMM
 │   ├── session.js        pool de sesiones Playwright, en fila, con re-login
-│   ├── scheduler.js      hora fija de inscripción + watcher de cupos
+│   ├── scheduler.js      watcher de cupos (solo avisa)
 │   ├── db.js             SQLite: catálogo, horario, notas, planes, logs
 │   ├── shared/           contratos Zod + código canónico de materia
 │   │                     (importados tal cual por backend y frontend)
