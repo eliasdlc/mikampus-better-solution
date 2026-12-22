@@ -23,11 +23,11 @@ Current direct runtime dependencies:
 
 Fonts and icons copied into the web app (not npm dependencies):
 
-- Archivo (`web/public/fonts/archivo.woff2`, variable) — SIL Open Font License
+- Archivo (`web/public/fonts/archivo.woff2`, variable): SIL Open Font License
   1.1. Copyright the Archivo Project Authors.
-- Martian Mono (`web/public/fonts/martian.woff2`, variable) — SIL Open Font
+- Martian Mono (`web/public/fonts/martian.woff2`, variable): SIL Open Font
   License 1.1. Copyright the Martian Mono Project Authors.
-- Phosphor Icons 2.1 (the glyphs in `web/src/panel/ui/icons.tsx`) — MIT.
+- Phosphor Icons 2.1 (the glyphs in `web/src/panel/ui/iconData.ts`): MIT.
   Copyright Phosphor Icons (https://phosphoricons.com).
 
 The OFL permits bundling and embedding the fonts with the application as long

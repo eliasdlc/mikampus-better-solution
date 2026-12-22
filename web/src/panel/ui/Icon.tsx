@@ -11,7 +11,7 @@ export function Icon({
   name,
   duotone = false,
   label,
-  className = 'size-5',
+  className = '',
 }: {
   name: IconName;
   duotone?: boolean;
@@ -19,11 +19,14 @@ export function Icon({
   className?: string;
 }) {
   const paths = duotone ? ICONS[name].duotone : ICONS[name].regular;
+  // 20 px unless the caller sets a size: an SVG with no size fills its box, which
+  // is how a color-only className turned a gear into a 160 px sprawl.
+  const sized = /(^|\s)size-/.test(className) ? className : `size-5 ${className}`;
   return (
     <svg
       viewBox="0 0 256 256"
       fill="currentColor"
-      className={`shrink-0 ${className}`}
+      className={`shrink-0 ${sized}`}
       aria-hidden={label ? undefined : true}
       role={label ? 'img' : undefined}
       aria-label={label}

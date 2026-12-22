@@ -63,7 +63,11 @@ function SidebarItem({ dest, active, percent }: { dest: Destination; active: boo
             <CareerPercent value={percent} />
           </span>
         )}
-        <kbd className="bg-pv-sf2 text-pv-mute hidden min-w-[22px] rounded-md px-1.5 text-center font-mono text-xs leading-5 group-hover:block group-focus-visible:block">
+        {/* aria-keyshortcuts on the link already says the key; read twice it is noise. */}
+        <kbd
+          aria-hidden
+          className="bg-pv-sf2 text-pv-mute hidden min-w-[22px] rounded-md px-1.5 text-center font-mono text-xs leading-5 group-hover:block group-focus-visible:block"
+        >
           {dest.key}
         </kbd>
       </span>
