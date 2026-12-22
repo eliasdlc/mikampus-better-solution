@@ -801,6 +801,7 @@ const PERSONAL_TABLES = [
   // The Panel: which cards are hidden, the last reading it compares against,
   // the changes found and which ones were seen.
   'panel_card_pref', 'panel_snapshot', 'panel_change', 'panel_change_seen', 'panel_focus',
+  'panel_enrollment_review',
   // The account and the professor evaluation of MiCampus: the amounts are the
   // most private rows of the app.
   'account_charges', 'account_payments', 'account_balance', 'professor_evaluations',

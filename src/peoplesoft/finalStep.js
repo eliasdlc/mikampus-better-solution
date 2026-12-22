@@ -1,0 +1,163 @@
+// What stands between the student's review and the one click of MiCampus that
+// enrolls or drops. PeopleSoft submits everything its confirmation page lists,
+// so that page is read and compared with the review, class number by class
+// number, right before the click (src/peoplesoft/enroll.js and dropClass.js).
+// The answer that comes after is read class by class, and what it does not say
+// stays unknown: a send without an answer is never taken for a refusal.
+
+/**
+ * Runs in the page (frame.evaluate). The confirmation step and the results step
+ * of the enroll and drop wizards share these ids. A row tied to another class (a
+ * practice) has no R_CLASS_NAME$N of its own, only the wrapper, so both count.
+ */
+export function extractWizardRows() {
+  const strip = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+  const byIndex = new Map();
+  for (const el of document.querySelectorAll('[id^="win0divR_CLASS_NAME$"], [id^="R_CLASS_NAME$"]')) {
+    const match = el.id.match(/^(win0div)?R_CLASS_NAME\$(\d+)$/);
+    if (match && (match[1] || !byIndex.has(match[2]))) byIndex.set(match[2], strip(el));
+  }
+  const message = (index) =>
+    strip(document.getElementById(`win0divDERIVED_REGFRM1_SS_MESSAGE_LONG$${index}`)) ||
+    strip(document.getElementById(`DERIVED_REGFRM1_SS_MESSAGE_LONG$${index}`));
+  return {
+    termCode: (document.documentElement.innerHTML.match(/STRM:"(\d+)"/) ?? [])[1] ?? null,
+    rows: [...byIndex]
+      .sort((a, b) => Number(a[0]) - Number(b[0]))
+      .map(([index, label]) => ({ index: Number(index), label, message: message(index) })),
+  };
+}
+
+const SLOW_PAGE_TRIES = 20;
+
+/**
+ * True when some frame of the page has `selector`. MiCampus is slowest the day
+ * enrollment opens, so after the usual wait it keeps looking up to 20 seconds
+ * more: a page still on its way is not an empty cart.
+ */
+export async function appears(page, selector) {
+  for (let tries = 0; ; tries += 1) {
+    for (const frame of page.frames()) {
+      // A frame that is navigating cannot answer yet.
+      if ((await frame.locator(selector).count().catch(() => 0)) > 0) return true;
+    }
+    if (tries >= SLOW_PAGE_TRIES) return false;
+    await page.waitForTimeout(1_000);
+  }
+}
+
+/** Runs in the cart page: the classes already enrolled in its term. */
+export function extractEnrolledRows() {
+  const strip = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+  return {
+    loaded: Boolean(document.getElementById('DERIVED_REGFRM1_TITLE1')),
+    termCode: (document.documentElement.innerHTML.match(/STRM:"(\d+)"/) ?? [])[1] ?? null,
+    labels: [...document.querySelectorAll('[id^="win0divE_CLASS_NAME$"]')].map(strip),
+  };
+}
+
+/** Their class numbers, or null when the page does not say it clearly for that term. */
+export function enrolledNumbers({ loaded, termCode, labels }, term) {
+  const numbers = labels.map(numberOf);
+  return loaded && termCode === term && numbers.every(Boolean) ? numbers : null;
+}
+
+const clean = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
+const numberOf = (label) => clean(label).match(/\((\d+)\)$/)?.[1] ?? null;
+
+/**
+ * null when the page lists exactly the reviewed classes; otherwise the
+ * difference in words. `expected` is [{ classNbr, name, label? }]; with a label,
+ * the course and section MiCampus prints have to be the same too.
+ */
+export function differenceFromReview(expected, page, { termCode = null } = {}) {
+  if (!Array.isArray(expected) || expected.length === 0) {
+    return 'No hay una revisión tuya con materias para comparar. No se envió nada.';
+  }
+  if (!page.termCode) return 'La confirmación de MiCampus no dice de qué ciclo es. No se envió nada.';
+  if (termCode && page.termCode !== termCode) {
+    return `MiCampus mostró el ciclo ${page.termCode}, no el ${termCode} que revisaste. No se envió nada.`;
+  }
+  const byNumber = new Map();
+  const extra = [];
+  for (const row of page.rows) {
+    const number = numberOf(row.label);
+    if (!number) return `En la confirmación de MiCampus hay una clase que no pude leer ("${clean(row.label)}"). No se envió nada.`;
+    if (byNumber.has(number)) extra.push(`sobra ${clean(row.label)}`);
+    byNumber.set(number, clean(row.label));
+  }
+  const wanted = new Map(expected.map((item) => [String(item.classNbr), item]));
+  const missing = [];
+  const changed = [];
+  for (const [number, item] of wanted) {
+    const label = byNumber.get(number);
+    if (label === undefined) missing.push(`falta ${item.name ?? 'una materia'}, clase ${number}`);
+    else if (item.label && clean(item.label) !== label) changed.push(`cambió ${item.name}: revisaste ${clean(item.label)} y ahora dice ${label}`);
+  }
+  for (const [number, label] of byNumber) if (!wanted.has(number)) extra.push(`sobra ${label}`);
+  const parts = [...missing, ...extra, ...changed];
+  return parts.length ? `MiCampus ya no tiene lo que revisaste: ${parts.join('; ')}. No se envió nada.` : null;
+}
+
+// "ICC ICC321-101 (5227)" also answers as "ICC321-101" or "ICC 321".
+const squash = (text) => clean(text).toUpperCase().replace(/\s+/g, '');
+function namesOf(item) {
+  const match = clean(item.label).match(/^(\S+)\s+(\S+)-(\S+?)\s*\(\d+\)$/);
+  const course = match ? squash(match[2]) : squash(item.name).replace(/-/g, '');
+  return { course, section: match ? `${course}-${squash(match[3])}` : null };
+}
+
+const FULL = /\bfull\b|\bclosed\b|no (available|open) seats|\bllen[ao]s?\b|sin cupos?/i;
+
+/**
+ * What MiCampus answered for each reviewed class: 'in' only with its "Success",
+ * 'out' only with its "Error", 'unknown' for everything else, silence included.
+ * `complete` says every class has a clear answer.
+ */
+export function readAnswers(expected, rows) {
+  const answered = rows.filter((row) => row.message);
+  const answerFor = (item) => {
+    const exact = answered.filter((row) => numberOf(row.label) === String(item.classNbr));
+    if (exact.length) return exact;
+    const names = namesOf(item);
+    const unnumbered = answered.filter((row) => !numberOf(row.label));
+    const label = (row) => squash(row.label);
+    const bySection = names.section ? unnumbered.filter((row) => label(row).endsWith(names.section)) : [];
+    if (bySection.length) return bySection;
+    return names.course ? unnumbered.filter((row) => label(row).endsWith(names.course)) : [];
+  };
+  const results = expected.map((item) => {
+    const found = answerFor(item);
+    const message = found.length === 1 ? clean(found[0].message) : '';
+    const outcome = /^success/i.test(message) ? 'in' : /^error/i.test(message) ? 'out' : 'unknown';
+    return {
+      classNbr: String(item.classNbr),
+      classLabel: item.label ?? item.name ?? String(item.classNbr),
+      outcome,
+      success: outcome === 'in',
+      full: outcome === 'out' && FULL.test(message),
+      message,
+    };
+  });
+  return { results, complete: results.every((result) => result.outcome !== 'unknown') };
+}
+
+const ANSWER_TRIES = 45;
+
+/**
+ * Waits for the results step after the click. It only reads: the click is never
+ * repeated. Gives back whatever rows there are when the time is over.
+ */
+export async function waitForAnswers(page, frameOf) {
+  let rows = [];
+  for (let i = 0; i < ANSWER_TRIES; i += 1) {
+    await page.waitForTimeout(1_000);
+    // Between two pages there is nothing to read yet; the next turn reads again.
+    const read = await frameOf(page).evaluate(extractWizardRows).catch(() => null);
+    if (!read) continue;
+    const settled = read.rows.length > 0 && read.rows.every((row) => row.message);
+    rows = read.rows;
+    if (settled) break;
+  }
+  return rows;
+}

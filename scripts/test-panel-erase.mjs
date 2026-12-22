@@ -23,6 +23,9 @@ try {
     );
     db.prepare('INSERT INTO panel_focus (user_id, task_key, title, started_at) VALUES (?, ?, ?, 0)').run(user, 'event:1', 'x');
     db.prepare('INSERT INTO panel_change_seen (user_id, change_key, seen_at) VALUES (?, ?, 0)').run(user, 'panel:1');
+    db.prepare(
+      "INSERT INTO panel_enrollment_review (id, user_id, kind, origin, state, term, items, digest, created_at, expires_at) VALUES (?, ?, 'enroll', 'student', 'open', '3020', '[]', 'x', 0, 0)"
+    ).run(`r${user}`, user);
   }
 
   // From the schema, not from a list: a new panel_* table that is not erased

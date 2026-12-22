@@ -12,7 +12,7 @@ import { readTermEvents, saveTermEvents, termPhase } from './termEvents.js';
 import { readMesa, mesaPlan } from './mesa.js';
 import { solveCombinations, NO_CONSTRAINTS } from './shared/solver.ts';
 import { portalCatalogNbr } from './shared/courseCode.ts';
-import { readSchedule, syncSchedule, latestScheduledTerm, removeEnrollmentCourse } from './peoplesoft/mySchedule.js';
+import { readSchedule, syncSchedule, latestScheduledTerm } from './peoplesoft/mySchedule.js';
 import { readTerms, reconcileTerms, planningTerm, currentTermCode } from './terms.js';
 import { fetchGrades, saveGrades, readGrades, termSummaries, diffPublishedGrades, readOfficialTotals } from './peoplesoft/grades.js';
 import {
@@ -66,7 +66,8 @@ import { createAgentLogRouter, createPermissionsRouter } from './permissionsApi.
 import { createReadingRouter } from './readingPrefs.js';
 import { startCatalogCron, stopCatalogCron } from './cron.js';
 import { readEnrollmentWindows, syncEnrollmentWindows } from './peoplesoft/enrollmentWindows.js';
-import { dropClass } from './peoplesoft/dropClass.js';
+import { enrollmentPortal } from './enrollments.js';
+import { createEnrollmentReviews } from './enrollmentReview.js';
 import { startBackupCron, stopBackupCron } from './backups.js';
 import { recommendationForTerm, recommendationOptions, degreePathFor, planForUser, STRATEGIES, DEFAULT_MAX_CREDITS } from './recommendations.js';
 import { vapidPublicKey, saveSubscription, removeSubscription } from './webpush.js';
@@ -120,6 +121,9 @@ app.use('/api', auth.localRequestGuard, auth.authMiddleware);
 app.use('/api/panel', createPanelRouter());
 app.use('/api/panel', createPanelFocusRouter());
 app.use('/api/panel', createPanelEnrollmentRouter());
+// The review before an enroll or a drop, the only way to either one.
+const enrollmentReviews = createEnrollmentReviews({ portal: enrollmentPortal, emit: scheduler.emitEvent });
+app.use('/api/panel', enrollmentReviews.router);
 // What each AI agent may do. Only the student changes it: session plus CSRF
 // from the line above, and the router refuses the agent token.
 app.use('/api/agentes/permisos', createPermissionsRouter());
@@ -979,60 +983,11 @@ app.post('/api/my-schedule/drop-deadlines/sync', async (req, res) => {
   }
 });
 
-// Única acción destructiva de la app. El contrato exige escribir el código
-// exacto; además corre sin retry automático para que un timeout posterior al
-// submit no ejecute la baja dos veces.
-app.post('/api/my-schedule/drop', async (req, res) => {
+// Drops one course: only from a review of the student (POST
+// /api/panel/inscripcion/revision/baja/:classNbr) and with its code typed.
+app.post('/api/my-schedule/drop', (req, res) => {
   try { requireScraperMutationSupport(); } catch (err) { return res.status(503).json({ error: err.message }); }
-  const term = req.body?.term ? String(req.body.term) : null;
-  const courseCode = req.body?.courseCode ? String(req.body.courseCode).trim().toUpperCase() : '';
-  const classNbr = req.body?.classNbr ? String(req.body.classNbr) : null;
-  const confirmCode = req.body?.confirmCode ? String(req.body.confirmCode).trim().toUpperCase() : '';
-  if (!term || !courseCode || confirmCode !== courseCode) {
-    return res.status(400).json({ error: 'Para dar de baja, escribí el código exacto de la materia' });
-  }
-  try {
-    const result = await withPage(
-      req.userId,
-      (page) =>
-        dropClass(page, {
-          term,
-          courseCode,
-          classNbr,
-          onStep: (message) => scheduler.emitEvent({ type: 'log', message }),
-        }),
-      { retry: false }
-    );
-    logAction({
-      userId: req.userId,
-      action: 'drop',
-      detail: `${courseCode} (${term})`,
-      response: result.message ?? (result.ok ? 'ok' : 'fallo sin mensaje'),
-      ok: result.ok,
-    });
-    if (!result.ok) return res.status(502).json(result);
-
-    // El resultado del Paso 3 confirmó la baja. Se retira del cache local sin
-    // depender de que Mi Horario siga ofreciendo ese ciclo inmediatamente.
-    removeEnrollmentCourse(req.userId, term, courseCode);
-    scheduler.emitEvent({
-      type: 'notice',
-      title: `${courseCode} fue dada de baja`,
-      body: result.message,
-      key: `drop:${term}:${courseCode}`,
-    });
-    res.json({ ...result, schedule: readSchedule(req.userId, term) });
-  } catch (err) {
-    logAction({ userId: req.userId, action: 'drop', detail: `${courseCode} (${term})`, response: err.message, ok: null });
-    scheduler.emitEvent({
-      type: 'notice',
-      level: 'error',
-      title: `No se pudo dar de baja ${courseCode}`,
-      body: err.message,
-      key: `drop-error:${term}:${courseCode}`,
-    });
-    res.status(500).json({ error: err.message });
-  }
+  return enrollmentReviews.drop(req, res);
 });
 
 // ── Notas y avance (/academico) ─────────────────────────────────────────────
@@ -1409,14 +1364,11 @@ app.post('/api/holds/sync', async (req, res) => {
   }
 });
 
-app.post('/api/enroll', async (req, res) => {
-  try {
-    requireScraperMutationSupport();
-    const result = await scheduler.runEnrollNow(req.userId, 'manual');
-    res.json(result);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+// Enrolls: only from a review of the student (POST
+// /api/panel/inscripcion/revision), which is all the body carries.
+app.post('/api/enroll', (req, res) => {
+  try { requireScraperMutationSupport(); } catch (err) { return res.status(503).json({ error: err.message }); }
+  return enrollmentReviews.enroll(req, res);
 });
 
 app.get('/api/search/options', async (req, res) => {

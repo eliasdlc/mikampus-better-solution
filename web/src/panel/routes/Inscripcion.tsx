@@ -1,21 +1,19 @@
 import { Navigate, useLocation } from 'react-router-dom';
 import { Inscripcion as InscripcionAntigua } from '../../routes/Inscripcion.tsx';
 import { Ciclo } from '../../routes/Ciclo.tsx';
+import { Baja } from '../inscripcion/Baja.tsx';
 import { EnrollmentHome } from '../inscripcion/Home.tsx';
 import { Materias } from '../inscripcion/Materias.tsx';
 import { Seccion } from '../inscripcion/Seccion.tsx';
 import { Review } from '../inscripcion/Review.tsx';
 import { Hoja } from '../inscripcion/Hoja.tsx';
 import { Mas } from '../inscripcion/Mas.tsx';
-import { useEnrollment } from '../inscripcion/useEnrollment.ts';
-import { PageHeader } from '../ui/PageHeader.tsx';
-import { Skeleton } from '../ui/Skeleton.tsx';
-import { OfflineState } from '../ui/States.tsx';
 
 // Inscripción (`/inscripcion`): when is it my turn and what do I take. A pushed
 // page of Hoy. Its own pages hang under it: changing courses, changing a
-// section, the review, the sheet for Secretaría, "Más opciones", the cycle
-// stage page and, until the next slice, the old workspace that enrolls and drops.
+// section, the review that enrolls, dropping a class, the sheet for Secretaría,
+// "Más opciones", the cycle stage page and the old workspace (plans by hand,
+// the catalog and the cart), which no longer enrolls or drops.
 
 export function Inscripcion() {
   // An old link (`/inscripcion?etapa=grupos`, `?recomendado=1`, a plan id) was
@@ -27,33 +25,21 @@ export function Inscripcion() {
 
 export const InscripcionMaterias = Materias;
 export const InscripcionSeccion = Seccion;
+export const InscripcionBaja = Baja;
 export const InscripcionHoja = Hoja;
 export const InscripcionMas = Mas;
 
+/** "Esto cambia en MiCampus" opens over Inscripción, and closing it stays there. */
 export function InscripcionRevisar() {
-  const { data, loading } = useEnrollment();
   return (
     <>
-      <PageHeader title="Revisar e inscribir" back={{ to: '/inscripcion' }} />
-      {data ? (
-        <Review
-          plan={{
-            term: data.term?.label ?? null,
-            credits: data.proposal.credits,
-            courses: data.proposal.courses,
-            enrollUrl: data.links.cart,
-          }}
-        />
-      ) : loading ? (
-        <Skeleton lines={5} label="Cargando tu plan" />
-      ) : (
-        <OfflineState />
-      )}
+      <EnrollmentHome />
+      <Review />
     </>
   );
 }
 
-/** The workspace before the Panel: plan, groups, cart, enroll and drop. */
+/** The workspace before the Panel: plan, groups and cart. */
 export function InscripcionAnterior() {
   return <InscripcionAntigua />;
 }

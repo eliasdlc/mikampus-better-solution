@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { fetchMySchedule, syncMySchedule, fetchTermContext, fetchAulaDeadlines } from '../lib/api.ts';
 import { WeeklyGrid } from '../components/WeeklyGrid.tsx';
@@ -8,7 +9,6 @@ import type { Block } from '../lib/grid.ts';
 import { courseColor } from '../lib/color.ts';
 import { StalenessTag } from '../components/StalenessTag.tsx';
 import { TermBadge } from '../components/TermBadge.tsx';
-import { DropCoursePanel } from '../components/DropCoursePanel.tsx';
 import { toBlocks, toDeadlineChips, deadlinesByDay, DEADLINE_WINDOW_DAYS, type DeadlineChip } from '../lib/grid.ts';
 import { downloadICS } from '../lib/ics.ts';
 import { DAY_LABELS, WEEK_DAYS, formatTime12, toMinutes, type DayCode } from '../../../src/shared/meetings.ts';
@@ -154,7 +154,6 @@ export function Horario() {
 
   const activeTerm = selectedTerm ?? defaultTerm;
   const activeOption = options.find((t) => t.term === activeTerm);
-  const activeCode = activeOption?.code ?? null;
 
   const { data, isPending, error } = useQuery({
     queryKey: ['my-schedule', activeTerm],
@@ -314,10 +313,12 @@ export function Horario() {
         <Agenda data={data} onSelect={setDetail} deadlines={vencimientos} />
       )}
 
-      {/* Dar de baja: el mismo panel y el mismo contrato de confirmación que en
-          /inscripcion. Una segunda copia de una acción irreversible es una
-          copia que se va a quedar atrás. */}
-      <DropCoursePanel courses={courses} termCode={activeCode} />
+      {/* La baja tiene su propia página: aquí solo queda el camino. */}
+      {courses.length > 0 && (
+        <Link to="/inscripcion/mas" className="text-muted hover:text-fg inline-flex min-h-11 items-center text-sm underline underline-offset-2 print:hidden">
+          Dar de baja una materia
+        </Link>
+      )}
 
       {/* El detalle de una clase: mismo contenido que el tooltip del grid, pero
           alcanzable con teclado y con el dedo (P4 §5). */}

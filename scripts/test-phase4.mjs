@@ -40,19 +40,17 @@ try {
   const calls = [];
   const events = [];
   const unsubscribe = scheduler.onEvent((event) => events.push(event));
-  const restoreSubmitter = enrollments.setEnrollmentSubmitter(async (userId) => {
-    calls.push(userId);
-    return { ok: true, results: [{ success: true, classLabel: 'ICC-321', message: 'Success' }] };
-  });
+  enrollments.sealEnrollmentPortal((name, userId) => calls.push(`${name} ${userId}`));
   const restoreScanner = scheduler.setSharedWatcherScanner(async () => saveSection(section('open')));
   try {
     await scheduler.runSharedWatcherTick();
   } finally {
-    restoreSubmitter();
     restoreScanner();
     unsubscribe();
   }
   assert.deepEqual(calls, [], 'un asiento abierto no inscribe a nadie');
+  await assert.rejects(enrollments.enrollmentPortal.submit(1, {}));
+  assert.deepEqual(calls, ['submit 1'], 'la lista vacía de arriba prueba algo: un envío sí se habría anotado');
   assert.deepEqual(
     events.filter((event) => event.type === 'notice' && /Apareció cupo/.test(event.title)).map((event) => event.userId).sort(),
     [1, 2],

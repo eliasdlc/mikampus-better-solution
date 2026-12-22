@@ -24,6 +24,7 @@ const Dinero = lazyPage(() => import('./panel/routes/Dinero.tsx'), 'Dinero');
 const inscripcion = () => import('./panel/routes/Inscripcion.tsx');
 const Inscripcion = lazyPage(inscripcion, 'Inscripcion');
 const InscripcionAnterior = lazyPage(inscripcion, 'InscripcionAnterior');
+const InscripcionBaja = lazyPage(inscripcion, 'InscripcionBaja');
 const InscripcionCiclo = lazyPage(inscripcion, 'InscripcionCiclo');
 const InscripcionHoja = lazyPage(inscripcion, 'InscripcionHoja');
 const InscripcionMas = lazyPage(inscripcion, 'InscripcionMas');
@@ -110,6 +111,7 @@ function Pages() {
                 <Route path="/inscripcion/ciclo" element={<InscripcionCiclo />} />
                 <Route path="/inscripcion/materias" element={<InscripcionMaterias />} />
                 <Route path="/inscripcion/seccion/:courseId" element={<InscripcionSeccion />} />
+                <Route path="/inscripcion/baja/:classNbr" element={<InscripcionBaja />} />
                 <Route path="/inscripcion/revisar" element={<InscripcionRevisar />} />
                 <Route path="/inscripcion/hoja" element={<InscripcionHoja />} />
                 <Route path="/inscripcion/mas" element={<InscripcionMas />} />

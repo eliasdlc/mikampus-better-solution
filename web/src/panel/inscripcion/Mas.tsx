@@ -1,12 +1,14 @@
 import { Card } from '../ui/Card.tsx';
 import { PageHeader } from '../ui/PageHeader.tsx';
 import { Row, Rows } from '../ui/Row.tsx';
+import { DropList } from './Answer.tsx';
+import { useReviews } from './reviews.ts';
 
 // Más opciones (`/inscripcion/mas`): what the old Inscripción, Planear, Builder
 // and Ciclo screens could do that the new page does not draw. Nothing is lost:
-// each one is a row here. Dropping and enrolling stay on the old workspace
-// until the next slice brings them to the Panel.
+// each one is a row here. Dropping a class of any term starts here too.
 export function Mas() {
+  const { data } = useReviews();
   return (
     <>
       <PageHeader title="Más opciones" back={{ to: '/inscripcion' }} hint="Lo que no hace falta todos los días." />
@@ -28,14 +30,12 @@ export function Mas() {
             <Row
               icon="destraba"
               title="Armar a mano y buscar en la oferta"
-              meta="Las dos propuestas (ponerse al día y avanzar), elegir grupos con candados, varios planes, el carrito de MiCampus y dar de baja."
+              meta="Las dos propuestas (ponerse al día y avanzar), elegir grupos con candados, varios planes y el carrito de MiCampus."
               to="/inscripcion/anterior"
             />
           </Rows>
         </Card>
-        <p className="text-pv-mute m-0 px-1 text-sm leading-5">
-          El carrito, inscribir y dar de baja todavía viven en la pantalla anterior. Ahí sí se cambia MiCampus, siempre con tu confirmación.
-        </p>
+        {data && <DropList list={data.droppable} open />}
       </div>
     </>
   );

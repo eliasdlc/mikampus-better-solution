@@ -83,17 +83,26 @@ export function RedKey({
   prompt,
   onConfirm,
   pending = false,
+  wayOut,
 }: {
   word: string;
   label: string;
   /** What the field asks for, e.g. "Escribe BORRAR para confirmar". */
-  prompt?: string;
-  onConfirm: () => void;
+  prompt?: ReactNode;
+  /** The key that keeps things as they are, beside the red one. */
+  wayOut?: ReactNode;
+  /** Gets what the student typed, so the server can check it too. */
+  onConfirm: (typed: string) => void;
   pending?: boolean;
 }) {
   const [typed, setTyped] = useState('');
   const id = useId();
   const ready = matchesWord(typed, word) && !pending;
+  const key = (
+    <button type="button" disabled={!ready} onClick={() => onConfirm(typed)} className={`${BASE} bg-pv-red text-pv-redon font-bold hover:brightness-90`}>
+      {label}
+    </button>
+  );
   return (
     <div className="flex flex-col gap-3">
       <label htmlFor={id} className="flex flex-col gap-1.5 text-[15px] leading-[22px]">
@@ -108,14 +117,14 @@ export function RedKey({
           className="bg-pv-bg text-pv-ink min-h-12 w-full rounded-[var(--pv-r-key)] border-0 px-3.5 font-mono text-base shadow-[inset_0_0_0_1.5px_var(--pv-mute)]"
         />
       </label>
-      <button
-        type="button"
-        disabled={!ready}
-        onClick={onConfirm}
-        className={`${BASE} bg-pv-red text-pv-redon font-bold hover:brightness-90`}
-      >
-        {label}
-      </button>
+      {wayOut ? (
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+          {key}
+          {wayOut}
+        </div>
+      ) : (
+        key
+      )}
     </div>
   );
 }
