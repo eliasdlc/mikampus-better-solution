@@ -91,7 +91,7 @@ function Posicion({ summary, ciclos }: { summary: CareerSummary; ciclos: number 
       {d.oldest && d.elapsedCycles !== null && (
         <div className="border-line border-t pt-3">
           <p className="text-sm">
-            Llevás <span className="tabular font-medium">{d.elapsedCycles}</span> ciclos cursando desde{' '}
+            Llevas <span className="tabular font-medium">{d.elapsedCycles}</span> ciclos cursando desde{' '}
             {d.cohortLabel ?? 'tu cohorte'} y cerraste{' '}
             <span className="tabular font-medium">{d.satisfiedPeriods}</span> de {d.totalPeriods} bloques.
             {d.behindCycles && d.behindCycles > 0 ? (
@@ -230,7 +230,7 @@ function FuturoNodo({ block, ultimo }: { block: FutureBlock; ultimo?: boolean })
       )}
       {block.electives.map((e, i) => (
         <div key={i} className="text-muted mt-1.5 text-xs">
-          {e.label} · elegí 1 {e.options > 0 ? `de ${e.options}` : ''}
+          {e.label}, elige 1{e.options > 0 ? `de ${e.options}` : ''}
         </div>
       ))}
     </Nodo>

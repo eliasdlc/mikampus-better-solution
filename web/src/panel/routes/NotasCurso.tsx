@@ -8,7 +8,7 @@ import { ReadLine } from '../notas/ReadLine.tsx';
 import { SecondaryKey } from '../ui/Keys.tsx';
 import { PageHeader } from '../ui/PageHeader.tsx';
 import { Skeleton } from '../ui/Skeleton.tsx';
-import { EmptyState, OfflineState, PartialFailure } from '../ui/States.tsx';
+import { EmptyState, OfflineState, PartialFailure, PausedState } from '../ui/States.tsx';
 
 // A course inside Notas (`/notas/:courseId`): "¿Voy a pasar?", an example of how
 // to get there, what was graded with its feedback and what is left. Its files
@@ -42,7 +42,8 @@ export function NotasCurso() {
           <OfflineState action={<SecondaryKey onClick={() => void query.refetch()}>Reintentar</SecondaryKey>} />
         ) : (
           <>
-            {detail.source?.status === 'failing' && <PartialFailure source="la PVA" readAt={when} />}
+            {detail.source?.paused && <PausedState readAt={when} />}
+            {detail.source?.status === 'failing' && !detail.source.paused && <PartialFailure source="la PVA" readAt={when} />}
             {query.isError && <OfflineState readAt={when} />}
             <ReadLine text={readLabel(detail.source, now)} />
             <CourseDetail detail={detail} now={now} />

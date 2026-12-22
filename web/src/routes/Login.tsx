@@ -31,10 +31,10 @@ export function Login() {
     <main className="mx-auto flex min-h-full max-w-md items-center px-5 py-12">
       <section className="border-line bg-surface w-full rounded-[calc(var(--radius)*1.5)] border p-6 sm:p-8">
         <Link to="/" className="font-display text-lg font-semibold tracking-tight">mikampus</Link>
-        <h1 className="font-display mt-8 text-3xl font-semibold tracking-tight">Entrá con tu cuenta PUCMM</h1>
+        <h1 className="font-display mt-8 text-3xl font-semibold tracking-tight">Entra con tu cuenta PUCMM</h1>
         <p className="text-muted mt-2 text-sm leading-6">
           Verificamos tu cuenta directamente con micampus. Si entra, queda guardada en un archivo tuyo para que mikampus
-          pueda volver al portal por vos sin pedírtela de nuevo.
+          pueda volver al portal por ti sin pedírtela de nuevo.
         </p>
         <form className="mt-6 space-y-4" onSubmit={submit}>
           <label className="block space-y-1.5">

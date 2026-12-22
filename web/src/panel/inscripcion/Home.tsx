@@ -98,7 +98,7 @@ function Hero({ data, now }: { data: Enrollment; now: Date }) {
         {phase === 'enrolled' && <MainKey href={data.links.pay}>Pagar en MiCampus</MainKey>}
         {phase !== 'enrolled' &&
           (proposal.saved && phase !== 'open' ? (
-            <SecondaryKey to="/inscripcion/materias">Cambiar materias</SecondaryKey>
+            <SecondaryKey to="/inscripcion/materias" icon="editar">Cambiar materias</SecondaryKey>
           ) : (
             <QuietButton to="/inscripcion/materias">{phase === 'open' ? 'Cambiar algo' : 'Cambiar materias'}</QuietButton>
           ))}

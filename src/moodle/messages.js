@@ -22,7 +22,7 @@ const MAX_MESSAGE = 4000;
 
 function moodleUserId(userId) {
   const identity = readIdentity(userId);
-  if (!identity?.moodleUserId) throw new Error('No sé tu id de la PVA: corré un sync de la PVA primero.');
+  if (!identity?.moodleUserId) throw new Error('No sé tu id de la PVA: corre un sync de la PVA primero.');
   return identity.moodleUserId;
 }
 
@@ -60,7 +60,7 @@ export function previewMessage(userId, { courseId, teacherUserId = null, message
   if (!course) blockers.push('Esa aula no está en la PVA sincronizada.');
   let to = null;
   if (course && teachers.length === 0) {
-    blockers.push('No sé quién es el docente de esa aula: no hay anuncios suyos guardados. Corré un sync de foros.');
+    blockers.push('No sé quién es el docente de esa aula: no hay anuncios suyos guardados. Corre un sync de foros.');
   } else if (teacherUserId != null) {
     to = teachers.find((teacher) => teacher.userId === teacherUserId) ?? null;
     if (!to) blockers.push(`El usuario ${teacherUserId} no es un docente visto en los anuncios de esa aula.`);
@@ -68,7 +68,7 @@ export function previewMessage(userId, { courseId, teacherUserId = null, message
     to = teachers[0];
   } else if (teachers.length > 1) {
     blockers.push(
-      `Esa aula tiene ${teachers.length} personas publicando anuncios: elegí teacherUserId entre ${teachers
+      `Esa aula tiene ${teachers.length} personas publicando anuncios: elige teacherUserId entre ${teachers
         .map((teacher) => `${teacher.name} (${teacher.userId})`)
         .join(', ')}.`
     );

@@ -375,7 +375,7 @@ export function deliverAlerts(userId, { emit = null, now = Date.now() } = {}) {
         type: 'notice',
         userId,
         title: alert.title,
-        body: alert.url ? '' : 'Abrí el aula para verlo.',
+        body: alert.url ? '' : 'Abre el aula para verlo.',
         // La llave del feed reusa la del libro: el dedupe de notificaciones y
         // el de acá hablan del mismo objeto de Moodle.
         key: `pva:${alert.kind}:${alert.subjectKey}`,

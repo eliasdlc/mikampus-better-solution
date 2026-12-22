@@ -7,7 +7,6 @@ import { Skeleton } from '../ui/Skeleton.tsx';
 import { OfflineState } from '../ui/States.tsx';
 import { Switch } from '../ui/Switch.tsx';
 import { fetchReading, fetchSync, setReading, type Reading, type ReadingGroupKey } from './api.ts';
-import { Glyph } from './glyphs.tsx';
 import { Command, Group, Outcome, Panel, SignInSheet } from './pieces.tsx';
 import { sentence } from '../format.ts';
 import { accountLine, accountState, passwordPlace, whenRead, type AccountState } from './status.ts';
@@ -63,7 +62,7 @@ export function Conexiones() {
         <div className="flex flex-col gap-2 px-1">
           {status.isPending ? null : (
             <p className="text-pv-body m-0 flex items-start gap-2 text-sm leading-5">
-              <Glyph name="llave" className="mt-px size-4" />
+              <Icon name="llave" className="mt-px size-4" />
               <span>{place.text}</span>
             </p>
           )}
@@ -139,7 +138,7 @@ function Teams({ reading, now }: { reading: Reading | null; now: Date }) {
   return (
     <div className="flex flex-col gap-3 py-3.5">
       <div className="grid grid-cols-[20px_minmax(0,1fr)] items-start gap-x-3">
-        <Glyph name="llave" className="text-pv-body mt-0.5 size-5" />
+        <Icon name="llave" className="text-pv-body mt-0.5 size-5" />
         <div className="min-w-0">
           <p className="m-0 text-base leading-[22px] font-semibold">Teams y correo</p>
           <p className="text-pv-body m-0 text-sm leading-5">Una sola cuenta de Microsoft. Sale por aquí lo que avisan tus profesores.</p>

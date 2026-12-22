@@ -139,8 +139,7 @@ function Apart({
           />
         </li>
         <SettingRow
-          // The mock's checklist glyph is not in iconData yet; the hourglass says "before it closes".
-          icon="espera"
+          icon="cuestionario"
           title="Un cuestionario de un solo intento"
           meta={
             apart.quiz.known

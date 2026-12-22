@@ -398,7 +398,7 @@ export function WeeklyGrid({
           role={onSelect ? 'grid' : undefined}
           tabIndex={onSelect ? 0 : undefined}
           onKeyDown={teclas}
-          aria-label={onSelect ? 'Horario semanal, movete con las flechas' : undefined}
+          aria-label={onSelect ? 'Horario semanal, muévete con las flechas' : undefined}
           className="weekly-grid focus-visible:outline-accent grid focus-visible:outline-2"
           style={{
             gridTemplateColumns: `${GUTTER} repeat(${days.length}, minmax(var(--day-min), 1fr))`,

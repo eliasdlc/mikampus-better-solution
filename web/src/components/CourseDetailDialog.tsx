@@ -83,7 +83,7 @@ export function CourseDetailDialog({
         {hasPractice(course.sections) && (
           <p className="border-waitlist/40 bg-waitlist/10 text-waitlist mt-3 rounded-[var(--radius)] border px-3 py-2 text-xs">
             Esta materia tiene práctica. Desde acá se agrega solo el grupo: el portal va a elegir el laboratorio y te
-            va a avisar cuál marcó. Para elegirlo vos, mandala a un plan y elegí la práctica en Inscripción.
+            va a avisar cuál marcó. Para elegirlo tú, mándala a un plan y elige la práctica en Inscripción.
           </p>
         )}
       </section>

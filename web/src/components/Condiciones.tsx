@@ -231,13 +231,13 @@ export function Condiciones({
                     </button>
                   </div>
                   <p className="text-muted text-[11px]">
-                    Es una propuesta, no una inscripción: cada materia queda elegida en la mesa y podés cambiarla o
+                    Es una propuesta, no una inscripción: cada materia queda elegida en la mesa y puedes cambiarla o
                     quitarla antes de llevar nada al portal.
                   </p>
                 </>
               ) : (
                 <p className="text-muted">
-                  Ninguna combinación cumple todas las condiciones a la vez. Aflojá una y volvé a probar.
+                  Ninguna combinación cumple todas las condiciones a la vez. Afloja una y vuelve a probar.
                 </p>
               )}
             </div>

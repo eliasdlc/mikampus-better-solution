@@ -63,7 +63,7 @@ export function ParDeMaterias({ par }: { par: Par }) {
         // Las dos tienen contenido, o las dos están vacías: mikampus no sabe
         // cuál sobra y no va a adivinar.
         <p className="text-muted mt-2 text-xs">
-          Las dos tienen contenido, así que no se cuál usa el profesor. Escondé la que quieras desde su pantalla.
+          Las dos tienen contenido, así que no se cuál usa el profesor. Esconde la que quieras desde su pantalla.
         </p>
       )}
       <button

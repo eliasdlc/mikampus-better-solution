@@ -42,7 +42,7 @@ export async function reportOperatorFailure(key, detail) {
       title: `mikampus: ${count} fallos seguidos`,
       body: `${key}\n${detail}`,
     });
-    if (!sent) console.warn('[operator] alerta no configurada; definí MIKAMPUS_OPERATOR_NTFY_TOPIC');
+    if (!sent) console.warn('[operator] alerta no configurada; define MIKAMPUS_OPERATOR_NTFY_TOPIC');
     return { count, alerted: sent };
   } catch (err) {
     console.warn(`[operator] no se pudo enviar alerta: ${err.message}`);

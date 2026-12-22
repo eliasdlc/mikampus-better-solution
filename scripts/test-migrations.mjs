@@ -91,7 +91,7 @@ try {
   }
   assert.ok(error instanceof MigrationFailedError, 'una migración rota levanta el error tipado');
   assert.match(error.message, /disco lleno/);
-  assert.match(error.message, /restaurá/i, 'el error explica el camino de recuperación');
+  assert.match(error.message, /restaura /i, 'el error explica el camino de recuperación');
   assert.ok(error.backup && fs.existsSync(error.backup), 'el mensaje apunta a una copia que existe');
   assert.equal(
     rota.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'a_medias'").get().n,

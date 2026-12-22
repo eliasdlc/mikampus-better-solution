@@ -1,5 +1,4 @@
 import { useState, type ReactNode } from 'react';
-import { Glyph } from '../hoy/Glyph.tsx';
 import { Icon } from '../ui/Icon.tsx';
 import { MainKey, QuietButton } from '../ui/Keys.tsx';
 import { Sheet } from '../ui/Sheet.tsx';
@@ -192,7 +191,7 @@ function Choose({ open, onClose, current, others, today, onPick }: {
               onClick={() => onPick(task)}
               className="bg-pv-sf2 hover:bg-pv-ink/10 flex min-h-14 w-full items-start gap-3 rounded-[var(--pv-r-key)] px-3 py-2.5 text-left"
             >
-              <Glyph name={task.kind === 'quiz' ? 'cuestionario' : task.kind === 'rescue' ? 'rescate' : 'entrega'} className="mt-0.5 size-5" />
+              <Icon name={task.kind === 'quiz' ? 'cuestionario' : task.kind === 'rescue' ? 'rescate' : 'entrega'} className="mt-0.5 size-5" />
               <span className="min-w-0">
                 <span className="block text-base leading-[22px] font-semibold">{fullTitle(task)}</span>
                 <span className="text-pv-body block text-sm leading-5">{whenLine(task, today)}</span>

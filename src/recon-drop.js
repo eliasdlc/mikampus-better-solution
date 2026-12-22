@@ -156,7 +156,7 @@ async function main() {
 
     const dropBtn = await findFrame(page, 'input[value="Drop Selected Classes"]', 5000);
     if (!dropBtn) {
-      console.log('No apareció "Drop Selected Classes" — mirá el volcado del Paso 1.');
+      console.log('No apareció "Drop Selected Classes" : mira el volcado del Paso 1.');
       return;
     }
     await dropBtn.click('input[value="Drop Selected Classes"]');

@@ -5,7 +5,7 @@ import { dineroState, readAtWords, readLine } from '../dinero/rules.ts';
 import { SecondaryKey } from '../ui/Keys.tsx';
 import { PageHeader } from '../ui/PageHeader.tsx';
 import { Skeleton } from '../ui/Skeleton.tsx';
-import { OfflineState, PartialFailure } from '../ui/States.tsx';
+import { OfflineState, PartialFailure, PausedState } from '../ui/States.tsx';
 
 // Dinero (`/dinero`): how much do I owe and by when. It only reads what the last
 // sync of MiCampus stored; paying happens in MiCampus, behind the one orange key.
@@ -36,7 +36,8 @@ export function Dinero() {
         ) : (
           <>
             {query.isError && <OfflineState readAt={when} action={<SecondaryKey onClick={() => void query.refetch()}>Reintentar</SecondaryKey>} />}
-            {page.source?.status === 'failing' && state !== 'gated' && state !== 'unread' && (
+            {page.source?.paused && <PausedState readAt={when} />}
+            {page.source?.status === 'failing' && !page.source.paused && state !== 'gated' && state !== 'unread' && (
               <PartialFailure
                 source="tu cuenta de MiCampus"
                 readAt={when}

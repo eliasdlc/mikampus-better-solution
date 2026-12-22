@@ -71,7 +71,7 @@ try {
   const sinSesion = await orchestrator.runSync(USER, { force: true, emit: () => {} });
   const horarioPausado = statusOf(sinSesion, 'mySchedule');
   assert.equal(horarioPausado.status, 'paused', 'sin sesión el horario queda pausado');
-  assert.match(horarioPausado.reason, /iniciá sesión/i, 'la pausa explica qué falta');
+  assert.match(horarioPausado.reason, /inicia sesión/i, 'la pausa explica qué falta');
   assert.equal(statusOf(sinSesion, 'terms').status, 'updated', 'lo que no necesita portal sigue corriendo');
   assert.equal(calls.filter((key) => key === 'mySchedule').length, 0, 'una pausa no ejecuta la operación');
 

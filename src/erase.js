@@ -104,7 +104,7 @@ export function outsideReach() {
     {
       id: 'service-worker',
       label: 'Service worker y caché del navegador',
-      purpose: 'Se quitan desde el navegador: borrá los datos del sitio de localhost o desinstalá la PWA.',
+      purpose: 'Se quitan desde el navegador: borra los datos del sitio de localhost o desinstala la PWA.',
     },
     {
       id: 'service-logs',

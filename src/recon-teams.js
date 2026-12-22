@@ -70,7 +70,7 @@ async function skeleton(page) {
 
 async function main() {
   if (!hasTeamsSession()) {
-    console.error('No hay sesión de Teams. Corré `mikampus teams-login` una vez y volvé.');
+    console.error('No hay sesión de Teams. Corre `mikampus teams-login` una vez y vuelve.');
     process.exitCode = 1;
     return;
   }
