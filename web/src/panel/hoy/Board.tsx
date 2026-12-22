@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { dayOf } from '../ahora/time.ts';
-import { money, relativeThenExact, shortDate } from '../format.ts';
+import { moneyFromCents, relativeThenExact, shortDate } from '../format.ts';
 import { CardLink } from '../ui/Card.tsx';
 import { Icon } from '../ui/Icon.tsx';
 import { Tag } from '../ui/Tag.tsx';
@@ -61,14 +61,19 @@ function Body({ card, today }: { card: Card; today: Date }): ReactNode {
       if (owed === null) return <Lines>Sin dato: mikampus todavía no lee tus pagos. Míralos en MiCampus.</Lines>;
       const currency = str(summary.currency);
       const next = obj(summary.next);
-      const amount = currency && currency !== 'DOP' && currency !== 'RD$' ? `${owed.toLocaleString('en-US')} ${currency}` : money(owed);
+      // The big figure is the next payment, because the days beside it are its
+      // days: the whole debt next to "3 días" would read as all due in 3 days.
+      const total = moneyFromCents(owed, currency);
+      const nextAmount = next ? num(next.amount) : null;
       return (
         <>
-          <span className="font-mono text-[22px] leading-7 font-semibold">{amount}</span>
+          <span className="font-mono text-[22px] leading-7 font-semibold">{nextAmount === null ? total : moneyFromCents(nextAmount, currency)}</span>
           {next && (
             <Lines>
-              {str(next.label) ?? 'Próximo pago'}: {num(next.amount) === null ? 'sin monto' : money(num(next.amount))}
-              {str(next.dueAt) ? `, ${relativeThenExact(str(next.dueAt), today)}` : ''}
+              <span>
+                {str(next.label) ?? 'Próximo pago'}
+                {nextAmount !== owed ? `; en total debes ${total}` : ''}
+              </span>
             </Lines>
           )}
         </>
@@ -77,10 +82,11 @@ function Body({ card, today }: { card: Card; today: Date }): ReactNode {
     case 'tramites': {
       const holds = Array.isArray(summary.holds) ? (summary.holds as unknown[]).map(obj).filter((h): h is Obj => h !== null) : [];
       const evaluations = obj(summary.evaluations);
-      if (holds.length === 0 && !evaluations) {
-        return <Lines>No le debes ningún trámite a la universidad.</Lines>;
-      }
       const pending = evaluations ? num(evaluations.pending) : null;
+      if (holds.length === 0 && !pending) {
+        // "Nothing owed" is said only when both readings say so.
+        return <Lines>{evaluations ? 'No le debes ningún trámite a la universidad.' : 'Sin retenciones. mikampus todavía no lee la evaluación profesoral.'}</Lines>;
+      }
       return (
         <>
           {holds.length > 0 && (
@@ -94,10 +100,12 @@ function Body({ card, today }: { card: Card; today: Date }): ReactNode {
               ))}
             </ul>
           )}
-          {evaluations && pending !== null && (
+          {evaluations && pending !== null && pending > 0 && (
             <Lines>
-              Te {pending === 1 ? 'falta' : 'faltan'} <strong className="text-pv-ink">{plural(pending, 'evaluación profesoral', 'evaluaciones profesorales')}</strong>
-              {str(evaluations.dueAt) ? `; cierran ${relativeThenExact(str(evaluations.dueAt), today)}, en MiCampus` : ''}
+              <span>
+                Te {pending === 1 ? 'falta' : 'faltan'} <strong className="text-pv-ink">{plural(pending, 'evaluación profesoral', 'evaluaciones profesorales')}</strong>
+                {str(evaluations.dueAt) ? `; ${pending === 1 ? 'cierra' : 'cierran'} ${relativeThenExact(str(evaluations.dueAt), today)}, en MiCampus` : ''}
+              </span>
             </Lines>
           )}
         </>
@@ -215,7 +223,7 @@ function laterLine(card: Card, today: Date): string {
     return `${shortDate(dayOf(start) ?? start)}${blocking > 0 ? `, ${plural(blocking, 'retención', 'retenciones')}` : ', sin retenciones'}`;
   }
   if (card.dueAt) return relativeThenExact(card.dueAt, today);
-  if (card.key === 'tramites') return 'nada pendiente';
+  if (card.key === 'tramites') return summary.evaluations ? 'nada pendiente' : 'sin retenciones';
   if (card.key === 'notas') return 'ninguna materia pide atención';
   return 'al día';
 }
