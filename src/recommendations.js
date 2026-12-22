@@ -25,10 +25,10 @@ export function planForUser(userId) {
 // Qué tiene aprobado el estudiante, de verdad.
 //
 // Acá vivía el peor error del recomendador viejo, y era silencioso: tomaba el
-// histórico de notas y contaba como aprobada TODA materia con status "taken" —
+// histórico de notas y contaba como aprobada TODA materia con status "taken",
 // que el scraper pone en cualquier fila con nota, incluidas las F (reprobada) y
-// las R (retirada). Con FIS-139 en F y R, la app creía que Física I estaba
-// aprobada y proponía Física II con toda tranquilidad.
+// las R (retirada). Con una F o una R, la app daba la materia por aprobada y
+// proponía la siguiente de la cadena con toda tranquilidad.
 //
 // Lo arregla la NOTA, que es el dato que siempre estuvo ahí sin usarse: una F o
 // una R nunca aprobaron nada (isApproved, en shared/gpa.ts). El informe de

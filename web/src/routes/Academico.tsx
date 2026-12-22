@@ -71,7 +71,7 @@ function WhatIf({ data }: { data: GradesResponse }) {
   // El delta se calcula sobre los índices YA redondeados, no sobre los exactos:
   // el índice oficial del estudiante es el que publica el portal (un decimal),
   // y un delta exacto contra números redondeados no cierra en pantalla — decía
-  // "2.800 → 3.000" y al lado "+0.139".
+  // "2.900 → 3.000" y al lado "+0.075".
   const delta =
     proyectado !== null && data.summary.gpa !== null ? roundGpa(proyectado) - roundGpa(data.summary.gpa) : 0;
   const algunaNota = Object.values(hipo).some(Boolean);

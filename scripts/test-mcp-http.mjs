@@ -14,8 +14,8 @@ process.env.MIKAMPUS_DB = path.join(dir, 'test.db');
 process.env.MIKAMPUS_DATA_DIR = dir;
 
 const { db } = await import('../src/db.js');
-db.exec("INSERT OR IGNORE INTO users (id, portal_username) VALUES (1, 'elias.delacruz')");
-db.exec("INSERT INTO profile (user_id, career, pensum_no, cohort_start_term) VALUES (1, 'ICC', '2020', 'Septiembre de 2023')");
+db.exec("INSERT OR IGNORE INTO users (id, portal_username) VALUES (1, 'estudiante.prueba')");
+db.exec("INSERT INTO profile (user_id, career, pensum_no, cohort_start_term) VALUES (1, 'ICC', '2020', 'Septiembre de 2051')");
 
 const { createHandler, start, tokenMatches, MAX_BODY } = await import('../src/mcp/http.js');
 const { READ_TOOLS } = await import('../src/mcp/tools.js');
@@ -91,7 +91,7 @@ try {
   const call = await (await rpc({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'get_overview', arguments: {} } })).json();
   assert.equal(call.result.isError, undefined, call.result.content?.[0]?.text);
   assert.equal(call.result.structuredContent.data.profile.career, 'ICC', 'el sobre llega igual que por stdio');
-  assert.ok(!JSON.stringify(call.result).includes('elias.delacruz'), 'la identidad no sale por HTTP');
+  assert.ok(!JSON.stringify(call.result).includes('estudiante.prueba'), 'la identidad no sale por HTTP');
 
   console.log('mcp-http: ok');
 } finally {

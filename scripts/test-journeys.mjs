@@ -126,8 +126,8 @@ try {
   // ══ Journey 5 ═══════════════════════════════════════════════════════════
   // Historial con repetición, y acumulados que coinciden y que discrepan.
   saveGrades(USER, [
-    { code: 'IIS-223', subject: 'IIS', catalogNbr: '223', title: 'Sistemas', term: 'Enero de 2025', grade: 'F', units: 3, status: 'taken' },
-    { code: 'IIS-223', subject: 'IIS', catalogNbr: '223', title: 'Sistemas', term: 'Abril de 2025', grade: 'D', units: 3, status: 'taken' },
+    { code: 'ADM-101', subject: 'ADM', catalogNbr: '101', title: 'Sistemas', term: 'Enero de 2025', grade: 'F', units: 3, status: 'taken' },
+    { code: 'ADM-101', subject: 'ADM', catalogNbr: '101', title: 'Sistemas', term: 'Abril de 2025', grade: 'D', units: 3, status: 'taken' },
     { code: 'ICC-201', subject: 'ICC', catalogNbr: '201', title: 'Programación', term: 'Enero de 2025', grade: 'A', units: 4, status: 'taken' },
     { code: 'ICC-311', subject: 'ICC', catalogNbr: '311', title: 'Redes', term: 'Septiembre de 2025', grade: 'B', units: 4, status: 'taken' },
     { code: 'ICC-321', subject: 'ICC', catalogNbr: '321', title: 'Estructuras', term: ETIQUETA, grade: null, units: 4, status: 'in_progress' },

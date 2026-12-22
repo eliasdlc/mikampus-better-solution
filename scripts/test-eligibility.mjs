@@ -137,7 +137,7 @@ const standing = ({ approved = [], inProgress = [], approvedUnits = 0 } = {}) =>
 // ── Aprobada no es lo mismo que cuenta para el índice ───────────────────────
 // S (satisfactorio, la nota de los labs) y EXO (exonerada) aprueban sin entrar
 // al índice. F y R no aprueban nada, aunque el histórico las liste cursadas:
-// contarlas era lo que hacía proponer Física II a quien debe Física I.
+// contarlas haría proponer una materia a quien debe su prerrequisito.
 {
   for (const grade of ['A', 'B', 'C', 'D', 'S', 'EXO', 's', 'exo']) {
     assert.equal(isApproved(grade), true, `${grade} aprueba`);
@@ -145,8 +145,8 @@ const standing = ({ approved = [], inProgress = [], approvedUnits = 0 } = {}) =>
   for (const grade of ['F', 'R', null, undefined, '', 'W']) {
     assert.equal(isApproved(grade), false, `${grade} no aprueba`);
   }
-  // isPassing no cambia: sigue midiendo el índice y da los 131 créditos
-  // "Passed" que el portal calcula.
+  // isPassing no cambia: sigue midiendo el índice y da los créditos "Passed"
+  // que el portal calcula.
   assert.equal(isPassing('S'), false);
   assert.equal(isPassing('EXO'), false);
   assert.equal(isPassing('D'), true);

@@ -35,7 +35,7 @@ const tree = parseAdvisementTree(raw, {
   knownSubjects: ['ICC', 'FIS', 'MAT', 'ILE', 'ITT', 'GFA', 'FIL'],
 });
 
-const saved = saveRequirementTree(1, tree, { cohortStartTerm: 'Septiembre de 2023' });
+const saved = saveRequirementTree(1, tree, { cohortStartTerm: 'Septiembre de 2051' });
 assert.equal(saved.groups, tree.groups.length, 'se guardan todos los grupos');
 assert.equal(saved.courses, tree.courses.length, 'se guardan todos los cursos del árbol');
 
@@ -100,14 +100,14 @@ assert.ok(
 // ella, y su estado ahí sigue siendo pendiente. Sin cruzar contra grades, una
 // materia en curso desaparecía del pénsum si era candidata, o quedaba como
 // pendiente sin término si era obligatoria, y el recomendador te la volvía a
-// proponer. Pasó de verdad: ICC-233, cursándose, se cayó del pénsum entero.
+// proponer.
 const enCurso = candidatasPuras[0];
 assert.ok(enCurso, 'el fixture tiene al menos una candidata pura para el caso');
 db.prepare(
   `INSERT INTO grades (user_id, term, course_code, subject, catalog_nbr, title, grade, credits, status, captured_at)
    VALUES (1, 'Septiembre de 2026', ?, 'ICC', '000', NULL, NULL, 4, 'in_progress', datetime('now'))`
 ).run(enCurso);
-saveRequirementTree(1, tree, { cohortStartTerm: 'Septiembre de 2023' });
+saveRequirementTree(1, tree, { cohortStartTerm: 'Septiembre de 2051' });
 
 const conHistorial = new Map(readPensum(1).map((row) => [row.code, row]));
 assert.ok(conHistorial.has(enCurso), 'la candidata que estás cursando SÍ entra al pénsum');
@@ -130,7 +130,7 @@ if (aprobadaSegunInforme) {
     `INSERT INTO grades (user_id, term, course_code, subject, catalog_nbr, title, grade, credits, status, captured_at)
      VALUES (1, 'Enero de 2024', ?, 'ICC', '001', NULL, NULL, 4, 'in_progress', datetime('now'))`
   ).run(aprobadaSegunInforme.code);
-  saveRequirementTree(1, tree, { cohortStartTerm: 'Septiembre de 2023' });
+  saveRequirementTree(1, tree, { cohortStartTerm: 'Septiembre de 2051' });
   assert.equal(
     readPensum(1).find((row) => row.code === aprobadaSegunInforme.code).status,
     'taken',
@@ -142,13 +142,13 @@ if (aprobadaSegunInforme) {
 const profile = readProfile(1);
 assert.equal(profile.pensum_no, '2020', 'el número de pénsum se guarda');
 assert.match(profile.career, /COMPUTACIÓN/, 'la carrera se guarda');
-assert.equal(profile.cohort_start_term, 'Septiembre de 2023', 'la cohorte se guarda');
+assert.equal(profile.cohort_start_term, 'Septiembre de 2051', 'la cohorte se guarda');
 
 // Un re-sync SIN cohorte no la borra (viene de grades, no del informe).
 saveRequirementTree(1, tree, {});
 assert.equal(
   readProfile(1).cohort_start_term,
-  'Septiembre de 2023',
+  'Septiembre de 2051',
   'un re-sync sin cohorte conserva la anterior'
 );
 

@@ -122,10 +122,10 @@ const block = (id, start, end, title = id) => ({
       sections: [
         {
           id: 10,
-          classNbr: '5225',
+          classNbr: '4567',
           section: '101',
           component: 'LEC',
-          instructor: 'Dorville',
+          instructor: 'D. Uno',
           startDate: null,
           endDate: null,
           meetings: [{ days: ['Mo', 'We'], start: '10:00', end: '13:00', room: 'A-201' }],
@@ -133,7 +133,7 @@ const block = (id, start, end, title = id) => ({
         // Sección sin horario asignado (TBA): no puede dibujarse.
         {
           id: 11,
-          classNbr: '5226',
+          classNbr: '4568',
           section: '171',
           component: 'PRA',
           instructor: null,
@@ -335,7 +335,7 @@ const conCodigo = (code, id, start, end) => ({ ...block(id, start, end, code), c
 
 const enDia = (day, id, start, end) => ({ ...block(id, start, end), day });
 
-// El caso real: clase de mañana, clase de noche, tarde libre de cinco horas.
+// El caso común: clase de mañana, clase de noche, tarde libre de cinco horas.
 {
   const bands = foldBands([enDia('Th', 'a', '10:00', '13:00'), enDia('Th', 'b', '18:00', '21:00')], {
     startHour: 10,

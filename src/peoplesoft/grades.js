@@ -9,10 +9,9 @@ import { scrapedCourseHistorySchema } from '../shared/schemas.ts';
 // Confirmado contra HTML real (fixtures/recon-course-history.html y
 // recon-grades-past.html):
 //
-//   1. Course History lista TODO el histórico —52 materias, 10 términos— con
-//      código, título, término, nota, créditos y estado, en UNA pantalla. Es
-//      la fuente: recorrer View My Grades término por término serían 10 cargas
-//      para los mismos datos.
+//   1. Course History lista TODO el histórico con código, título, término,
+//      nota, créditos y estado, en UNA pantalla. Es la fuente: recorrer View My
+//      Grades sería una carga por término para los mismos datos.
 //   2. No se llega por URL. Adivinar el componente (SS_MY_CRSEHIST.GBL)
 //      devuelve "You are not authorized for this page": el acceso es el
 //      dropdown "Academics" del Centro del Alumnado, opción 2050 + botón GO.
@@ -216,7 +215,7 @@ export function readOfficialTotals(userId) {
 //
 // Los créditos y los puntos tienen que dar EXACTO. El índice se compara con
 // tolerancia porque el portal lo publica con un decimal de precisión: dice
-// 2.800 donde 402/143 da 2.8112.
+// 2.900 donde 400/139 da 2.8777.
 export function checkAgainstPortal(computed, portalCumulative) {
   const mismatches = [];
   for (const key of ['unitsTowardGpa', 'gradePoints', 'unitsPassed']) {
@@ -379,7 +378,8 @@ export function saveGrades(userId, courses) {
 }
 
 // Nota publicada desde el último sync: antes no había calificación para esa
-// materia/término y ahora sí. Un histórico vacío es onboarding, no 46 noticias.
+// materia/término y ahora sí. Un histórico vacío es onboarding, no
+// una noticia por materia.
 export function diffPublishedGrades(previous, incoming) {
   if (!previous.length) return [];
   const known = new Map(previous.map((course) => [`${course.term ?? ''}\0${course.code}`, course]));

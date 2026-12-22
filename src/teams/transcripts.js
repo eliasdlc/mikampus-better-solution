@@ -5,8 +5,8 @@ import { SITES_HOST, recordingsInSite, sitesWithRecentRecordings } from './sites
 
 // De donde salen de verdad las transcripciones de clase.
 //
-// **La correccion que reordeno todo esto.** Elias no baja nada: tiene la
-// transcripcion encendida y Teams la sube sola al terminar la llamada, asi que
+// **La correccion que reordeno todo esto.** Nadie baja nada: con la
+// transcripcion encendida, Teams la sube sola al terminar la llamada, asi que
 // el archivo nunca pasa por su carpeta de descargas y un vigilante que mire el
 // disco no ve una clase jamas.
 //

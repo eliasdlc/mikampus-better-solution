@@ -92,7 +92,7 @@ const CTX = { userId: USER };
 let laneServer;
 let mcpServer;
 try {
-  db.exec("INSERT OR IGNORE INTO users (id, portal_username) VALUES (1, 'elias.delacruz')");
+  db.exec("INSERT OR IGNORE INTO users (id, portal_username) VALUES (1, 'estudiante.prueba')");
   writeCredential({ username: '2021-0000', password: 'clave-portal' });
   writePvaPassword('clave-pva');
   writePvaToken('token-de-prueba');

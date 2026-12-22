@@ -14,7 +14,7 @@ import { splitCourseCode, courseCodeToString } from './courseCode.ts';
 //
 // Regla de oro del modelo: **la ausencia de una regla nunca bloquea**. El PDF
 // es una foto fechada y la universidad mueve códigos entre versiones (el plan
-// de 2024 dice CN-112 donde el informe de un estudiante de 2023 dice ESG-112).
+// de 2024 dice CN-112 donde el informe de una cohorte anterior dice ESG-112).
 // Una materia sin regla conocida se considera cursable; solo bloquea un
 // prerrequisito explícito que no está aprobado.
 

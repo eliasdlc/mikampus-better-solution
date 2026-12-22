@@ -233,7 +233,7 @@ function bundleFor(
       continue;
     }
     // Un co-requisito ya aprobado o en curso no hay que volver a tomarlo: es el
-    // caso real de quien reprobó la teoría pero pasó el laboratorio.
+    // caso de quien reprobó la teoría pero pasó el laboratorio.
     if (standing.approved.has(code) || standing.inProgress.has(code)) continue;
     const member = offeredOption(code, plan?.courses?.[code]?.units ?? null, catalogByCode, plan);
     if (!member) {

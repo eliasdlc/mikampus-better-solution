@@ -1,10 +1,10 @@
-// Verifica el .ics contra el horario real del recon. Lo que más se rompe acá
+// Verifica el .ics contra un horario sintético. Lo que más se rompe acá
 // es el DTSTART: el término empieza el 01/09/2026 (martes) pero la clase es
 // sábado, así que la primera ocurrencia NO es el día que arranca el término.
 import assert from 'node:assert/strict';
 import { scheduleToICS } from '../web/src/lib/ics.ts';
 
-// Caso de regresión de ICC-233: el término inicia martes y la clase es sábado.
+// Caso de regresión: el término inicia martes y la clase es sábado.
 const courses = [
   {
     id: 1,
@@ -19,10 +19,10 @@ const courses = [
     sections: [
       {
         id: 10,
-        classNbr: '5225',
+        classNbr: '4567',
         section: '101',
         component: 'LEC',
-        instructor: 'Rafael Miguel Dorville Collado',
+        instructor: 'Docente Prueba Uno',
         startDate: '2026-09-01',
         endDate: '2026-12-07',
         meetings: [{ days: ['Sa'], start: '10:00', end: '13:00', room: 'A-201' }],
@@ -50,7 +50,7 @@ assert.ok(!line('DTSTART:').endsWith('Z'), 'la hora de clase es local, no UTC');
 assert.equal(line('RRULE:'), 'RRULE:FREQ=WEEKLY;BYDAY=SA;UNTIL=20261207T235959Z', 'recurre hasta el fin del término');
 assert.equal(line('SUMMARY:'), 'SUMMARY:Seg. en Tecnología Información', 'el nombre real, no el código');
 assert.equal(line('LOCATION:'), 'LOCATION:A-201');
-assert.ok(line('DESCRIPTION:').includes('ICC-233 · Clase 5225'));
+assert.ok(line('DESCRIPTION:').includes('ICC-233 · Clase 4567'));
 assert.ok(line('DESCRIPTION:').includes('4 créditos'));
 assert.equal((ics.match(/BEGIN:VEVENT/g) ?? []).length, 1, 'un evento recurrente, no uno por clase');
 

@@ -199,8 +199,8 @@ export function extractAdvisementTree() {
   };
 }
 
-// "Units: 212.00 required, 131.00 taken, 81.00 needed  Courses: 64 required…
-//  GPA: 2.0 required, 2.8 actual" → números. Algunos grupos no traen la línea
+// "Units: 212.00 required, 127.00 taken, 85.00 needed  Courses: 64 required…
+//  GPA: 2.0 required, 2.9 actual" → números. Algunos grupos no traen la línea
 // de GPA; ausente = null, no cero.
 function parseCounters(text) {
   const segment = (key, stops) => {

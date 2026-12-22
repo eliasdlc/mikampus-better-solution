@@ -47,7 +47,7 @@ assert.equal(labelFor({ code: '9999', label: null, startDate: null, endDate: nul
 
 const T = (code, label, startDate = null, endDate = null) => ({ code, label, startDate, endDate });
 
-// ── El caso real que motiva la fase ─────────────────────────────────────────
+// ── El caso que motiva la fase ──────────────────────────────────────────────
 // Hoy es 17-jul-2026. El estudiante cursa "Abril de 2026" (may–ago, solo en
 // grades, sin fechas). El único término inscrito es STRM 1930 = "Septiembre de
 // 2026" (sep–dic, con fechas). El bug era que 1930 salía como ciclo actual.

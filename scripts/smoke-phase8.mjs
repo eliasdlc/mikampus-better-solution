@@ -31,7 +31,7 @@ const { upsertTerm, reconcileTerms, readTerms } = await import('../src/terms.js'
   await p.setContent(await readFile('fixtures/recon-advisement.html', 'utf8'));
   const raw = await p.evaluate(extractAdvisementTree);
   const tree = parseAdvisementTree(raw, { knownSubjects: ['ICC', 'FIS', 'MAT', 'ILE', 'ITT', 'GFA', 'FIL'] });
-  const saved = saveRequirementTree(1, tree, { cohortStartTerm: 'Septiembre de 2023' });
+  const saved = saveRequirementTree(1, tree, { cohortStartTerm: 'Enero de 2024' });
 
   // 2. El histórico de notas: da los términos del pasado y el presente (en curso).
   await p.setContent(await readFile('fixtures/recon-course-history.html', 'utf8'));

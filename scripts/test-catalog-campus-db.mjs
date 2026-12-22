@@ -49,10 +49,10 @@ try {
 
   // Una escritura sin campus (Mi Horario, o una búsqueda sin filtrar) no borra
   // lo que ya se sabía.
-  saveSection(section({ instructor: 'Beato, Lisibonny' }));
+  saveSection(section({ instructor: 'Docente Prueba Uno' }));
   assert.deepEqual(
     { campus: find('5227').campus, source: find('5227').campusSource, instructor: find('5227').instructor },
-    { campus: 'CSTI', source: 'portal', instructor: 'Beato, Lisibonny' },
+    { campus: 'CSTI', source: 'portal', instructor: 'Docente Prueba Uno' },
     'una escritura sin campus actualiza el resto de la fila sin tocar el campus'
   );
 

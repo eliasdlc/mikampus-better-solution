@@ -50,10 +50,10 @@ try {
   assert.deepEqual(course.sections.map((s) => s.classNbr).sort(), ['5227', '5228']);
 
   // Reprocesar la misma sección la actualiza, no la duplica (UNIQUE term+class_nbr).
-  saveSection(section({ title: null, instructor: 'Beato, Lisibonny' }));
+  saveSection(section({ title: null, instructor: 'Docente Prueba Uno' }));
   const again = readCatalog('1930').courses.find((c) => c.code === 'ICC-321');
   assert.equal(again.sections.length, 2, 'el upsert no duplica secciones');
-  assert.equal(again.sections.find((s) => s.classNbr === '5227').instructor, 'Beato, Lisibonny');
+  assert.equal(again.sections.find((s) => s.classNbr === '5227').instructor, 'Docente Prueba Uno');
 
   console.log('✓ Capa de escritura del catálogo OK (títulos preservados, upsert idempotente).');
 } finally {
