@@ -37,8 +37,9 @@ Hoy funciona:
 5. **Buscar materias** — ⌘K, resultados instantáneos del catálogo cacheado
    (índice MiniSearch en el cliente, insensible a acentos).
 6. **Actividad en vivo** — cada operación Playwright reporta su progreso por SSE.
-7. **Tu agente de IA** — un servidor MCP de solo lectura sobre la base local, con
-   herramientas mapeadas a preguntas y no a tablas. Ver
+7. **Tu agente de IA**: un servidor MCP sobre la base local, con herramientas
+   mapeadas a preguntas y no a tablas. De fábrica solo lee; escribir en MiCampus
+   o en la PVA se enciende aparte. Ver
    [Tu agente de IA (MCP)](#tu-agente-de-ia-mcp).
 
 Dos cosas que el portal no puede hacer, porque no corre en tu máquina y no
@@ -186,10 +187,14 @@ semana?" o "resumime la lectura de cálculo" leyendo tu base local. El servidor 
 un **proceso aparte**: habla por stdio con el cliente que lo lanza y no necesita
 que el agente de mikampus esté corriendo ni que haya un puerto abierto.
 
-Es, de fábrica, **solo lectura**. La conexión a SQLite se abre sin permiso de
-escritura y con `PRAGMA query_only`, cada consulta se valida contra una
-allowlist de tabla y columna, y toda respuesta pasa por una redacción final. Ni
-la contraseña del portal, ni la llave de la PVA, ni tu matrícula salen por acá.
+**De fábrica solo lee.** La conexión a SQLite se abre sin permiso de escritura y
+con `PRAGMA query_only`, cada consulta se valida contra una allowlist de tabla y
+columna, y toda respuesta pasa por una redacción final. Ni la contraseña de
+MiCampus, ni la llave de la PVA, ni tu matrícula salen por aquí.
+
+Escribir es otra cosa: hay dos carriles que pueden cambiar algo en MiCampus o en
+la PVA, los dos nacen apagados, y ninguno ejecuta en la primera llamada. Están en
+[Lo que puede escribir](#lo-que-puede-escribir).
 
 ### Instalar
 
@@ -263,18 +268,68 @@ Lo que ganás es que los datos no se duplican y el equipo que scrapea es el mism
 que contesta. Lo que pagás es que si ese equipo está apagado o fuera de alcance,
 el MCP no responde: es un cambio de "la base vive conmigo" a "la base vive allá".
 
-### Qué contesta
+### Lo que puede leer
 
-Herramientas mapeadas a preguntas, no a tablas. Todas devuelven el
-mismo sobre: `data`, `freshness` (qué tan viejo es lo que estás leyendo),
-`warnings` y `unknown` (lo que **no** se sabe y por qué). Ese último campo es lo
-que hace estructuralmente imposible que el agente rellene un hueco con un
-invento.
+Estas herramientas están siempre, y ninguna escribe. Todas devuelven el mismo
+sobre: `data`, `freshness` (qué tan viejo es lo que estás leyendo), `warnings` y
+`unknown` (lo que **no** se sabe y por qué). Ese último campo es lo que hace
+estructuralmente imposible que el agente rellene un hueco con un invento.
 
-| Plataforma | Herramientas |
+**Saber cómo vas en la carrera**
+
+| Herramienta | Qué contesta |
 | --- | --- |
-| MiCampus (expediente) | `get_overview`, `get_cycle`, `get_schedule`, `get_academics`, `get_degree_progress`, `find_courses`, `suggest_load`, `get_blockers`, `get_upcoming`, `get_activity` |
-| PVA (el aula, Moodle) | `get_pending`, `get_pva_news`, `get_pva_courses`, `get_pva_due`, `get_pva_assignment`, `get_pva_grades`, `get_pva_announcements`, `get_pva_forum`, `get_pva_section`, `search_pva_files`, `get_pva_file` |
+| `get_overview` | El resumen: carrera, ciclo, materias inscritas, índice y créditos que faltan |
+| `get_academics` | Tu índice, tus notas oficiales y si llegas a tu meta |
+| `get_degree_progress` | Qué te falta del pénsum y cuándo saldrías |
+
+**Organizar tu día y tus fechas**
+
+| Herramienta | Qué contesta |
+| --- | --- |
+| `get_schedule` | Qué clases tienes hoy o esta semana, con hora y salón |
+| `get_cycle` | En qué etapa va el ciclo y hasta cuándo puedes retirar |
+| `get_upcoming` | Todo lo que viene en los próximos días, listo para un calendario |
+
+**Preparar la inscripción**
+
+| Herramienta | Qué contesta |
+| --- | --- |
+| `find_courses` | Qué secciones hay, con cupo, profesor y si chocan con tu horario |
+| `suggest_load` | Qué te conviene inscribir y que quepa junto |
+| `get_blockers` | Qué te está frenando: holds, ventana cerrada, datos viejos |
+
+**No dejar pasar una entrega**
+
+| Herramienta | Qué contesta |
+| --- | --- |
+| `get_pending` | Lo que tienes que entregar y lo que se te venció |
+| `get_pva_due` | Lo que vence en la PVA de hoy en adelante |
+| `get_pva_assignment` | Si una tarea está entregada, hasta cuándo se acepta y qué nota sacó |
+
+**Seguir tus materias en la PVA**
+
+| Herramienta | Qué contesta |
+| --- | --- |
+| `get_pva_courses` | Tus materias en la PVA y sus profesores |
+| `get_pva_news` | Lo nuevo desde una fecha: anuncios, tareas, notas y material |
+| `get_pva_announcements` | Los avisos de la campanita y lo que publicó el profesor |
+| `get_pva_forum` | Un foro con lo que dijeron tus compañeros y si ya participaste |
+| `get_pva_grades` | Las notas que el profesor lleva en la PVA, ítem por ítem |
+
+**Estudiar el material**
+
+| Herramienta | Qué contesta |
+| --- | --- |
+| `get_pva_section` | Qué hay en cada unidad de una materia |
+| `search_pva_files` | En qué documento del profesor se habla de un tema |
+| `get_pva_file` | El texto completo de un material, por partes |
+
+**Comprobar qué hizo mikampus**
+
+| Herramienta | Qué contesta |
+| --- | --- |
+| `get_activity` | Las acciones y sincronizaciones, con la respuesta literal de MiCampus |
 
 Para un recordatorio diario: `get_pending` (lo que vence y lo vencido sin hacer,
 con hora de Santo Domingo y enlace), `get_pva_news` (anuncios con su texto y lo
@@ -297,21 +352,98 @@ Sale **texto extraído**, nunca el fichero ni su ruta en tu disco. Un material q
 la PVA declara pero que todavía no se bajó lo dice en `unknown` en vez de
 contestar vacío.
 
-### El carril de acción
+### Lo que puede escribir
 
-Apagado salvo que lo enciendas con `--allow-actions`. Sin la bandera, el proceso
-ni siquiera importa el módulo de acciones ni abre una conexión de escritura:
+Son dos carriles, según cómo se conecta tu cliente. Los dos están **apagados** y
+apagados sus herramientas ni se listan. Para ejecutar, los dos necesitan el
+agente de mikampus corriendo, y lo ejecutado queda en `action_log`.
+
+| | Carril de escritura | Carril de acción |
+| --- | --- | --- |
+| Conexión | HTTP (`npm run mcp:http`) | stdio |
+| Se enciende con | `MIKAMPUS_MCP_WRITE_TOKEN` | `--allow-actions` |
+| Primera llamada | Un preview que no toca nada | Una propuesta que no ejecuta |
+| Para ejecutar | Tu sí y el `confirmToken` del preview | El código de seis dígitos que llega a tu teléfono |
+| Vence en | 10 minutos | 3 minutos |
+
+Ninguno paga ni acepta términos por ti: si al inscribir o dar de baja MiCampus
+pide aceptar algo, se detiene y lo haces tú. Tampoco aceptan la declaración de
+autoría de una tarea: si la PVA la exige, la entrega no sale y la aceptas tú.
+
+#### El carril de escritura
+
+El servidor HTTP escucha solo en `127.0.0.1:8793` y elige el carril por el token
+con que llega el cliente: con `MIKAMPUS_MCP_TOKEN` lee, y con
+`MIKAMPUS_MCP_WRITE_TOKEN` lee y escribe. Son dos valores distintos, de 32
+caracteres o más. Sin el segundo, el servidor no puede escribir.
+
+Cada escritura son dos llamadas a la misma herramienta. La primera devuelve el
+preview: qué se manda, a dónde y si se puede deshacer, con un `confirmToken` de
+un solo uso atado a ese contenido. La segunda ejecuta con los mismos argumentos y
+ese token, y tu agente solo debe hacerla después de que digas que sí a **ese**
+preview. Este carril no manda un código al teléfono: quien tiene el token de
+escritura puede confirmar, así que dáselo solo a un cliente en el que confíes. Al
+terminar, mikampus relee la plataforma y dice si el cambio quedó.
+
+**Tener el dato al día** (en un solo paso, sin preview)
+
+| Herramienta | Qué hace | Escribe en |
+| --- | --- | --- |
+| `sync_now` | Relee ahora MiCampus o la PVA | Tu base local |
+| `get_pva_discussions` | Lee un foro en vivo para elegir a qué responder | Nada |
+
+**Entregar y participar en la PVA**
+
+| Herramienta | Qué hace | Escribe en |
+| --- | --- | --- |
+| `pva_save_submission` | Guarda tu entrega; si la tarea no tiene borrador, ya es la final | La PVA |
+| `pva_submit_for_grading` | Envía el borrador para calificar; no se deshace | La PVA |
+| `pva_forum_reply` | Responde en un foro; lo ve todo el curso | La PVA |
+| `pva_forum_new_discussion` | Abre un tema nuevo en un foro | La PVA |
+| `pva_message_teacher` | Le manda un mensaje privado a tu profesor | La PVA |
+| `pva_mark_notifications_read` | Marca avisos como leídos | La PVA |
+
+**Inscribirte y mover tu carga**
+
+| Herramienta | Qué hace | Escribe en |
+| --- | --- | --- |
+| `micampus_add_to_cart` | Manda una sección al carrito, sin inscribirla | MiCampus |
+| `micampus_remove_from_cart` | Quita una materia del carrito | MiCampus |
+| `micampus_enroll` | Inscribe **todo** el carrito; no se deshace | MiCampus |
+| `micampus_drop` | Da de baja una materia; puede dejar una W | MiCampus |
+| `micampus_schedule_enroll` | Deja programada la inscripción del carrito a una hora | MiCampus, a esa hora |
+| `micampus_watch` | Vigila el cupo; con `autoEnroll` inscribe sin volver a preguntar | MiCampus, solo con `autoEnroll` |
+
+**Elegir qué te avisa**
+
+| Herramienta | Qué hace | Escribe en |
+| --- | --- | --- |
+| `pva_alerts` | Escoge qué novedades de la PVA te llegan al teléfono | Los ajustes de mikampus |
+
+#### El carril de acción
+
+Se enciende con una bandera. Sin ella, el proceso ni siquiera importa el módulo
+de acciones ni abre una conexión de escritura:
 
 ```bash
 claude mcp add mikampus -- node /ruta/al/repo/src/mcp/stdio.js --allow-actions
 ```
 
-Encendido, agrega `propose_action`, `confirm_action`, `cancel_action` y
-`list_pending_actions`. **`propose_action` nunca ejecuta**: deja una propuesta
-esperando, y `confirm_action` exige un código de seis dígitos de un solo uso que
-mikampus te manda por push al teléfono, fuera de la conversación. Si no hay un
-dispositivo suscrito, el proceso lo dice al arrancar en vez de descubrirlo
-cuando ya haya una baja esperando confirmación. Todo queda en `action_log`.
+**Proponer algo y confirmarlo desde el teléfono**
+
+| Herramienta | Qué hace | Escribe en |
+| --- | --- | --- |
+| `propose_action` | Deja una propuesta esperando; nunca la ejecuta | Tu base local |
+| `confirm_action` | Ejecuta la propuesta con tu código | MiCampus o la PVA |
+| `cancel_action` | Descarta la propuesta | Tu base local |
+| `list_pending_actions` | Lista las propuestas sin resolver | Nada |
+
+Se puede proponer agregar al carrito, inscribir el carrito, dar de baja, guardar
+o enviar una entrega y responder en un foro. Todas exigen el código, que es de un
+solo uso, viaja por push fuera de la conversación y se cancela al tercer intento
+errado. Sincronizar también se propone, pero no pide código porque solo lee. Si
+no hay un dispositivo suscrito, el proceso lo dice al arrancar en vez de
+descubrirlo cuando ya haya una baja esperando confirmación.
 
 Ese push necesita las llaves VAPID (`MIKAMPUS_VAPID_PUBLIC` y
 `MIKAMPUS_VAPID_PRIVATE`) en el entorno del servidor. `dotenv` las lee del `.env`
