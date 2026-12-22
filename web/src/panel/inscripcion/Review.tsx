@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ApiError } from '../../lib/api.ts';
@@ -8,7 +8,7 @@ import { Skeleton } from '../ui/Skeleton.tsx';
 import { Line, Lines } from './Parts.tsx';
 import { addsLine, cartLines, courses, itemSeats, mainItems } from './reviewCopy.ts';
 import { ClassRows, KeyRow, SeatsMark, Sunken } from './ReviewParts.tsx';
-import { confirmEnroll, useMadeReview, useRefreshReviews, type Ask, type Made, type Review as MadeReview } from './reviews.ts';
+import { confirmEnroll, markSeen, useMadeReview, useRefreshReviews, type Ask, type Made, type Review as MadeReview } from './reviews.ts';
 
 // "Esto cambia en MiCampus" (`/inscripcion/revisar`): the only place that
 // enrolls. The server reads the cart and its seats now and gives back the exact
@@ -111,13 +111,27 @@ export function Review() {
   const send = useMutation({
     mutationFn: (id: string) => confirmEnroll(id),
     // Whatever happened, the page behind says it: entered, partly, or not known.
-    onSuccess: () => {
-      refresh();
-      back();
-    },
-    onError: () => refresh(),
+    onSettled: () => refresh(),
   });
+  // One tap sends once: the second one of a double tap would come back refused
+  // and hide what is happening. Closing the sheet does not stop the send, and
+  // whoever left is not brought back.
+  const tapped = useRef<string | null>(null);
+  const confirm = (id: string) => {
+    if (tapped.current === id) return;
+    tapped.current = id;
+    send.mutate(id, { onSuccess: back });
+  };
+  // The sheet already said why it stopped: the page behind does not repeat it.
+  const read = () => {
+    if (review && send.error instanceof ApiError && send.error.code === 'stopped') void markSeen(review.id).then(refresh, () => refresh());
+  };
+  const close = () => {
+    read();
+    back();
+  };
   const again = () => {
+    read();
     send.reset();
     if (ask.mode === 'plan') void made.refetch();
     else setAsk({ mode: 'plan' });
@@ -148,7 +162,7 @@ export function Review() {
         <Sunken icon="leyendo" lead="Leo en MiCampus lo que se va a enviar y sus cupos de ahora.">
           Puede tardar un minuto. Todavía no cambia nada.
         </Sunken>
-        <Skeleton lines={5} card={false} label="Leyendo tu carrito" />
+        <Skeleton lines={5} card={false} label="Cargando tu carrito" />
       </>
     );
   } else if (expired && review) {
@@ -176,14 +190,14 @@ export function Review() {
       </>
     );
   } else if (review) {
-    body = <ReviewList review={review} noSection={made.data!.cart.noSection} onConfirm={() => send.mutate(review.id)} onBack={back} />;
+    body = <ReviewList review={review} noSection={made.data!.cart.noSection} onConfirm={() => confirm(review.id)} onBack={back} />;
   } else if (made.data) {
     title = 'Tu carrito no es tu plan';
     body = <CartDifference cart={made.data.cart} onAsk={setAsk} />;
   }
 
   return (
-    <Sheet open onClose={back} title={title}>
+    <Sheet open onClose={close} title={title}>
       <div aria-live="polite" className="flex flex-col gap-3.5">
         {body}
       </div>

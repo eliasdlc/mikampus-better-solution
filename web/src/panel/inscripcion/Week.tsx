@@ -82,7 +82,7 @@ export function Week({ items, label = 'Tu semana' }: { items: readonly WeekItem[
                     kind === 'new'
                       ? 'bg-pv-ink text-pv-sf'
                       : kind === 'was'
-                        ? 'text-pv-body bg-transparent shadow-[inset_0_0_0_1px_var(--pv-mute)] [outline:1px_dashed_var(--pv-mute)] [outline-offset:-1px]'
+                        ? 'text-pv-body bg-transparent [outline:1px_dashed_var(--pv-mute)] [outline-offset:-1px]'
                         : 'bg-pv-sf2 text-pv-ink';
                   return (
                     <span

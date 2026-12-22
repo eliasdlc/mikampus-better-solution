@@ -67,7 +67,7 @@ function BeforeCard({ facts, enrollUrl }: { facts: DropFacts; enrollUrl: string 
   return (
     <Card title="Antes de soltarla">
       <p className="m-0 text-[15px] leading-[22px]">
-        Si es por el horario, la sección {other.section} también te cabe: {keepHour(meetingsLine(other.meetings))}.{' '}
+        Si es por el horario, la sección {other.section} también te cabe: {keepHour(sentence(meetingsLine(other.meetings)))}{' '}
         {figure && (
           <>
             Tiene <strong className="font-semibold">{sentence([figure, rest.split(';')[0]].join(' '))}</strong>
@@ -94,6 +94,8 @@ function DropCard({ facts, classNbr }: { facts: DropFacts; classNbr: string }) {
   const timedOut = useExpired(review);
   const send = useMutation({ mutationFn: (typed: string) => confirmDrop(review!.id, typed), onSettled: () => refresh() });
   const again = () => {
+    // This card already said why it stopped: Inscripción does not repeat it.
+    if (review && refusal?.code === 'stopped') void markSeen(review.id).then(refresh, () => refresh());
     send.reset();
     void made.refetch();
   };
