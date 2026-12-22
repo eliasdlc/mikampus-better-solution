@@ -5,6 +5,7 @@ import { isStrmCode, cycleKey } from './shared/terms.ts';
 // backfill y lo que la app infiere en caliente tienen que ser la misma regla, o
 // una base migrada terminaría contradiciendo a la pantalla que la muestra.
 import { campusFromLabel, CAMPUS_BY_SECTION_PREFIX } from './shared/campus.ts';
+import { CONNECTIONS, DEFAULT_GRANTED_AREAS } from './shared/permissions.ts';
 
 // Versionado de esquema (Fase 4 §6). Hasta acá el esquema se recreaba con
 // `CREATE TABLE IF NOT EXISTS` en cada arranque: alcanza para agregar tablas,
@@ -300,6 +301,13 @@ export const MIGRATIONS = [
     // Tablas nuevas con prefijo propio: una app de esquema 20 no las conoce.
     minCompatibleVersion: 1,
     up: createPanelTables,
+  },
+  {
+    version: 22,
+    name: 'permisos-de-agentes',
+    // Tabla nueva: una app de esquema 21 no la conoce, y su MCP no mira permisos.
+    minCompatibleVersion: 1,
+    up: createAgentGrantTable,
   },
 ];
 
@@ -1708,4 +1716,33 @@ export function widenPvaAlertTable(db) {
     CREATE INDEX IF NOT EXISTS idx_pva_alert_sin_kino
       ON pva_alert (occurred_at DESC) WHERE kino_at IS NULL;
   `);
+}
+
+/**
+ * What each AI agent may do, by connection and area (src/shared/permissions.ts).
+ *
+ * A row is a grant; revoking deletes it, so a missing row is a no. Times in ms.
+ * expires_at is NULL for a reading area and always set for a writing one.
+ *
+ * The seed keeps what worked before this version: the reading areas that exist
+ * today, for both connections, except payments. Writing starts off for
+ * everyone, also for a connection that holds the write token.
+ */
+export function createAgentGrantTable(db, { now = Date.now() } = {}) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS agent_grant (
+      user_id    INTEGER NOT NULL,
+      connection TEXT    NOT NULL CHECK (connection IN ('laptop','connector')),
+      area       TEXT    NOT NULL,
+      granted_at INTEGER NOT NULL,
+      expires_at INTEGER,
+      PRIMARY KEY (user_id, connection, area)
+    );
+  `);
+  const insert = db.prepare(
+    'INSERT OR IGNORE INTO agent_grant (user_id, connection, area, granted_at, expires_at) VALUES (1, ?, ?, ?, NULL)'
+  );
+  for (const connection of CONNECTIONS) {
+    for (const area of DEFAULT_GRANTED_AREAS) insert.run(connection, area, now);
+  }
 }
