@@ -128,6 +128,26 @@ export function mostUrgent<T extends { standing: Standing }>(courses: readonly T
   return sortByUrgency(courses)[0] ?? null;
 }
 
+/**
+ * The student's grade report of a course in the PVA, for the "Ver el reporte"
+ * key. Built from the site address the PVA client stored: http or https only,
+ * and rebuilt from its origin and path, so a login, a query (a token) or a
+ * fragment in the stored address can never reach the link. Null when there is
+ * no usable address.
+ */
+export function gradeReportUrl(siteUrl: string | null | undefined, courseId: number | string): string | null {
+  if (!siteUrl || !/^\d+$/.test(String(courseId))) return null;
+  let site: URL;
+  try {
+    site = new URL(siteUrl);
+  } catch {
+    return null;
+  }
+  if (site.protocol !== 'https:' && site.protocol !== 'http:') return null;
+  const base = `${site.origin}${site.pathname.replace(/\/+$/, '')}`;
+  return `${base}/grade/report/user/index.php?id=${courseId}`;
+}
+
 /** An item is "small" when it is worth under a tenth of the course. */
 const SMALL_SHARE = 0.1;
 

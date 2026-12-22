@@ -289,6 +289,33 @@ try {
   ]);
   assert.equal((await call('GET', '/notas/999')).status, 404);
 
+  // The list says which course has a grade nobody opened yet, and in what term we are.
+  assert.equal(bd.hasNewGrade, false, 'la nota nueva de Bases de datos ya se abrió en Cambios');
+  assert.equal(odd.hasNewGrade, false);
+  assert.deepEqual(notas.term, { label: '2027-1', startDate: '2027-01-11' });
+  const oddItem = db.prepare("SELECT item_id AS id FROM pva_grade_item WHERE course_id = 501 AND itemtype = 'mod' LIMIT 1").get().id;
+  db.prepare("INSERT INTO pva_grade_change (item_id, kind, new_raw_src, detected_at) VALUES (?, 'published', '5', ?)").run(oddItem, s('2027-01-19T12:00'));
+  const fresh = (await call('GET', '/notas')).body;
+  assert.equal(fresh.courses.find((entry) => entry.courseId === 501).hasNewGrade, true);
+  assert.equal(fresh.courses.find((entry) => entry.courseId === 502).hasNewGrade, false, 'solo la materia que la tiene');
+  db.prepare('DELETE FROM pva_grade_change WHERE item_id = ?').run(oddItem);
+
+  // The report link comes from the site address the PVA client stored, without
+  // a login or token; with no address, or one that is not http(s), there is none.
+  assert.equal((await call('GET', '/notas/502')).body.reportUrl, null, 'sin dirección guardada no hay enlace');
+  const need = db.prepare('PRAGMA table_info(pva_identity)').all().filter((col) => col.notnull && col.dflt_value === null && !col.pk);
+  const identity = (siteurl) => {
+    db.prepare('DELETE FROM pva_identity').run();
+    const row = Object.fromEntries(need.map((col) => [col.name, /INT/i.test(col.type) ? 1 : 'x']));
+    const cols = ['user_id', ...Object.keys(row)];
+    db.prepare(`INSERT INTO pva_identity (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(USER, ...Object.values({ ...row, siteurl }));
+  };
+  identity('https://usuario:clave@pva.example.test/moodle?wstoken=secreto');
+  assert.equal((await call('GET', '/notas/502')).body.reportUrl, 'https://pva.example.test/moodle/grade/report/user/index.php?id=502');
+  identity('javascript:alert(1)');
+  assert.equal((await call('GET', '/notas/502')).body.reportUrl, null);
+  db.prepare('DELETE FROM pva_identity').run();
+
   // ── Which cards are visible ────────────────────────────────────────────
   assert.deepEqual((await call('GET', '/tarjetas')).body.cards.map((card) => card.visible), [true, true, true, true]);
   const hid = await call('PUT', '/tarjetas', { body: { visible: { tramites: false, dinero: false } } });
