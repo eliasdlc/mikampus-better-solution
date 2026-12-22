@@ -60,7 +60,7 @@ ${launcher}
 EOF
 chmod 755 \"$BIN/mikampus\"
 if [ \"$NO_SERVICE\" -eq 0 ]; then \"$BIN/mikampus\" install-service; fi
-printf '%s\\n' \"mikampus $VERSION instalado. Ejecut\u00e1 mikampus para abrirlo; ejecut\u00e1 mikampus install-browser para completar el primer uso.\"
+printf '%s\\n' \"mikampus $VERSION instalado. Ejecuta mikampus para abrirlo; el primer uso te pide el navegador y la cuenta.\"
 `;
 const uninstall = `#!/bin/sh
 set -eu
@@ -68,15 +68,17 @@ PREFIX=\"\${MIKAMPUS_INSTALL_ROOT:-$HOME/.local/share/mikampus}\"
 BIN=\"\${MIKAMPUS_BIN_DIR:-$HOME/.local/bin}\"
 DATA=\"\${MIKAMPUS_DATA_DIR:-\${XDG_DATA_HOME:-$HOME/.local/share}/mikampus}\"
 if [ -x \"$BIN/mikampus\" ]; then \"$BIN/mikampus\" uninstall-service || true; \"$BIN/mikampus\" stop || true; fi
-printf '%s\\n' \"Se retirar\u00e1 el launcher y el core en $PREFIX.\"
+printf '%s\\n' \"Se quita el programa de $PREFIX.\"
 printf '¿Borrar tambi\u00e9n los datos locales en %s? [s/N] ' \"$DATA\"
 read answer || answer=n
-rm -rf \"$PREFIX\" \"$BIN/mikampus\"
-case \"$answer\" in s|S|si|SI|s\u00ed|S\u00cd) rm -rf \"$DATA\"; printf '%s\\n' 'Datos locales borrados.' ;; *) printf '%s\\n' 'Datos locales preservados.' ;; esac
+# The data lives in the same folder by default: only what install.sh put goes.
+rm -rf \"$PREFIX/versions\" \"$PREFIX/current\" \"$BIN/mikampus\"
+case \"$answer\" in s|S|si|SI|s\u00ed|S\u00cd) rm -rf \"$DATA\"; printf '%s\\n' 'Datos locales borrados.' ;; *) printf '%s\\n' \"Datos locales preservados en $DATA.\" ;; esac
+rmdir \"$PREFIX\" 2>/dev/null || true
 `;
 await writeFile(path.join(stage, 'install.sh'), install, { mode: 0o755 });
 await writeFile(path.join(stage, 'uninstall.sh'), uninstall, { mode: 0o755 });
-await writeFile(path.join(stage, 'INSTALL.md'), '# mikampus ' + version + ' — Linux x64\\n\\nSoportado en Ubuntu 24.04 y Debian 12 x64. No hay binario para Windows, macOS ni ARM en este RC.\\n\\n1. Verificá el archivo con el SHA-256 publicado en SHA256SUMS.\\n2. Extraé: tar -xzf ' + name + '.tar.gz.\\n3. Ejecutá: ./' + name + '/install.sh. Agregá ~/.local/bin a PATH si hace falta.\\n4. Ejecutá mikampus para abrir la instancia y completá el primer uso.\\n\\nEl binario no está firmado. Linux no tiene un equivalente universal de Gatekeeper/SmartScreen: verificá SHA-256 y la procedencia antes de ejecutarlo. El instalador crea un servicio de usuario systemd; usá ./uninstall.sh para retirarlo y elegir si preservás los datos.\\n');
+await writeFile(path.join(stage, 'INSTALL.md'), '# mikampus ' + version + ' para Linux x64\\n\\nSoportado en Ubuntu 24.04 y Debian 12 x64. No hay binario para Windows, macOS ni ARM en este RC.\\n\\n1. Verifica el archivo con el SHA-256 publicado en SHA256SUMS.\\n2. Extrae: tar -xzf ' + name + '.tar.gz.\\n3. Ejecuta: ./' + name + '/install.sh. Agrega ~/.local/bin a PATH si hace falta.\\n4. Ejecuta mikampus para abrir la instancia y completa el primer uso.\\n\\nEl binario no está firmado. Linux no tiene un equivalente universal de Gatekeeper/SmartScreen: verifica el SHA-256 y la procedencia antes de ejecutarlo. El instalador crea un servicio de usuario systemd; usa ./uninstall.sh para retirarlo y elegir si conservas tus datos.\\n');
 
 const inventory = Object.entries(pkg.dependencies).map(([name, versionRange]) => ({ name, versionRange }));
 const provenance = { _type: 'https://slsa.dev/provenance/v1', subject: [{ name: `${name}.tar.gz` }], buildDefinition: { buildType: 'mikampus/local-distribution', externalParameters: { version, target }, internalParameters: { node: process.version, platform: `${os.platform()}-${os.arch()}` }, resolvedDependencies: [{ uri: 'git+local', digest: { sha1: process.env.GITHUB_SHA || 'local' } }] } };

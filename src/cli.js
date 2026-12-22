@@ -109,8 +109,25 @@ function serviceDefinition() {
   if (process.platform === 'darwin') return { file: path.join(process.env.HOME, 'Library/LaunchAgents/dev.mikampus.agent.plist'), content: `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>dev.mikampus.agent</string><key>ProgramArguments</key><array><string>${node}</string><string>${entry}</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/></dict></plist>\n` };
   return { file: path.join(runtimeDir, 'mikampus-task.cmd'), content: `@echo off\r\n"${node}" "${entry}"\r\n` };
 }
+/**
+ * There is one unit per user, whatever copy of mikampus wrote it. A second copy
+ * (a test, another checkout, an uninstaller) must not take down the one in use.
+ */
+function belongsToAnotherCopy(def) {
+  let installed;
+  try {
+    installed = fs.readFileSync(def.file, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+  return !installed.includes(path.join(here, 'launcher.js'));
+}
 function installService(remove = false) {
   const def = serviceDefinition();
+  if (process.env.MIKAMPUS_SKIP_SERVICE === '1') return console.log('El servicio no se toca (MIKAMPUS_SKIP_SERVICE=1).');
+  if (remove && belongsToAnotherCopy(def)) return console.log(`El servicio de ${def.file} es de otra copia de mikampus. No se tocó.`);
+  if (remove && !fs.existsSync(def.file)) return console.log('No hay un servicio de mikampus instalado.');
   if (remove) { try { fs.unlinkSync(def.file); } catch (error) { if (error.code !== 'ENOENT') throw error; } }
   else { fs.mkdirSync(path.dirname(def.file), { recursive: true }); fs.writeFileSync(def.file, def.content, { mode: 0o600 }); }
   if (process.platform === 'linux') spawnSync('systemctl', ['--user', 'daemon-reload']);
