@@ -2,7 +2,7 @@ import { Fragment } from 'react';
 import { clockOf, duration } from '../ahora/time.ts';
 import { safeUrl } from '../ahora/tasks.ts';
 import type { AgendaItem } from './api.ts';
-import { Glyph } from './Glyph.tsx';
+import { Icon } from '../ui/Icon.tsx';
 
 // The day in clock order with the line of now. The same list serves Hoy (the
 // whole day, what passed in a quieter tone) and Ahora (only what is left). A
@@ -48,7 +48,7 @@ function Entry({ item, lead, minutesToNext }: { item: AgendaItem; lead: boolean;
   }
   return (
     <li className="grid min-h-11 grid-cols-[20px_5.75rem_minmax(0,1fr)] items-start gap-x-3 py-2.5">
-      <Glyph name={glyph} className={`mt-0.5 size-5 ${muted ? 'text-pv-mute' : 'text-pv-body'}`} />
+      <Icon name={glyph} className={`mt-0.5 size-5 ${muted ? 'text-pv-mute' : 'text-pv-body'}`} />
       <span className={`pt-0.5 font-mono text-[13px] leading-5 ${muted ? 'text-pv-mute' : 'text-pv-ink'}`}>{clockOf(item.at)}</span>
       <span className="min-w-0">
         <span className={`block text-base leading-[22px] ${lead ? 'font-semibold' : ''} ${muted ? 'text-pv-mute' : ''}`}>{title}</span>

@@ -11,7 +11,7 @@ import { sinceYesterdayLine } from '../cambios/text.ts';
 import { longDate } from '../format.ts';
 import { Agenda } from '../hoy/Agenda.tsx';
 import { fetchHoy } from '../hoy/api.ts';
-import { Glyph } from '../hoy/Glyph.tsx';
+import { Icon } from '../ui/Icon.tsx';
 import { FirstRead, isFirstRead, Offline, SourceFailures } from '../hoy/Notices.tsx';
 import { Card } from '../ui/Card.tsx';
 import { SecondaryKey } from '../ui/Keys.tsx';
@@ -32,11 +32,11 @@ function SinceYesterday() {
       to="/cambios"
       className="bg-pv-sf text-pv-ink hover:bg-pv-ink/[0.055] flex min-h-14 items-center gap-3 rounded-[var(--pv-r-card)] px-4 py-3 no-underline shadow-[inset_0_0_0_1px_var(--pv-cardln)]"
     >
-      <Glyph name="cambios" className="text-pv-body size-5" />
+      <Icon name="cambios" className="text-pv-body size-5" />
       <span className="min-w-0 flex-1 text-base leading-[22px]">
         <strong>Desde ayer:</strong> {line}
       </span>
-      <Glyph name="siguiente" className="text-pv-mute size-5" />
+      <Icon name="abrir" className="text-pv-mute size-5" />
     </Link>
   );
 }
