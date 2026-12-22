@@ -35,14 +35,16 @@ const files = walk(src).map((file) => ({ rel: path.relative(root, file).split(pa
 // Strip comments so a note that names a module does not count as an import.
 const code = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
 
-const FLOWS = /['"`][^'"`]*peoplesoft\/(enroll|dropClass)\.js['"`]/;
+// By file name, so a sibling's './enroll.js' inside src/peoplesoft counts too.
+const FLOWS = /['"`][^'"`]*\/(enroll|dropClass)\.js['"`]/;
 const FLOW_FILES = new Set(['src/peoplesoft/enroll.js', 'src/peoplesoft/dropClass.js']);
 const FLOW_IMPORTERS = new Set(['src/server.js', 'src/writeLane.js', 'src/enrollments.js']);
 
-const flowOffenders = files
+const importersOfFlows = (list) => list
   .filter((file) => !FLOW_FILES.has(file.rel) && !FLOW_IMPORTERS.has(file.rel))
   .filter((file) => FLOWS.test(code(file.text)))
   .map((file) => file.rel);
+const flowOffenders = importersOfFlows(files);
 assert.deepEqual(flowOffenders, [], `${RULE}\nThese import the enroll or drop flow: ${flowOffenders.join(', ')}`);
 
 const RUNNER = /['"`][^'"`]*\/enrollments\.js['"`]/;
@@ -52,6 +54,37 @@ const runnerOffenders = files
   .filter((file) => RUNNER.test(code(file.text)))
   .map((file) => file.rel);
 assert.deepEqual(runnerOffenders, [], `${RULE}\nThese import the manual enrollment runner: ${runnerOffenders.join(', ')}`);
+
+// cron.js, syncOrchestrator.js and others hold the whole scheduler module, so
+// the runner is also one scheduler.runEnrollNow() away without any import.
+const RUNNER_NAMERS = new Set(['src/server.js', 'src/writeLane.js', 'src/scheduler.js', 'src/enrollments.js']);
+const namersOfRunner = (list) => list
+  .filter((file) => !RUNNER_NAMERS.has(file.rel) && /\brunEnrollNow\b/.test(code(file.text)))
+  .map((file) => file.rel);
+const namers = namersOfRunner(files);
+assert.deepEqual(namers, [], `${RULE}\nThese name runEnrollNow: ${namers.join(', ')}`);
+
+// Inside server.js only the two routes the student confirms may run a flow: not
+// a timer, not the start.
+const serverCode = code(files.find((file) => file.rel === 'src/server.js').text);
+const confirmedRoute = (url) => {
+  const start = serverCode.indexOf(`app.post('${url}'`);
+  assert.ok(start >= 0, `POST ${url} exists`);
+  return serverCode.slice(start, serverCode.indexOf('\n});', start));
+};
+const calls = (text) => (text.match(/\b(runEnrollNow|dropClass)\s*\(/g) ?? []).length;
+assert.equal(
+  calls(serverCode),
+  calls(confirmedRoute('/api/enroll')) + calls(confirmedRoute('/api/my-schedule/drop')),
+  `${RULE}\nsrc/server.js runs a flow outside POST /api/enroll and POST /api/my-schedule/drop.`
+);
+
+// The rules catch what they are for.
+const probe = (rel, text) => [{ rel, text }];
+assert.equal(importersOfFlows(probe('src/cron.js', "await import('./peoplesoft/enroll.js')")).length, 1);
+assert.equal(importersOfFlows(probe('src/peoplesoft/x.js', "import { dropClass } from './dropClass.js';")).length, 1);
+assert.equal(importersOfFlows(probe('src/cron.js', '// see ./peoplesoft/enroll.js')).length, 0);
+assert.equal(namersOfRunner(probe('src/cron.js', 'setTimeout(() => scheduler.runEnrollNow(1), 5)')).length, 1);
 
 // The scheduler keeps the watcher that only reads seats. It may hand the
 // runner to the routes, never call it.
