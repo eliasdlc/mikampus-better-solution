@@ -81,7 +81,14 @@ async function withLocalSession(run) {
   }
 }
 
+// This lane opens a short web session of its own, so the permission routes are
+// shut here by name: an agent never grants itself anything.
+export function assertAgentRoute(route) {
+  if (/^\/api\/agentes(\/|$)/.test(route)) throw new Error('Un agente no toca sus permisos: solo el estudiante los cambia.');
+}
+
 async function callAgent(base, route, body, credentials) {
+  assertAgentRoute(route);
   const host = new URL(base).host;
   const response = await fetch(`${base}${route}`, {
     method: 'POST',

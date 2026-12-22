@@ -1,5 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { assertSchemaReadable } from './db.js';
+import { checkToolCall } from './permissions.js';
 import { sanitize } from './redact.js';
 import { ABOUT_RESOURCE, READ_TOOLS } from './tools.js';
 
@@ -29,6 +30,22 @@ function errorResult(error) {
   };
 }
 
+// Which connection each server serves ('laptop' for stdio, 'connector' for
+// HTTP). Kept beside the server, so registerWrites and registerActions use the
+// same one createMcpServer was given and nobody passes it twice.
+const CONNECTION_OF = new WeakMap();
+
+// Every handler of every lane goes through here (src/mcp/permissions.js): the
+// student's grant is checked on each call, before the tool runs. A refused
+// tool stays listed; its call returns the refusal as a tool error.
+function gated(server, name, handler, lookups) {
+  return async (args) => {
+    const verdict = checkToolCall({ connection: CONNECTION_OF.get(server), name, args: args ?? {}, lookups });
+    if (!verdict.allowed) return errorResult(new Error(verdict.message));
+    return handler(args);
+  };
+}
+
 // Lo primero que lee cualquier IA que se conecta. Habla de "el estudiante" y no
 // de una persona: el mismo servidor sirve a quien lo instale.
 export function serverInstructions({ allowActions = false, allowWrites = false } = {}) {
@@ -38,6 +55,7 @@ export function serverInstructions({ allowActions = false, allowWrites = false }
     'Un ciclo se nombra por su STRM, el código numérico de PeopleSoft (ej. 1940), o por su etiqueta.',
     'Empieza por get_overview. Antes de afirmar algo, mira freshness y unknown de la respuesta: lo que aparece en unknown no se sabe y no se estima.',
     'La nota del aula y la del expediente no son la misma: lee el recurso mikampus://about, que también es el glosario, antes de mezclarlas.',
+    'Cada herramienta pertenece a un área (horario, tareas y notas, pagos, escribir en la PVA...) que el estudiante te permite o no. Si una llamada vuelve con un error de permiso, díselo tal cual y no lo intentes por otro camino: solo él da permisos, en Ajustes o con el CLI.',
     allowWrites
       ? 'El carril de escritura está encendido. Toda herramienta que escribe va en dos pasos: primero el preview (dryRun, el defecto), que no toca el portal y devuelve un confirmToken; muéstraselo completo al estudiante, y solo con su sí explícito a ESE preview vuelve a llamarla con dryRun: false, los mismos argumentos y el token. Nunca ejecutes sin ese sí. Después de ejecutar, reporta lo que dice `verified`, no lo que esperabas. sync_now y get_pva_discussions solo leen y van en un paso.'
       : allowActions
@@ -54,25 +72,28 @@ export function readAnnotations(tool) {
   return { title: tool.config.title, readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 }
 
-export function createMcpServer({ allowActions = false, allowWrites = false, now = () => new Date() } = {}) {
+// `connection` is 'laptop' (stdio) or 'connector' (HTTP). Any other value, or
+// none, leaves every tool listed and every call refused.
+export function createMcpServer({ connection, allowActions = false, allowWrites = false, now = () => new Date() } = {}) {
   assertSchemaReadable();
 
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
     { instructions: serverInstructions({ allowActions, allowWrites }) }
   );
+  CONNECTION_OF.set(server, connection);
 
   for (const tool of READ_TOOLS) {
     server.registerTool(
       tool.name,
       { ...tool.config, annotations: readAnnotations(tool) },
-      (args) => {
+      gated(server, tool.name, (args) => {
         try {
           return toolResult(tool.run({ ...(args ?? {}), now: now() }));
         } catch (error) {
           return errorResult(error);
         }
-      }
+      })
     );
   }
 
@@ -102,7 +123,7 @@ export async function registerWrites(server) {
       // Las anotaciones las declara cada herramienta en write.js, junto a su
       // descripción: si se deshace, si repetirla cambia algo y si toca el portal.
       tool.config,
-      async (args) => {
+      gated(server, tool.name, async (args) => {
         try {
           const { summary, payload, confirmToken } = await tool.run(args ?? {});
           const result = toolResult({ summary, payload });
@@ -115,7 +136,7 @@ export async function registerWrites(server) {
           const blockers = Array.isArray(error.blockers) && error.blockers.length ? ` ${error.blockers.join(' ')}` : '';
           return errorResult(new Error(`${error.message}${blockers}`));
         }
-      }
+      })
     );
   }
   return WRITE_TOOLS.map((tool) => tool.name);
@@ -127,19 +148,27 @@ export async function registerWrites(server) {
 // escritura a la base.
 export async function registerActions(server) {
   const { ACTION_TOOLS } = await import('./actions.js');
+  const { readTicket } = await import('./tickets.js');
+  // confirm_action and cancel_action take the area of the ticket they touch.
+  const lookups = { ticketKind: (ticketId) => (typeof ticketId === 'string' ? readTicket(ticketId)?.kind ?? null : null) };
   for (const tool of ACTION_TOOLS) {
     server.registerTool(
       tool.name,
       // Como en el carril de escritura, cada herramienta trae sus anotaciones
       // (src/mcp/actions.js).
       tool.config,
-      async (args) => {
-        try {
-          return toolResult(await tool.run(args ?? {}));
-        } catch (error) {
-          return errorResult(error);
-        }
-      }
+      gated(
+        server,
+        tool.name,
+        async (args) => {
+          try {
+            return toolResult(await tool.run(args ?? {}));
+          } catch (error) {
+            return errorResult(error);
+          }
+        },
+        lookups
+      )
     );
   }
   return ACTION_TOOLS.map((tool) => tool.name);
