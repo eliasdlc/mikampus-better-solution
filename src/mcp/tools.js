@@ -84,6 +84,7 @@ function overview({ now }) {
   const tree = read.readRequirementTree();
   const holds = read.readHolds();
   const agent = agentState();
+  const sourceProblems = read.readSourceProblems({ now: now.getTime() });
 
   const data = {
     account: { hasAccount: account.hasAccount, lastLoginAt: account.lastLoginAt },
@@ -107,6 +108,7 @@ function overview({ now }) {
     remainingCredits: tree?.units?.needed ?? null,
     holds: { total: holds.length, blocking: holds.filter((hold) => hold.severity === 'blocking').length },
     agent,
+    sourceProblems,
   };
 
   const text = [
@@ -121,7 +123,10 @@ function overview({ now }) {
     data,
     summary: text,
     freshness: read.freshnessFor(ALL_DATASETS, { now: now.getTime() }),
-    warnings: read.termIntegrityWarnings(),
+    warnings: [
+      ...read.termIntegrityWarnings(),
+      ...sourceProblems.map(({ detail }) => ({ kind: 'fuente_atrasada', detail })),
+    ],
     unknown: [
       ...(tree ? [] : [{ kind: 'avance_del_pensum', reason: 'El informe de avance nunca se sincronizó.' }]),
       ...enrollmentGaps(enrolledRows),
@@ -1633,6 +1638,7 @@ const overviewEnvelopeSchema = looseEnvelope(
       remainingCredits: z.number().nullable(),
       holds: z.object({ total: z.number(), blocking: z.number() }).passthrough(),
       agent: looseObject,
+      sourceProblems: looseList,
     })
     .passthrough()
 );
@@ -1691,7 +1697,7 @@ export const READ_TOOLS = [
     config: {
       title: 'Resumen de la carrera',
       description:
-        'Resumen del estudiante en MiCampus, el portal oficial (PeopleSoft) de PUCMM: carrera y pénsum (el plan de estudios), ciclo actual y próximo, materias inscritas con créditos, índice acumulado, créditos que faltan, holds y si el agente local de mikampus está corriendo. Úsala primero en cualquier conversación sobre la carrera; el detalle está en get_academics, get_degree_progress y get_schedule. Si hoy cae entre ciclos, las inscritas son las del próximo y el resumen lo dice.',
+        'Resumen del estudiante en MiCampus, el portal oficial (PeopleSoft) de PUCMM: carrera y pénsum (el plan de estudios), ciclo actual y próximo, materias inscritas con créditos, índice acumulado, créditos que faltan, holds, si el agente local de mikampus está corriendo y qué fuentes dejaron de actualizarse (sourceProblems, con la fecha del último dato bueno y el siguiente paso). Úsala primero en cualquier conversación sobre la carrera; el detalle está en get_academics, get_degree_progress y get_schedule. Si hoy cae entre ciclos, las inscritas son las del próximo y el resumen lo dice.',
       inputSchema: {},
       outputSchema: overviewEnvelopeSchema,
     },
