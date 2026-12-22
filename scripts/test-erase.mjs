@@ -33,7 +33,10 @@ try {
   fs.mkdirSync(diagnosticsDir, { recursive: true });
   fs.writeFileSync(env.MIKAMPUS_DB, 'datos');
   fs.writeFileSync(`${env.MIKAMPUS_DB}-wal`, 'wal');
-  fs.writeFileSync(env.MIKAMPUS_CREDENTIALS_FILE, 'MIKAMPUS_PORTAL_USER=ana\n');
+  fs.writeFileSync(
+    env.MIKAMPUS_CREDENTIALS_FILE,
+    'MIKAMPUS_PORTAL_USER=ana\nMIKAMPUS_PORTAL_PASSWORD=clave\nMIKAMPUS_PVA_PASSWORD=clave-pva\nMIKAMPUS_PVA_TOKEN=tok\nMIKAMPUS_PVA_ACCESS_KEY=llave\n'
+  );
   fs.writeFileSync(path.join(env.MIKAMPUS_BACKUP_DIR, 'mikampus-2026-07-20.sqlite'), 'copia');
   fs.writeFileSync(path.join(diagnosticsDir, '2026-login.png'), 'captura');
   fs.writeFileSync(path.join(env.MIKAMPUS_RUNTIME_DIR, 'agent.token'), 'token');
@@ -70,6 +73,16 @@ try {
   assert.equal(fs.existsSync(env.MIKAMPUS_BACKUP_DIR), false, 'las copias también');
   assert.equal(fs.existsSync(env.MIKAMPUS_DB), true, 'la base abierta no se borra bajo el proceso');
   assert.ok(runtimeSafe.length >= 2);
+  // Pero los secretos sí se van en caliente, de los dos lugares: "borrar todo"
+  // desde la UI no puede dejar viva la contraseña ni el token de la PVA.
+  assert.ok(
+    preview.external.some((item) => item.id === 'keychain'),
+    'el preview nombra los secretos del llavero, que no son un archivo'
+  );
+  const left = fs.readFileSync(env.MIKAMPUS_CREDENTIALS_FILE, 'utf8');
+  for (const secret of ['clave', 'clave-pva', 'tok', 'llave']) {
+    assert.doesNotMatch(left, new RegExp(`=${secret}$`, 'm'), `el borrado en caliente vacía ${secret}`);
+  }
 
   // Con el agente detenido, no queda nada.
   eraseLocalArtifacts();
@@ -84,6 +97,34 @@ try {
   eraseLocalArtifacts({ keep: ['backups'] });
   assert.equal(fs.existsSync(env.MIKAMPUS_BACKUP_DIR), true, 'las copias se conservan si se pidió');
   assert.equal(fs.existsSync(env.MIKAMPUS_CREDENTIALS_FILE), false, 'la credencial nunca se conserva');
+
+  // Con el llavero bloqueado, el archivo sobrevive al borrado: es el único
+  // registro de qué quedó en el llavero. El llavero es uno falso que siempre
+  // contesta "bloqueado"; el real no es alcanzable con este PATH.
+  if (process.platform === 'linux') {
+    const bin = path.join(dir, 'bin');
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(
+      path.join(bin, 'secret-tool'),
+      `#!${process.execPath}\nprocess.stderr.write('Cannot create an item in a locked collection\\n');\nprocess.exit(1);\n`,
+      { mode: 0o755 }
+    );
+    const saved = { PATH: process.env.PATH, MIKAMPUS_KEYCHAIN: process.env.MIKAMPUS_KEYCHAIN, DBUS: process.env.DBUS_SESSION_BUS_ADDRESS };
+    process.env.PATH = bin;
+    delete process.env.MIKAMPUS_KEYCHAIN;
+    delete process.env.DBUS_SESSION_BUS_ADDRESS;
+    try {
+      fs.writeFileSync(env.MIKAMPUS_CREDENTIALS_FILE, 'MIKAMPUS_PORTAL_USER=ana\nMIKAMPUS_PORTAL_PASSWORD=\nMIKAMPUS_LLAVERO=MIKAMPUS_PORTAL_PASSWORD\n');
+      eraseLocalArtifacts();
+      const kept = fs.readFileSync(env.MIKAMPUS_CREDENTIALS_FILE, 'utf8');
+      assert.match(kept, /^MIKAMPUS_LLAVERO_POR_BORRAR=MIKAMPUS_PORTAL_PASSWORD$/m, 'lo que el llavero no soltó queda anotado');
+      assert.match(kept, /^MIKAMPUS_PORTAL_USER=$/m, 'y el usuario se vació igual');
+    } finally {
+      process.env.PATH = saved.PATH;
+      if (saved.MIKAMPUS_KEYCHAIN !== undefined) process.env.MIKAMPUS_KEYCHAIN = saved.MIKAMPUS_KEYCHAIN;
+      if (saved.DBUS !== undefined) process.env.DBUS_SESSION_BUS_ADDRESS = saved.DBUS;
+    }
+  }
 } finally {
   await rm(dir, { recursive: true, force: true });
 }
