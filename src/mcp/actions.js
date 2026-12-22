@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { dataPaths } from '../paths.js';
 import { requireScraperMutationSupport } from '../scraperSupport.js';
 import { actionPayloadSchema } from '../shared/mcp.ts';
+import { ACTION_KIND_AREAS, own } from '../shared/permissions.ts';
 import { agentState } from './kino.js';
 import * as tickets from './tickets.js';
 
@@ -296,10 +297,15 @@ export const ACTION_TOOLS = [
       inputSchema: {},
       outputSchema: z.object({ pending: z.array(z.object({}).passthrough()) }),
     },
-    async run() {
-      const pending = tickets.listPending();
+    async run(args, { scope } = {}) {
+      // A ticket's summary belongs to the area of its kind, like the ticket.
+      const pending = tickets.listPending().filter((ticket) => {
+        const area = own(ACTION_KIND_AREAS, ticket.kind);
+        return area !== undefined && (!scope || scope.may(area));
+      });
+      const left = scope?.note();
       return {
-        summary: pending.length === 0 ? 'No hay acciones pendientes.' : `${pending.length} acción(es) esperando confirmación.`,
+        summary: `${pending.length === 0 ? 'No hay acciones pendientes.' : `${pending.length} acción(es) esperando confirmación.`}${left ? ` ${left.reason}` : ''}`,
         payload: { pending },
       };
     },

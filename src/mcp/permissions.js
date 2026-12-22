@@ -1,4 +1,5 @@
 import { readDb } from './db.js';
+import { createScope } from './scope.js';
 import {
   ACTION_KIND_AREAS,
   CATALOG_AREA,
@@ -37,6 +38,26 @@ function readGrant(connection, area) {
   return readDb()
     .prepare('SELECT connection, area, granted_at, expires_at FROM agent_grant WHERE user_id = ? AND connection = ? AND area = ?')
     .get(LOCAL_USER_ID, connection, area);
+}
+
+/**
+ * The pieces a call may answer with (src/mcp/scope.js), from the grants of its
+ * connection as they are now. Anything that cannot be read is left out.
+ */
+export function scopeFor(connection, now = Date.now()) {
+  const known = new Map();
+  return createScope((area) => {
+    if (!known.has(area)) {
+      let granted = false;
+      try {
+        granted = isConnection(connection) && judgeGrant(readGrant(connection, area), area, connection, now).granted;
+      } catch {
+        granted = false;
+      }
+      known.set(area, granted);
+    }
+    return known.get(area);
+  });
 }
 
 // A call whose arguments cannot be placed in an area, with the reason to give.

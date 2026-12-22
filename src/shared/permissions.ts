@@ -48,6 +48,12 @@ export type AreaKey = (typeof AREAS)[number]['key'];
 
 export const AREA_KEYS: readonly AreaKey[] = AREAS.map((area) => area.key);
 
+// The only way to look a name up in the maps below. A name can come from an
+// agent, and `__proto__` or `constructor` on a plain object finds something.
+export function own<T>(map: Record<string, T>, key: unknown): T | undefined {
+  return typeof key === 'string' && Object.hasOwn(map, key) ? map[key] : undefined;
+}
+
 export const WRITE_GRANT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 // What the first run after the update starts with: what worked before keeps
@@ -165,6 +171,34 @@ export const ACTION_KIND_AREAS: Record<string, AreaKey> = {
   pva_submit_for_grading: 'pva_write',
   pva_forum_reply: 'pva_write',
 };
+
+// Kinds of sync_log that are not sources of the orchestrator.
+const SYNC_LOG_AREAS: Record<string, AreaKey> = {
+  catalog: CATALOG_AREA,
+  subjects: CATALOG_AREA,
+  titles: CATALOG_AREA,
+  watcher: 'curriculum_enrollment',
+  enrollmentDeadlines: 'curriculum_enrollment',
+};
+
+// What the app itself writes in action_log, with no agent.
+const APP_ACTION_AREAS: Record<string, AreaKey> = {
+  enroll: 'micampus_write',
+  drop: 'micampus_write',
+  'add-to-cart': 'micampus_write',
+  'remove-from-cart': 'micampus_write',
+};
+
+/** The area of one kind of sync_log. Null when unknown: nobody reads that row. */
+export function areaOfSyncKind(kind: string): AreaKey | null {
+  return own(SYNC_SOURCE_AREAS, kind) ?? own(SYNC_LOG_AREAS, kind) ?? null;
+}
+
+/** The area of one row of action_log, by its action name. Null when unknown. */
+export function areaOfLoggedAction(action: string): AreaKey | null {
+  const name = action.replace(/^mcp:/, '').replace(/:verificación$/, '');
+  return own(ACTION_KIND_AREAS, name) ?? own(TOOL_AREAS, name) ?? own(APP_ACTION_AREAS, name) ?? null;
+}
 
 export function toolsOfArea(key: AreaKey): string[] {
   return Object.entries(TOOL_AREAS)

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { dataPaths } from '../paths.js';
 import { agentState } from './kino.js';
+import { mayReadSync } from './scope.js';
 
 // Las herramientas de ESCRITURA del MCP.
 //
@@ -287,14 +288,18 @@ export const WRITE_TOOLS = [
           .describe('Materias del catálogo a releer, ej. [{term: "1940", courseCode: "ICC321"}]'),
       },
     },
-    async run({ datasets = [], catalog = [] }) {
+    async run({ datasets = [], catalog = [] }, { scope } = {}) {
       if (!datasets.length && !catalog.length) throw new Error('Pedí al menos una fuente en datasets o una materia en catalog.');
       const result = await callLane('/sync', { datasets, catalog });
+      // The orchestrator also runs what each source depends on. Those the
+      // connection may not read are refreshed, and not told.
+      if (scope) result.sources = result.sources.filter((entry) => mayReadSync(scope, entry.key));
+      const left = scope?.note();
       const line = (entry) => `${entry.key ?? `${entry.courseCode} (${entry.term})`}: ${entry.status}${entry.reason ? ` (${entry.reason})` : ''}`;
       const all = [...result.sources, ...result.catalog];
       const updated = all.filter((entry) => entry.status === 'updated').length;
       return {
-        summary: `${updated} de ${all.length} actualizadas${result.joinedRunning ? ' (había un sync en curso y se esperó ese)' : ''}. ${all.map(line).join('; ')}`,
+        summary: `${updated} de ${all.length} actualizadas${result.joinedRunning ? ' (había un sync en curso y se esperó ese)' : ''}. ${all.map(line).join('; ')}${left ? `. ${left.reason}` : ''}`,
         payload: result,
       };
     },

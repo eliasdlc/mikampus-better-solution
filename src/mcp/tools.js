@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { z } from 'zod';
 import { feasibilityForGoal, projectFinalGpa, summarizeGrades, termSortKey } from '../shared/gpa.ts';
 import { computeInsights } from '../shared/insights.ts';
@@ -21,12 +22,14 @@ import {
   pendingEnvelopeSchema,
   pvaNewsEnvelopeSchema,
 } from '../shared/mcp.ts';
+import { areaOfLoggedAction, own } from '../shared/permissions.ts';
 import { completionLabel, submissionState } from '../shared/pva.ts';
 import { agentState, expandBlocks, getBlockers, getUpcoming, localDate, resolveCycle } from './kino.js';
 import { MATRICULA } from '../diagnostics.js';
 import { htmlToText } from '../moodle/extract.js';
 import { connectionMode } from './db.js';
 import * as read from './read.js';
+import { mayReadSync, withinScope } from './scope.js';
 import { courseIndex, inScope, localStamp, newsSince, pendingWork, PVA_TIMEZONE, resolvePvaScope } from './aula.js';
 
 // Las herramientas de LECTURA del servidor MCP.
@@ -71,20 +74,37 @@ function creditsOf(course) {
 
 // ── 1. get_overview ────────────────────────────────────────────────────────
 
-function overview({ now }) {
+// hasSchedule says in which terms the student has courses, so it is schedule.
+function visibleCycle(scope, now) {
+  const resolved = resolveCycle(now);
+  if (scope.may('schedule')) return resolved;
+  const visible = (term) => {
+    if (!term) return null;
+    const { hasSchedule: _left, ...rest } = term;
+    return rest;
+  };
+  return { terms: resolved.terms.map(visible), current: visible(resolved.current), next: visible(resolved.next) };
+}
+
+function overview({ now, scope }) {
   const profile = read.readProfile();
   const account = read.accountState();
-  const cycle = resolveCycle(now);
+  const cycle = visibleCycle(scope, now);
   const target = cycle.current ?? cycle.next;
-  const enrolledRows = target ? read.readEnrollments(read.LOCAL_USER_ID, target.term) : [];
+  const maySchedule = scope.may('schedule');
+  const mayGrades = scope.may('tasks_grades');
+  const enrolledRows = maySchedule && target ? read.readEnrollments(read.LOCAL_USER_ID, target.term) : [];
   const enrolled = enrolledRows.filter((course) => course.status === 'enrolled');
-  const summary = summarizeGrades(
-    read.readGrades().map((row) => ({ grade: row.grade, units: row.credits, status: row.status }))
-  );
+  const enrolledCredits = enrolled.reduce((total, course) => total + creditsOf(course), 0);
+  const summary = mayGrades
+    ? summarizeGrades(read.readGrades().map((row) => ({ grade: row.grade, units: row.credits, status: row.status })))
+    : null;
   const tree = read.readRequirementTree();
   const holds = read.readHolds();
   const agent = agentState();
-  const sourceProblems = read.readSourceProblems({ now: now.getTime() });
+  const sourceProblems = read
+    .readSourceProblems({ now: now.getTime() })
+    .filter((problem) => mayReadSync(scope, problem.key));
 
   const data = {
     account: { hasAccount: account.hasAccount, lastLoginAt: account.lastLoginAt },
@@ -97,14 +117,18 @@ function overview({ now }) {
         }
       : null,
     cycle: { current: cycle.current, next: cycle.next },
-    enrolled: enrolled.map((course) => ({
-      code: course.code,
-      title: course.title,
-      units: course.units,
-      components: course.sections.map((section) => `${section.component ?? '?'} ${section.section ?? ''}`.trim()),
-    })),
-    enrolledCredits: enrolled.reduce((total, course) => total + creditsOf(course), 0),
-    gpa: { value: summary.gpa, unitsTowardGpa: summary.unitsTowardGpa, unitsPassed: summary.unitsPassed },
+    ...(maySchedule && {
+      enrolled: enrolled.map((course) => ({
+        code: course.code,
+        title: course.title,
+        units: course.units,
+        components: course.sections.map((section) => `${section.component ?? '?'} ${section.section ?? ''}`.trim()),
+      })),
+      enrolledCredits,
+    }),
+    ...(summary && {
+      gpa: { value: summary.gpa, unitsTowardGpa: summary.unitsTowardGpa, unitsPassed: summary.unitsPassed },
+    }),
     remainingCredits: tree?.units?.needed ?? null,
     holds: { total: holds.length, blocking: holds.filter((hold) => hold.severity === 'blocking').length },
     agent,
@@ -114,10 +138,13 @@ function overview({ now }) {
   const text = [
     profile?.career ? `Carrera ${profile.career} (pénsum ${profile.pensumNo ?? 'desconocido'}).` : 'Perfil sin sincronizar.',
     target
-      ? `Ciclo ${target.label ?? target.term}${cycle.current ? ' (el actual)' : ' (el próximo: hoy cae entre ciclos)'}: ${enrolled.length} materia(s), ${data.enrolledCredits} crédito(s).`
+      ? `Ciclo ${target.label ?? target.term}${cycle.current ? ' (el actual)' : ' (el próximo: hoy cae entre ciclos)'}${maySchedule ? `: ${enrolled.length} materia(s), ${enrolledCredits} crédito(s)` : ''}.`
       : 'No hay un ciclo resuelto contra hoy.',
-    summary.gpa === null ? 'Sin índice: no hay créditos calificados.' : `Índice ${summary.gpa.toFixed(3)} sobre ${summary.unitsTowardGpa} créditos.`,
-  ].join(' ');
+    summary &&
+      (summary.gpa === null ? 'Sin índice: no hay créditos calificados.' : `Índice ${summary.gpa.toFixed(3)} sobre ${summary.unitsTowardGpa} créditos.`),
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   return envelope({
     data,
@@ -193,8 +220,8 @@ function eventsForTerm(termId, termWindow = { startDate: null, endDate: null }) 
   return events;
 }
 
-function cycle({ term, now }) {
-  const resolved = resolveCycle(now);
+function cycle({ term, now, scope }) {
+  const resolved = visibleCycle(scope, now);
   const target = term
     ? resolved.terms.find((entry) => entry.term === term || entry.code === term || entry.label === term) ?? null
     : resolved.current ?? resolved.next;
@@ -346,7 +373,7 @@ function schedule({ term, from, to, now }) {
 
 // ── 4. get_academics ───────────────────────────────────────────────────────
 
-function academics({ includeCourses, now }) {
+function academics({ includeCourses, now, scope }) {
   const rows = read.readGrades();
   const graded = rows.map((row) => ({ grade: row.grade, units: row.credits, status: row.status }));
   const summary = summarizeGrades(graded);
@@ -376,13 +403,16 @@ function academics({ includeCourses, now }) {
     }))
   );
 
-  const remainingCredits = read.readRequirementTree()?.units?.needed ?? 0;
+  // The verdict of a goal and the projection count the credits the plan still
+  // needs, which are curriculum_enrollment.
+  const mayPlan = scope.may('curriculum_enrollment');
+  const remainingCredits = mayPlan ? read.readRequirementTree()?.units?.needed ?? 0 : 0;
   const goals = read.readGoals().map((goal) => ({
     id: goal.id,
     kind: goal.kind,
     target: goal.target,
     deadlineTerm: goal.deadlineTerm,
-    feasibility: goal.kind === 'gpa' ? feasibilityForGoal(summary, remainingCredits, goal.target) : null,
+    ...(mayPlan && { feasibility: goal.kind === 'gpa' ? feasibilityForGoal(summary, remainingCredits, goal.target) : null }),
   }));
 
   const data = {
@@ -390,7 +420,9 @@ function academics({ includeCourses, now }) {
     termSummaries,
     insights,
     goals,
-    projection: summary.unitsTowardGpa > 0 || remainingCredits > 0 ? projectFinalGpa(summary, remainingCredits) : null,
+    ...(mayPlan && {
+      projection: summary.unitsTowardGpa > 0 || remainingCredits > 0 ? projectFinalGpa(summary, remainingCredits) : null,
+    }),
     courses: includeCourses ? rows : undefined,
   };
 
@@ -402,7 +434,7 @@ function academics({ includeCourses, now }) {
         : `Índice ${summary.gpa.toFixed(3)} sobre ${summary.unitsTowardGpa} créditos, ${termSummaries.length} ciclo(s) con notas.`,
     freshness: read.freshnessFor(['grades', 'advisement'], { now: now.getTime() }),
     warnings: read.termIntegrityWarnings(),
-    unknown: remainingCredits === 0 ? [{ kind: 'creditos_faltantes', reason: 'El avance del pénsum no está sincronizado.' }] : [],
+    unknown: mayPlan && remainingCredits === 0 ? [{ kind: 'creditos_faltantes', reason: 'El avance del pénsum no está sincronizado.' }] : [],
     now,
   });
 }
@@ -415,7 +447,19 @@ function flattenGroups(node, out = []) {
   return out;
 }
 
-function degreeProgress({ status, term, now }) {
+// The catalog of a term that was never swept only holds the sections that came
+// in with the student's schedule, cart or watcher, so listing it would name the
+// enrolled courses. Without `schedule` those sections stay out.
+function catalogSections(scope, term, codes = null) {
+  const sections = read.readSections(term, codes);
+  if (read.lastSync('catalog', { term }) || scope.may('schedule')) return sections;
+  const enrolled = new Set(
+    read.readEnrollments(read.LOCAL_USER_ID, term).flatMap((course) => course.sections.map((section) => section.classNbr))
+  );
+  return sections.filter((section) => !enrolled.has(section.classNbr));
+}
+
+function degreeProgress({ status, term, now, scope }) {
   const tree = read.readRequirementTree();
   if (!tree) {
     return envelope({
@@ -430,7 +474,7 @@ function degreeProgress({ status, term, now }) {
 
   const resolved = resolveCycle(now);
   const planningTerm = term ?? resolved.current?.term ?? resolved.next?.term ?? null;
-  const offered = new Set(planningTerm ? read.readSections(planningTerm).map((section) => section.code) : []);
+  const offered = new Set(planningTerm ? catalogSections(scope, planningTerm).map((section) => section.code) : []);
 
   const groups = flattenGroups(tree)
     .filter((group) => group.kind === 'periodo' || group.kind === 'electiva' || group.kind === 'obligatorios')
@@ -505,7 +549,7 @@ function groupSections(sections) {
 // está apagado salvo que CATALOG_CRON_AT lo prenda, y entonces rota un subject
 // por noche. Sin barrido, las secciones que hay de ese ciclo son solo las que
 // trajeron tu horario, tu carrito o un vigilante.
-function catalogCoverage(term) {
+function catalogCoverage(scope, term) {
   const lastForTerm = read.lastSync('catalog', { term });
   if (lastForTerm) {
     return {
@@ -513,7 +557,7 @@ function catalogCoverage(term) {
       note: `El catálogo de ${term} se barrió por última vez el ${lastForTerm} (UTC).`,
     };
   }
-  const sections = read.readSections(term).length;
+  const sections = catalogSections(scope, term).length;
   return {
     warnings: [
       {
@@ -525,7 +569,7 @@ function catalogCoverage(term) {
   };
 }
 
-function findCourses({ term, codes, query, onlyPending, fitsSchedule, maxResults, now }) {
+function findCourses({ term, codes, query, onlyPending, fitsSchedule, maxResults, now, scope }) {
   const resolved = resolveCycle(now);
   const planningTerm = term ?? resolved.next?.term ?? resolved.current?.term ?? null;
   if (!planningTerm) {
@@ -540,12 +584,16 @@ function findCourses({ term, codes, query, onlyPending, fitsSchedule, maxResults
   }
 
   const pending = new Set(read.readPensum().filter((row) => row.status === 'pending').map((row) => row.code));
-  const enrolledMeetings = read
-    .readEnrollments(read.LOCAL_USER_ID, planningTerm)
-    .filter((course) => course.status === 'enrolled')
-    .flatMap((course) => course.sections.map((section) => ({ code: course.code, meetings: section.meetings })));
+  // Null when the clash cannot be checked: without `schedule` no section says
+  // conflictsWith, and fitsSchedule filters nothing.
+  const enrolledMeetings = scope.may('schedule')
+    ? read
+        .readEnrollments(read.LOCAL_USER_ID, planningTerm)
+        .filter((course) => course.status === 'enrolled')
+        .flatMap((course) => course.sections.map((section) => ({ code: course.code, meetings: section.meetings })))
+    : null;
 
-  let courses = groupSections(read.readSections(planningTerm, codes ?? null));
+  let courses = groupSections(catalogSections(scope, planningTerm, codes ?? null));
   if (query) {
     const needle = query.toLowerCase();
     courses = courses.filter(
@@ -572,20 +620,22 @@ function findCourses({ term, codes, query, onlyPending, fitsSchedule, maxResults
       campus: section.campus,
       campusSource: section.campusSource,
       campusKnown: section.campusKnown,
-      conflictsWith: enrolledMeetings
-        .filter((enrolled) => meetingSetsOverlap(enrolled.meetings, section.meetings))
-        .map((enrolled) => enrolled.code),
+      ...(enrolledMeetings && {
+        conflictsWith: enrolledMeetings
+          .filter((enrolled) => meetingSetsOverlap(enrolled.meetings, section.meetings))
+          .map((enrolled) => enrolled.code),
+      }),
     })),
   }));
 
-  const filtered = fitsSchedule
+  const filtered = fitsSchedule && enrolledMeetings
     ? shaped
         .map((course) => ({ ...course, sections: course.sections.filter((section) => section.conflictsWith.length === 0) }))
         .filter((course) => course.sections.length > 0)
     : shaped;
 
   const limited = filtered.slice(0, maxResults);
-  const coverage = catalogCoverage(planningTerm);
+  const coverage = catalogCoverage(scope, planningTerm);
 
   return envelope({
     data: {
@@ -597,7 +647,7 @@ function findCourses({ term, codes, query, onlyPending, fitsSchedule, maxResults
         'El campus de una sección solo se conoce si el portal lo escribió; donde campusKnown es false, mikampus no lo sabe.',
       catalogNote: coverage.note,
     },
-    summary: `${filtered.length} materia(s) en ${planningTerm}${term ? '' : ' (por defecto el próximo ciclo; pasá term para otro)'}${filtered.length > limited.length ? `, se devuelven ${limited.length}` : ''}.`,
+    summary: `${filtered.length} materia(s) en ${planningTerm}${term ? '' : ' (por defecto el próximo ciclo; pasá term para otro)'}${filtered.length > limited.length ? `, se devuelven ${limited.length}` : ''}.${fitsSchedule && !enrolledMeetings ? ' Sin permiso para leer el horario, no se filtró por choques.' : ''}`,
     freshness: read.freshnessFor(['catalog', 'mySchedule'], { now: now.getTime() }),
     warnings: coverage.warnings,
     unknown: [{ kind: 'prerrequisitos', reason: 'El portal no expone prerrequisitos por materia: mikampus no los conoce.' }],
@@ -607,7 +657,7 @@ function findCourses({ term, codes, query, onlyPending, fitsSchedule, maxResults
 
 // ── 7. suggest_load ────────────────────────────────────────────────────────
 
-function suggestLoad({ term, maxCredits, now }) {
+function suggestLoad({ term, maxCredits, now, scope }) {
   const resolved = resolveCycle(now);
   const planningTerm = term ?? resolved.next?.term ?? resolved.current?.term ?? null;
   if (!planningTerm) {
@@ -621,7 +671,7 @@ function suggestLoad({ term, maxCredits, now }) {
     });
   }
 
-  const catalog = groupSections(read.readSections(planningTerm)).map((course) => ({
+  const catalog = groupSections(catalogSections(scope, planningTerm)).map((course) => ({
     id: course.courseId,
     code: course.code,
     subject: course.subject,
@@ -644,18 +694,19 @@ function suggestLoad({ term, maxCredits, now }) {
     })),
   }));
 
+  const mayGrades = scope.may('tasks_grades');
   const result = recommendCourses({
     requirements: read.readRequirementTree(),
-    history: read.readGrades().map((row) => ({ courseCode: row.courseCode, status: row.status })),
+    history: mayGrades ? read.readGrades().map((row) => ({ courseCode: row.courseCode, status: row.status })) : [],
     catalog,
     maxCredits,
   });
 
   return envelope({
     data: { term: planningTerm, ...result },
-    summary: `Propuesta para ${planningTerm}: ${result.recommendations.length} materia(s), ${result.totalCredits} crédito(s) de un máximo de ${maxCredits}.`,
+    summary: `Propuesta para ${planningTerm}: ${result.recommendations.length} materia(s), ${result.totalCredits} crédito(s) de un máximo de ${maxCredits}.${mayGrades ? '' : ' Sin permiso para leer las notas, puede proponer una materia que ya se cursó.'}`,
     freshness: read.freshnessFor(['catalog', 'advisement', 'grades'], { now: now.getTime() }),
-    warnings: catalogCoverage(planningTerm).warnings,
+    warnings: catalogCoverage(scope, planningTerm).warnings,
     unknown: [{ kind: 'prerrequisitos', reason: 'La propuesta no verifica prerrequisitos: el portal no los expone.' }],
     now,
   });
@@ -663,11 +714,43 @@ function suggestLoad({ term, maxCredits, now }) {
 
 // ── 8, 9, 10 ───────────────────────────────────────────────────────────────
 
-function blockers({ now }) {
-  const list = getBlockers({ now });
+// The area of each kind of blocker. Null needs none: it says nothing about the
+// student. A kind missing here is left out.
+const BLOCKER_AREAS = {
+  hold: 'curriculum_enrollment',
+  enrollment_window_closing: 'curriculum_enrollment',
+  enrollment_window_closed: 'curriculum_enrollment',
+  cart_has_closed_sections: 'curriculum_enrollment',
+  monitoring_gap: 'curriculum_enrollment',
+  nothing_enrolled: 'schedule',
+  agent_down: null,
+  data_integrity: null,
+};
+
+const HOLD_WITHOUT_TEXT = {
+  title: 'Tienes un hold en MiCampus',
+  detail: 'Este agente no tiene permiso para leer su texto, porque puede hablar de dinero. Está en MiCampus y en mikampus.',
+};
+
+function visibleBlocker(scope, blocker) {
+  // The kind of these two is the source they talk about, first word of the title.
+  if (blocker.kind === 'stale_data' || blocker.kind === 'never_synced') {
+    return mayReadSync(scope, blocker.title.split(' ')[0]) ? blocker : null;
+  }
+  const area = own(BLOCKER_AREAS, blocker.kind);
+  if (area === undefined || (area && !scope.may(area))) return null;
+  return blocker.kind === 'hold' && !scope.may('payments') ? { ...blocker, ...HOLD_WITHOUT_TEXT } : blocker;
+}
+
+function blockers({ now, scope }) {
+  const found = getBlockers({ now });
+  const list = found.map((blocker) => visibleBlocker(scope, blocker)).filter(Boolean);
+  const nothing = found.length
+    ? 'De lo que este agente puede leer, nada te está frenando. Hay algo más que no tiene permiso para leer.'
+    : 'Nada te está frenando según los datos locales.';
   return envelope({
     data: { blockers: list },
-    summary: list.length === 0 ? 'Nada te está frenando según los datos locales.' : `${list.length} cosa(s) te están frenando. La más urgente: ${list[0].title}.`,
+    summary: list.length === 0 ? nothing : `${list.length} cosa(s) te están frenando. La más urgente: ${list[0].title}.`,
     freshness: read.freshnessFor(ALL_DATASETS, { now: now.getTime() }),
     warnings: [],
     unknown: [],
@@ -675,8 +758,35 @@ function blockers({ now }) {
   });
 }
 
-function upcoming({ horizonDays, now }) {
-  const data = getUpcoming({ horizonDays, now });
+const UPCOMING_AREAS = {
+  class: 'schedule',
+  term_start: 'schedule',
+  term_end: 'schedule',
+  enrollment_window_open: 'curriculum_enrollment',
+  enrollment_window_close: 'curriculum_enrollment',
+  scheduled_enroll: 'curriculum_enrollment',
+  watcher_appointment: 'curriculum_enrollment',
+  assign_due: 'tasks_grades',
+  forum_due: 'tasks_grades',
+};
+
+// src/mcp/kino.js builds the whole list for Kino; an agent gets its part. The
+// revision covers only the items that go out, with the same formula: the one of
+// the whole list would tell that something the agent may not read has changed.
+function visibleUpcoming(scope, data) {
+  const granted = new Set([...new Set(Object.values(UPCOMING_AREAS))].filter((area) => scope.may(area)));
+  const items = data.items.filter((item) => granted.has(own(UPCOMING_AREAS, item.kind)));
+  if (items.length === data.items.length) return data;
+  const revision = crypto
+    .createHash('sha256')
+    .update(items.map((item) => `${item.id}|${item.startsAt}|${item.endsAt ?? ''}`).join('\n'))
+    .digest('hex')
+    .slice(0, 12);
+  return { ...data, revision, items };
+}
+
+function upcoming({ horizonDays, now, scope }) {
+  const data = visibleUpcoming(scope, getUpcoming({ horizonDays, now }));
   return envelope({
     data,
     summary: `${data.items.length} evento(s) en los próximos ${horizonDays} días (revisión ${data.revision}).`,
@@ -705,9 +815,31 @@ function calendarStagesNote(now) {
   }));
 }
 
-function activity({ limit, now }) {
-  const actions = read.readActionLog(read.LOCAL_USER_ID, limit);
-  const syncs = read.readSyncLog(read.LOCAL_USER_ID, limit);
+// The newest `limit` rows the connection may read. The window grows until it has
+// them, because one kind can fill the newest rows by itself.
+function visibleRows(readNewest, limit, isVisible) {
+  for (let window = limit; ; window *= 4) {
+    const rows = readNewest(window);
+    const visible = rows.filter(isVisible);
+    if (visible.length >= limit || rows.length < window) return { visible: visible.slice(0, limit), any: rows.length > 0 };
+  }
+}
+
+function activity({ limit, now, scope }) {
+  // A row whose kind has no area is left out: nobody can say what it talks about.
+  const { visible: actions, any: anyAction } = visibleRows(
+    (window) => read.readActionLog(read.LOCAL_USER_ID, window),
+    limit,
+    (row) => {
+      const area = areaOfLoggedAction(row.action);
+      return area !== null && scope.may(area);
+    }
+  );
+  const { visible: syncs } = visibleRows(
+    (window) => read.readSyncLog(read.LOCAL_USER_ID, window),
+    limit,
+    (row) => mayReadSync(scope, row.kind)
+  );
   const merged = [
     ...actions.map((row) => ({
       at: row.createdAt,
@@ -735,7 +867,7 @@ function activity({ limit, now }) {
     summary: `${merged.length} evento(s) recientes de mikampus.`,
     freshness: [],
     warnings: [],
-    unknown: actions.length === 0 ? [{ kind: 'acciones', reason: 'mikampus nunca ejecutó una acción sobre tu matrícula.' }] : [],
+    unknown: !anyAction ? [{ kind: 'acciones', reason: 'mikampus nunca ejecutó una acción sobre tu matrícula.' }] : [],
     now,
   });
 }
@@ -956,7 +1088,7 @@ function resolvePvaCourse(ref) {
   return course;
 }
 
-function pvaCourses({ term, now }) {
+function pvaCourses({ term, now, scope: permissions }) {
   const scope = resolvePvaScope(term, now);
   const index = courseIndex();
   const all = [...index.values()];
@@ -972,7 +1104,7 @@ function pvaCourses({ term, now }) {
   }
   const courses = selected.map((course) => ({
     ...course,
-    teachers: teachersFor(course),
+    teachers: teachersFor(course, permissions),
     contact: { email: null, emailKnown: false },
   }));
   const warnings = [];
@@ -1032,9 +1164,9 @@ function pvaCourses({ term, now }) {
 // completa: MiCampus publica el profesor de la sección (si el catálogo la
 // tiene), y el foro de anuncios dice quién escribió en él, que en la práctica
 // es el profesor del aula.
-function teachersFor(course) {
+function teachersFor(course, permissions) {
   const names = new Map();
-  if (course.micampus && course.term) {
+  if (course.micampus && course.term && permissions.may('schedule')) {
     const enrolled = read
       .readEnrollments(read.LOCAL_USER_ID, course.term)
       .find((entry) => entry.code === course.micampus.code);
@@ -1632,9 +1764,10 @@ const overviewEnvelopeSchema = looseEnvelope(
       account: looseObject,
       profile: looseObject.nullable(),
       cycle: z.object({ current: looseObject.nullable(), next: looseObject.nullable() }).passthrough(),
-      enrolled: looseList,
-      enrolledCredits: z.number(),
-      gpa: z.object({ value: z.number().nullable() }).passthrough(),
+      // Absent when the connection may not read them (src/mcp/scope.js).
+      enrolled: looseList.optional(),
+      enrolledCredits: z.number().optional(),
+      gpa: z.object({ value: z.number().nullable() }).passthrough().optional(),
       remainingCredits: z.number().nullable(),
       holds: z.object({ total: z.number(), blocking: z.number() }).passthrough(),
       agent: looseObject,
@@ -1675,7 +1808,7 @@ const academicsEnvelopeSchema = looseEnvelope(
       termSummaries: looseList,
       insights: z.unknown(),
       goals: looseList,
-      projection: looseObject.nullable(),
+      projection: looseObject.nullable().optional(),
       courses: looseList.optional(),
     })
     .passthrough()
@@ -1712,7 +1845,7 @@ export const READ_TOOLS = [
       inputSchema: { term: z.string().optional().describe(TERM_NOW) },
       outputSchema: cycleEnvelopeSchema,
     },
-    run: ({ term, now }) => cycle({ term: term ?? null, now }),
+    run: ({ term, now, scope }) => cycle({ term: term ?? null, now, scope }),
   },
   {
     name: 'get_schedule',
@@ -1738,7 +1871,7 @@ export const READ_TOOLS = [
       inputSchema: { includeCourses: z.boolean().optional().describe('Incluir el histórico materia por materia (respuesta grande)') },
       outputSchema: academicsEnvelopeSchema,
     },
-    run: ({ includeCourses, now }) => academics({ includeCourses: Boolean(includeCourses), now }),
+    run: ({ includeCourses, now, scope }) => academics({ includeCourses: Boolean(includeCourses), now, scope }),
   },
   {
     name: 'get_degree_progress',
@@ -1755,7 +1888,7 @@ export const READ_TOOLS = [
       },
       outputSchema: degreeProgressEnvelopeSchema,
     },
-    run: ({ status, term, now }) => degreeProgress({ status: status ?? 'pending', term: term ?? null, now }),
+    run: ({ status, term, now, scope }) => degreeProgress({ status: status ?? 'pending', term: term ?? null, now, scope }),
   },
   {
     name: 'find_courses',
@@ -1773,7 +1906,7 @@ export const READ_TOOLS = [
       },
       outputSchema: findCoursesEnvelopeSchema,
     },
-    run: ({ term, codes, query, onlyPending, fitsSchedule, maxResults, now }) =>
+    run: ({ term, codes, query, onlyPending, fitsSchedule, maxResults, now, scope }) =>
       findCourses({
         term: term ?? null,
         codes: codes ?? null,
@@ -1782,6 +1915,7 @@ export const READ_TOOLS = [
         fitsSchedule: Boolean(fitsSchedule),
         maxResults: maxResults ?? 25,
         now,
+        scope,
       }),
   },
   {
@@ -1796,7 +1930,7 @@ export const READ_TOOLS = [
       },
       outputSchema: suggestLoadEnvelopeSchema,
     },
-    run: ({ term, maxCredits, now }) => suggestLoad({ term: term ?? null, maxCredits: maxCredits ?? 21, now }),
+    run: ({ term, maxCredits, now, scope }) => suggestLoad({ term: term ?? null, maxCredits: maxCredits ?? 21, now, scope }),
   },
   {
     name: 'get_blockers',
@@ -1818,7 +1952,7 @@ export const READ_TOOLS = [
       inputSchema: { horizonDays: z.number().int().min(1).max(120).optional().describe('Días hacia adelante; por defecto 14') },
       outputSchema: upcomingEnvelopeSchema,
     },
-    run: ({ horizonDays, now }) => upcoming({ horizonDays: horizonDays ?? 14, now }),
+    run: ({ horizonDays, now, scope }) => upcoming({ horizonDays: horizonDays ?? 14, now, scope }),
   },
   {
     name: 'get_pva_courses',
@@ -1831,7 +1965,7 @@ export const READ_TOOLS = [
       },
       outputSchema: pvaCoursesEnvelopeSchema,
     },
-    run: ({ term, now }) => pvaCourses({ term: term ?? null, now }),
+    run: ({ term, now, scope }) => pvaCourses({ term: term ?? null, now, scope }),
   },
   {
     name: 'get_pending',
@@ -1990,9 +2124,9 @@ export const READ_TOOLS = [
       inputSchema: { limit: z.number().int().min(1).max(100).optional().describe('Cuántos eventos; por defecto 20') },
       outputSchema: activityEnvelopeSchema,
     },
-    run: ({ limit, now }) => activity({ limit: limit ?? 20, now }),
+    run: ({ limit, now, scope }) => activity({ limit: limit ?? 20, now, scope }),
   },
-];
+].map((tool) => ({ ...tool, run: withinScope(tool.run) }));
 
 // El glosario, como recurso y no como herramienta: se carga una vez por
 // conversación y evita que el agente vuelva a adivinar vocabulario en cada

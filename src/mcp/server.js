@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { assertSchemaReadable } from './db.js';
-import { checkToolCall } from './permissions.js';
+import { checkToolCall, scopeFor } from './permissions.js';
 import { sanitize } from './redact.js';
 import { ABOUT_RESOURCE, READ_TOOLS } from './tools.js';
 
@@ -40,9 +40,12 @@ const CONNECTION_OF = new WeakMap();
 // tool stays listed; its call returns the refusal as a tool error.
 function gated(server, name, handler, lookups) {
   return async (args) => {
-    const verdict = checkToolCall({ connection: CONNECTION_OF.get(server), name, args: args ?? {}, lookups });
+    const connection = CONNECTION_OF.get(server);
+    const verdict = checkToolCall({ connection, name, args: args ?? {}, lookups });
     if (!verdict.allowed) return errorResult(new Error(verdict.message));
-    return handler(args);
+    // One tool answers from several areas: the scope leaves out the pieces of
+    // the ones this connection may not read (src/mcp/scope.js).
+    return handler(args, { connection, scope: scopeFor(connection) });
   };
 }
 
@@ -87,9 +90,9 @@ export function createMcpServer({ connection, allowActions = false, allowWrites 
     server.registerTool(
       tool.name,
       { ...tool.config, annotations: readAnnotations(tool) },
-      gated(server, tool.name, (args) => {
+      gated(server, tool.name, (args, { scope }) => {
         try {
-          return toolResult(tool.run({ ...(args ?? {}), now: now() }));
+          return toolResult(tool.run({ ...(args ?? {}), now: now(), scope }));
         } catch (error) {
           return errorResult(error);
         }
@@ -123,9 +126,9 @@ export async function registerWrites(server) {
       // Las anotaciones las declara cada herramienta en write.js, junto a su
       // descripción: si se deshace, si repetirla cambia algo y si toca el portal.
       tool.config,
-      gated(server, tool.name, async (args) => {
+      gated(server, tool.name, async (args, call) => {
         try {
-          const { summary, payload, confirmToken } = await tool.run(args ?? {});
+          const { summary, payload, confirmToken } = await tool.run(args ?? {}, call);
           const result = toolResult({ summary, payload });
           // sanitize() borra toda clave que diga "token", y con razón. El
           // confirmToken es la única excepción: es de un solo uso, vence en
@@ -160,9 +163,9 @@ export async function registerActions(server) {
       gated(
         server,
         tool.name,
-        async (args) => {
+        async (args, call) => {
           try {
-            return toolResult(await tool.run(args ?? {}));
+            return toolResult(await tool.run(args ?? {}, call));
           } catch (error) {
             return errorResult(error);
           }
