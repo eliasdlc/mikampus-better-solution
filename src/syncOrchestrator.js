@@ -7,6 +7,8 @@ import { syncSchedule, latestScheduledTerm } from './peoplesoft/mySchedule.js';
 import { fetchGrades, saveGrades, diffPublishedGrades, readGrades } from './peoplesoft/grades.js';
 import { fetchAdvisement, saveRequirementTree, earliestGradeTerm } from './peoplesoft/advisement.js';
 import { fetchHolds, saveHolds } from './peoplesoft/holds.js';
+import { fetchAccount, saveAccount } from './peoplesoft/account.js';
+import { fetchEvaluations, saveEvaluations } from './peoplesoft/evaluations.js';
 import { syncEnrollmentWindows } from './peoplesoft/enrollmentWindows.js';
 import { syncAcademicCalendar } from './academicCalendar.js';
 import { hasPvaCredential } from './moodle/session.js';
@@ -404,6 +406,75 @@ export const SOURCES = [
     },
   },
 ];
+
+// ── Sources built but not yet seen live ─────────────────────────────────────
+// Their readers were written and tested only against invented fragments of
+// MiCampus: nobody has seen them run on the real page. Each one turns on after
+// the owner's first live reading confirms its ids, and only then: delete its
+// key here and add its descriptor to SOURCE_DESCRIPTORS in
+// src/shared/sourceHealth.ts (scripts/test-source-health.mjs asks for it).
+// While a key is here the orchestrator never schedules it, and the panel API
+// answers `no_data` with this reason instead of an error.
+export const UNVERIFIED_SOURCES = Object.freeze({
+  account: 'La lectura de tu cuenta en MiCampus se enciende después de la primera lectura en vivo del dueño.',
+  evaluations: 'La lectura de la evaluación profesoral se enciende después de la primera lectura en vivo del dueño.',
+});
+
+const GATED_SOURCES = [
+  {
+    key: 'account',
+    label: 'Cuenta',
+    dependsOn: [],
+    ttlMs: 12 * HOUR,
+    needsPortal: true,
+    invalidates: ['account', 'dashboard'],
+    async run({ userId }) {
+      const account = await withPage(userId, (page) => fetchAccount(page, { userId }));
+      saveAccount(userId, account);
+      // Counts only: no amount reaches the sync detail.
+      return { detail: `${account.charges.length} cargo(s) pendiente(s), ${account.payments.length} pago(s)` };
+    },
+  },
+  {
+    key: 'evaluations',
+    label: 'Evaluación profesoral',
+    dependsOn: [],
+    ttlMs: 12 * HOUR,
+    needsPortal: true,
+    invalidates: ['evaluations', 'dashboard'],
+    async run({ userId }) {
+      const parsed = await withPage(userId, (page) => fetchEvaluations(page, { userId }));
+      saveEvaluations(userId, parsed.evaluations);
+      const pending = parsed.evaluations.filter((evaluation) => evaluation.state === 'pending').length;
+      return { detail: `${pending} evaluación(es) pendiente(s)` };
+    },
+  },
+];
+
+// Tests and the invented-data captures lift the gate in-process; the app never
+// does. Same pattern as setSourceRunner.
+const verifiedOverrides = new Set();
+
+/** Whether a source is still waiting for its first live reading. */
+export function isUnverifiedSource(key) {
+  return Object.hasOwn(UNVERIFIED_SOURCES, key) && !verifiedOverrides.has(key);
+}
+
+export function liftUnverifiedSources(keys = Object.keys(UNVERIFIED_SOURCES)) {
+  const added = keys.filter((key) => !verifiedOverrides.has(key));
+  for (const key of added) verifiedOverrides.add(key);
+  return () => {
+    for (const key of added) verifiedOverrides.delete(key);
+  };
+}
+
+// Once a key leaves UNVERIFIED_SOURCES its source joins the registry.
+SOURCES.push(...GATED_SOURCES.filter((source) => !Object.hasOwn(UNVERIFIED_SOURCES, source.key)));
+
+/** A source that exists but is not in the registry yet: runnable only by a test. */
+export function gatedSource(key) {
+  return GATED_SOURCES.find((source) => source.key === key) ?? null;
+}
 
 const BY_KEY = new Map(SOURCES.map((source) => [source.key, source]));
 
