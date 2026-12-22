@@ -28,7 +28,22 @@ where it lives, and what must stay true. The student-facing summary is in
   asks for the code on the phone.
 - A refused tool stays listed. Its call returns a tool error in Spanish that
   names the area and says the student grants it in Ajustes, Agentes de IA, or
-  with `mikampus permisos`.
+  with `mikampus permisos`. When the grants cannot be read because this
+  database is not updated yet, it says to open mikampus once instead.
+- Tools answer with pieces of several areas. Each piece follows the grant of
+  its own area (`src/mcp/scope.js`): what is not granted is left out, and one
+  `sin_permiso` note in `unknown` says so.
+- The write lane inside the agent (`src/writeLane.js`) judges the call again,
+  with the same rule. The MCP names its connection in the
+  `x-mikampus-connection` header; a call without a known one is refused. A
+  refusal at `/execute` voids its `confirmToken`.
+
+Two limits, known and accepted:
+
+- Whoever holds the agent token can say it is `laptop`. It gets what the
+  student granted to `laptop` and nothing else.
+- The 7 days use the clock of the machine. Moving it back after a grant
+  stretches them.
 
 ## Where it lives
 
@@ -38,10 +53,12 @@ where it lives, and what must stay true. The student-facing summary is in
 | The table `agent_grant` and its seed (migration 22) | `src/migrations.js`, `createAgentGrantTable` |
 | The gate, the one place every call is checked | `src/mcp/permissions.js`, `checkToolCall` |
 | Where the gate wraps every handler of the three lanes | `src/mcp/server.js`, `gated` |
+| Which pieces of an answer go out | `src/mcp/scope.js`, `withinScope` |
+| The same check inside the write lane | `src/writeLane.js`, `assertGranted` |
 | Listing, granting and revoking (the student's side) | `src/permissions.js` |
 | Web API behind the session and CSRF guard | `src/permissionsApi.js`, mounted at `/api/agentes/permisos` |
 | CLI | `mikampus permisos` in `src/cli.js` |
-| Tests | `scripts/test-permissions.mjs`, `scripts/test-mcp-write.mjs` |
+| Tests | `scripts/test-permissions.mjs`, `scripts/test-permissions-pieces.mjs`, `scripts/test-permissions-lanes.mjs`, `scripts/test-agent-log.mjs`, `scripts/test-mcp-isolation.mjs`, `scripts/test-mcp-write.mjs` |
 
 ### Web API
 
@@ -66,6 +83,7 @@ per connection with `granted`, `grantedAt`, `expiresAt` and `state`
 mikampus permisos                      # list
 mikampus permisos dar <conexión> <área>
 mikampus permisos quitar <conexión> <área>
+mikampus permisos registro [conexión] [--rechazos]
 ```
 
 `list`, `grant` and `revoke` work as English aliases.
@@ -92,8 +110,10 @@ datos" remove every grant.
   reads or lists the grants, and the MCP process only reads the table through
   its read-only connection.
 - No MCP tool and no agent token reaches `/api/agentes/permisos`. The action
-  lane, which opens its own short web session, refuses that route by name
-  (`assertAgentRoute` in `src/mcp/actions.js`).
+  lane, which opens its own short web session, only sends the routes it uses
+  (the allowlist of `assertAgentRoute` in `src/mcp/actions.js`).
+- A name that comes from an agent (a tool, a source, a ticket kind) is looked
+  up with `own()`: `__proto__` or `constructor` is an unknown name.
 - No agent enrolls by itself. `micampus_schedule_enroll` is gone from the MCP,
   `micampus_watch` only notifies, and `src/writeLane.js` refuses the scheduled
   enrollment and the `autoEnroll` and `appointmentAt` inputs with 403, also
@@ -107,6 +127,49 @@ with no tool today: `mail_teams`, `payments`, `mail_drafts`, `panel_cards`.
 
 ## The record of what each agent did
 
-`onDecision` in `src/mcp/permissions.js` receives every verdict of the gate,
-allowed or refused, with the connection, the tool, the areas and the time. The
-record of the Ajustes screen ("Lo que hizo") hangs from there.
+The table `agent_log` (migration 25, `createAgentLogTable`) keeps one row per
+MCP tool call, and it is what "Lo que hizo" in Ajustes reads. It keeps names
+this app wrote: connection, tool, ticket kind, area, outcome, reason and time.
+Never an argument, a result, a course, an amount or a text of the platforms.
+The CHECKs of the table refuse free text, and a tool nobody registered is
+recorded as unknown, without its name.
+
+| Row (`what`) | Who writes it | When |
+| --- | --- | --- |
+| `call` | `checkToolCall` in `src/mcp/permissions.js` | Every call the gate judges, allowed or refused with its reason |
+| `call` | `recordUnreachedCalls` in `src/mcp/server.js` | A call the SDK answers before the gate: a tool this connection does not have (`missing_token`), arguments it does not take, an unknown tool |
+| `call` | `assertGranted` in `src/writeLane.js` | A refusal of the write lane |
+| `write` | `src/writeLane.js` and `confirm_action` | A write that went out, with how it ended: `done`, `failed` or `unknown` |
+| `granted`, `revoked` | `src/permissions.js` | The student changed a permission, in the app or in the CLI (`actor`) |
+| `expired` | `settleExpiredGrants` in `src/agentLog.js` | A writing grant passed its 7 days. Nothing runs at that instant: the row is written the next time someone reads the record or changes a permission, dated when it expired |
+
+A call with `phase` `prepare` was only a preview; one with `execute` and no
+`write` after it did not complete. `pva_alerts` and `micampus_watch` change
+settings of mikampus, so their `write` is that change.
+
+What must stay true:
+
+- **Without a row, no write.** If the row cannot be written, a tool of a
+  writing area does not run and says why; a reading tool runs. A grant that
+  cannot be recorded is not given; a revoke never waits for the record.
+- **The MCP can only add.** `src/mcp/recorder.js` has its own connection, and
+  its SQLite authorizer allows one thing: inserting into `agent_log`. It cannot
+  read, change or delete a row. On Node before 24.10 there is no authorizer and
+  the only guard is that the module runs nothing but its prepared insert.
+- **Only the student reads it.** `GET /api/agentes/registro` sits behind the
+  session guard and refuses the agent token; `agent_log` is not in the read
+  allowlist. Nobody can edit or clear it, except by erasing the personal data.
+- **90 days.** The trigger `agent_log_retention` deletes older rows on every
+  insert.
+
+```
+GET /api/agentes/registro?connection=laptop&refused=1&limit=50&before=<next>
+```
+
+It answers `connections`, `entries` (newest first) and `next`, the cursor of
+the following page or null. Each entry has `at`, `connection`, `what`, `area`,
+`refused`, `count`, `times`, `sentence` and `note`. The sentences come from
+`foldAgentLog` in `src/shared/permissions.ts`: reads of one area by one
+connection on the same day, less than 6 hours apart, are one entry with its
+count, and so is a refusal that repeats. The CLI prints the same with
+`mikampus permisos registro [laptop|connector] [--rechazos]`.

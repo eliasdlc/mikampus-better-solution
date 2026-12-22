@@ -6,7 +6,9 @@ import { z } from 'zod';
 import { dataPaths } from '../paths.js';
 import { requireScraperMutationSupport } from '../scraperSupport.js';
 import { actionPayloadSchema } from '../shared/mcp.ts';
+import { ACTION_KIND_AREAS, own } from '../shared/permissions.ts';
 import { agentState } from './kino.js';
+import { recordWrite } from './permissions.js';
 import * as tickets from './tickets.js';
 
 // El carril de ACCIÓN. Apagado por defecto: sin --allow-actions estas
@@ -81,16 +83,21 @@ async function withLocalSession(run) {
   }
 }
 
-// This lane opens a short web session of its own, so the permission routes are
-// shut here by name: an agent never grants itself anything.
+// This lane opens a short web session of its own, which could reach the whole
+// API of the app. Only the routes `execute` uses go out, so an agent never
+// touches its own grants, its record or anything else the student does.
+const AGENT_ROUTES = new Set([...Object.values(SYNC_ROUTES), '/api/search/add', '/api/enroll', '/api/my-schedule/drop', '/api/pva/foro/responder']);
+const SUBMISSION_ROUTE = /^\/api\/pva\/tarea\/\d+\/(guardar|entregar)(?![\s\S])/;
+
 export function assertAgentRoute(route) {
-  if (/^\/api\/agentes(\/|$)/.test(route)) throw new Error('Un agente no toca sus permisos: solo el estudiante los cambia.');
+  if (AGENT_ROUTES.has(route) || SUBMISSION_ROUTE.test(route)) return;
+  throw new Error('Un agente no llega a esa parte de mikampus: solo el estudiante la usa. No se ejecutó nada.');
 }
 
-async function callAgent(base, route, body, credentials) {
+export async function callAgent(base, route, body, credentials, fetchImpl = fetch) {
   assertAgentRoute(route);
   const host = new URL(base).host;
-  const response = await fetch(`${base}${route}`, {
+  const response = await fetchImpl(`${base}${route}`, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
@@ -114,14 +121,32 @@ async function callAgent(base, route, body, credentials) {
   return parsed ?? {};
 }
 
-async function execute(payload) {
+// Whether the platform took it, from what the agent answers. Null: nobody knows.
+function takenBy(kind, result) {
+  if (kind === 'add_to_cart') return true;
+  const said = kind.startsWith('pva_') ? result.sent : result.ok;
+  return typeof said === 'boolean' ? said : null;
+}
+
+// `onSent` hears how a write ended, once it left for the agent.
+async function execute(payload, onSent) {
   const base = await agentBaseUrl();
   return withLocalSession(async (credentials) => {
+    const send = async (route, body) => {
+      let taken = null;
+      try {
+        const result = await callAgent(base, route, body, credentials);
+        taken = takenBy(payload.kind, result);
+        return result;
+      } finally {
+        onSent(taken);
+      }
+    };
     switch (payload.kind) {
       case 'sync': {
         const done = [];
         for (const dataset of payload.datasets) {
-          const route = SYNC_ROUTES[dataset];
+          const route = own(SYNC_ROUTES, dataset);
           if (!route) throw new Error(`El agente no expone una sincronización para ${dataset}`);
           await callAgent(base, route, {}, credentials);
           done.push(dataset);
@@ -129,76 +154,54 @@ async function execute(payload) {
         return `Sincronizado: ${done.join(', ')}`;
       }
       case 'add_to_cart': {
-        const result = await callAgent(
-          base,
-          '/api/search/add',
-          {
-            term: payload.term,
-            career: payload.career,
-            courseNumber: payload.courseNumber,
-            classNbr: payload.classNbr,
-            relatedClassNbr: payload.relatedClassNbr ?? undefined,
-          },
-          credentials
-        );
+        const result = await send('/api/search/add', {
+          term: payload.term,
+          career: payload.career,
+          courseNumber: payload.courseNumber,
+          classNbr: payload.classNbr,
+          relatedClassNbr: payload.relatedClassNbr ?? undefined,
+        });
         return result.alreadyInCart ? 'ya estaba en el carrito' : 'agregada al carrito';
       }
       case 'enroll_from_cart': {
-        const result = await callAgent(base, '/api/enroll', { term: payload.term }, credentials);
+        const result = await send('/api/enroll', { term: payload.term });
         return JSON.stringify(result);
       }
       case 'drop_class': {
         // El contrato de la baja exige escribir el código exacto de la materia.
         // Se conserva tal cual: es la barrera que ya tenía la app.
-        const result = await callAgent(
-          base,
-          '/api/my-schedule/drop',
-          {
-            term: payload.term,
-            courseCode: payload.courseCode,
-            classNbr: payload.classNbr ?? undefined,
-            confirmCode: payload.courseCode,
-          },
-          credentials
-        );
+        const result = await send('/api/my-schedule/drop', {
+          term: payload.term,
+          courseCode: payload.courseCode,
+          classNbr: payload.classNbr ?? undefined,
+          confirmCode: payload.courseCode,
+        });
         return result.message ?? (result.ok ? 'baja confirmada' : 'la baja no fue confirmada por el portal');
       }
       // La PVA pasa por las mismas rutas del agente que usa la pantalla, con
       // sus barreras intactas: el nombre escrito, la ventana de entrega y el
       // libro de escrituras valen igual venga de donde venga.
       case 'pva_save_submission': {
-        const result = await callAgent(
-          base,
-          `/api/pva/tarea/${payload.assignmentId}/guardar`,
-          { body: payload.body, confirmName: payload.confirmName },
-          credentials
-        );
+        const result = await send(`/api/pva/tarea/${payload.assignmentId}/guardar`, { body: payload.body, confirmName: payload.confirmName });
         return result.sent ? 'entrega guardada en la PVA' : 'la PVA no aceptó la entrega';
       }
       case 'pva_submit_for_grading': {
-        const result = await callAgent(
-          base,
+        const result = await send(
           `/api/pva/tarea/${payload.assignmentId}/entregar`,
           // Fijo en false: si la tarea la exige, el agente local la rechaza y el
           // estudiante la acepta él mismo en la pantalla o en la PVA.
-          { confirmName: payload.confirmName, acceptStatement: false },
-          credentials
+          { confirmName: payload.confirmName, acceptStatement: false }
         );
         return result.sent ? 'entregada para calificar' : 'la PVA no aceptó la entrega';
       }
       case 'pva_forum_reply': {
-        const result = await callAgent(
-          base,
-          '/api/pva/foro/responder',
-          {
-            postId: payload.postId,
-            discussionId: payload.discussionId,
-            subject: payload.subject,
-            message: payload.message,
-            forumName: payload.forumName,
-          },
-          credentials
-        );
+        const result = await send('/api/pva/foro/responder', {
+          postId: payload.postId,
+          discussionId: payload.discussionId,
+          subject: payload.subject,
+          message: payload.message,
+          forumName: payload.forumName,
+        });
         return result.sent ? `publicado (post ${result.postId ?? 'sin id'})` : 'no se publicó';
       }
       default:
@@ -248,10 +251,11 @@ export const ACTION_TOOLS = [
         code: z.string().optional().describe('Los 6 dígitos que mikampus le mandó por push al estudiante'),
       },
     },
-    async run({ ticketId, code }) {
+    async run({ ticketId, code }, { connection } = {}) {
       const payload = tickets.authorize(ticketId, code ?? null);
+      const note = (ok) => recordWrite({ connection, tool: 'confirm_action', action: payload.kind, area: own(ACTION_KIND_AREAS, payload.kind), ok });
       try {
-        const result = await execute(payload);
+        const result = await execute(payload, note);
         const settled = tickets.settle(ticketId, { ok: true, result });
         return { summary: `Ejecutado: ${settled.summary} Respuesta del portal: ${result}`, payload: { ...settled, result } };
       } catch (error) {
@@ -296,10 +300,15 @@ export const ACTION_TOOLS = [
       inputSchema: {},
       outputSchema: z.object({ pending: z.array(z.object({}).passthrough()) }),
     },
-    async run() {
-      const pending = tickets.listPending();
+    async run(args, { scope } = {}) {
+      // A ticket's summary belongs to the area of its kind, like the ticket.
+      const pending = tickets.listPending().filter((ticket) => {
+        const area = own(ACTION_KIND_AREAS, ticket.kind);
+        return area !== undefined && (!scope || scope.may(area));
+      });
+      const left = scope?.note();
       return {
-        summary: pending.length === 0 ? 'No hay acciones pendientes.' : `${pending.length} acción(es) esperando confirmación.`,
+        summary: `${pending.length === 0 ? 'No hay acciones pendientes.' : `${pending.length} acción(es) esperando confirmación.`}${left ? ` ${left.reason}` : ''}`,
         payload: { pending },
       };
     },

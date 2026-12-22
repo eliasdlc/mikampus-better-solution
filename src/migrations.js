@@ -323,6 +323,13 @@ export const MIGRATIONS = [
     minCompatibleVersion: 1,
     up: createPanelFocusTable,
   },
+  {
+    version: 25,
+    name: 'registro-de-agentes',
+    // Tabla nueva y nada más: una app de esquema 24 no la conoce, y su MCP no anota.
+    minCompatibleVersion: 1,
+    up: createAgentLogTable,
+  },
 ];
 
 
@@ -1862,4 +1869,38 @@ export function createAgentGrantTable(db, { now = Date.now() } = {}) {
   for (const connection of CONNECTIONS) {
     for (const area of DEFAULT_GRANTED_AREAS) insert.run(connection, area, now);
   }
+}
+
+/**
+ * What each AI agent did, and what it wanted and could not do (src/agentLog.js
+ * reads it, src/mcp/recorder.js inserts). Times in ms.
+ *
+ * Only names this app wrote go in: the CHECKs refuse any free text, so an
+ * argument, a course or an answer of the platforms has no column to land in.
+ * The trigger forgets what is older than 90 days on every insert, by the clock
+ * of the machine and not by the time the row claims.
+ */
+export function createAgentLogTable(db) {
+  const name = (column) => `${column} TEXT CHECK (length(${column}) BETWEEN 1 AND 64 AND ${column} NOT GLOB '*[^a-z0-9_]*')`;
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS agent_log (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id    INTEGER NOT NULL,
+      at         INTEGER NOT NULL CHECK (typeof(at) = 'integer'),
+      what       TEXT    NOT NULL CHECK (what IN ('call','write','granted','revoked','expired')),
+      connection TEXT    CHECK (connection IN ('laptop','connector')),
+      ${name('tool')},
+      ${name('action')},
+      ${name('area')},
+      outcome    TEXT    NOT NULL CHECK (outcome IN ('allowed','refused','done','failed','unknown')),
+      ${name('reason')},
+      phase      TEXT    CHECK (phase IN ('prepare','execute')),
+      actor      TEXT    CHECK (actor IN ('app','cli'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_agent_log_at ON agent_log (at);
+    CREATE TRIGGER IF NOT EXISTS agent_log_retention AFTER INSERT ON agent_log
+    BEGIN
+      DELETE FROM agent_log WHERE at < (unixepoch('now') - 90 * 86400) * 1000;
+    END;
+  `);
 }
