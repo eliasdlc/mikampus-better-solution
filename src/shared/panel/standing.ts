@@ -104,8 +104,83 @@ export function courseStanding(items: readonly GradeItemInput[]): Standing {
 /** The verdict that asks the most of the student, for the Notas card. */
 const URGENCY: Record<Verdict, number> = { ya_no_alcanza: 0, pide_subir: 1, justo: 2, no_se_sabe: 3, a_tu_ritmo: 4 };
 
+// How far the average is above what is needed; unknown is the safest place to wait.
+function margin(standing: Standing): number {
+  if (standing.averagePct === null || standing.neededPct === null || !Number.isFinite(standing.neededPct)) return Infinity;
+  return standing.averagePct - standing.neededPct;
+}
+
+/**
+ * The courses most urgent first. Inside one verdict the thinner margin over
+ * what is needed comes first; a full tie keeps the order it came in.
+ */
+export function sortByUrgency<T extends { standing: Standing }>(courses: readonly T[]): T[] {
+  return [...courses].sort((a, b) => {
+    const byVerdict = URGENCY[a.standing.verdict] - URGENCY[b.standing.verdict];
+    if (byVerdict !== 0) return byVerdict;
+    const ma = margin(a.standing);
+    const mb = margin(b.standing);
+    return ma === mb ? 0 : ma < mb ? -1 : 1;
+  });
+}
+
 export function mostUrgent<T extends { standing: Standing }>(courses: readonly T[]): T | null {
-  return [...courses].sort((a, b) => URGENCY[a.standing.verdict] - URGENCY[b.standing.verdict])[0] ?? null;
+  return sortByUrgency(courses)[0] ?? null;
+}
+
+/** An item is "small" when it is worth under a tenth of the course. */
+const SMALL_SHARE = 0.1;
+
+export type PassExample =
+  | { kind: 'plain'; needed: number; remaining: number }
+  | {
+      kind: 'split';
+      /** The small items, at one round figure each. `label` is their shared name without the number. */
+      small: { label: string; count: number; each: number; max: number };
+      /** The big ones carry the rest. */
+      big: { names: string[]; needed: number; max: number };
+    };
+
+// "Taller 3" and "Taller 4" share "Taller"; mixed names have no common label.
+function sharedLabel(names: readonly string[]): string | null {
+  const stems = new Set(names.map((name) => name.replace(/[\s\d.:-]+$/u, '').trim()));
+  const [only] = [...stems];
+  return stems.size === 1 && only ? only : null;
+}
+
+/**
+ * One way to reach the pass mark, as the Panel's "Por ejemplo". It is an
+ * illustration, not a plan: small pending items at the round figure that
+ * covers their share, and the big ones carry the rest. Null when there is
+ * nothing to illustrate: already reached, out of reach or not known.
+ */
+export function exampleToPass(items: readonly GradeItemInput[]): PassExample | null {
+  const standing = courseStanding(items);
+  if (standing.needed === null || standing.neededPct === null) return null;
+  if (standing.verdict === 'ya_no_alcanza' || standing.verdict === 'no_se_sabe') return null;
+  if (standing.needed <= EPSILON || standing.remaining <= EPSILON || !Number.isFinite(standing.neededPct)) return null;
+
+  const pending = items.filter(
+    (item) => COUNTED.has(item.itemtype) && item.gradable && (item.raw === null || item.hidden)
+  );
+  const limit = (standing.total ?? 0) * SMALL_SHARE;
+  const small = pending.filter((item) => item.grademax < limit);
+  const big = pending.filter((item) => item.grademax >= limit);
+  const label = small.length ? sharedLabel(small.map((item) => item.name ?? '')) : null;
+  const sameMax = small.length > 0 && small.every((item) => item.grademax === small[0].grademax);
+  if (small.length === 0 || big.length === 0 || !label || !sameMax) {
+    return { kind: 'plain', needed: standing.needed, remaining: standing.remaining };
+  }
+
+  const max = small[0].grademax;
+  const each = Math.ceil((max * standing.neededPct) / 100 - EPSILON);
+  const bigMax = big.reduce((acc, item) => acc + item.grademax, 0);
+  const bigNeeded = Math.max(0, standing.needed - each * small.length);
+  return {
+    kind: 'split',
+    small: { label, count: small.length, each, max },
+    big: { names: big.map((item) => item.name ?? 'Sin nombre'), needed: bigNeeded, max: bigMax },
+  };
 }
 
 export function asksForAction(verdict: Verdict): boolean {

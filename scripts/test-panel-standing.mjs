@@ -2,7 +2,7 @@
 // where the gradebook does not let mikampus know, which are said, never guessed.
 // Every course and number is invented. Pure.
 import assert from 'node:assert/strict';
-import { courseStanding, mostUrgent } from '../src/shared/panel/standing.ts';
+import { courseStanding, exampleToPass, mostUrgent, sortByUrgency } from '../src/shared/panel/standing.ts';
 
 let next = 1;
 const item = (grademax, raw = null, extra = {}) => ({
@@ -74,11 +74,44 @@ assert.equal(courseStanding([item(10, 9), item(10), total(20)]).verdict, 'a_tu_r
 // Items that do not count (outcomes, ungradable) stay out of the sums.
 assert.equal(courseStanding([item(100, 80), item(50, null, { gradable: false }), item(5, null, { itemtype: 'outcome' }), total()]).verdict, 'a_tu_ritmo');
 
+// The example of how to get there: small items at a round figure each, the rest
+// carries what is left. The mock's Bases de datos II: 4 of 5 in each taller and
+// 46 of 65 between the three big ones.
+const named = (name, max, raw = null) => item(max, raw, { name });
+const bdItems = [
+  named('Quiz 1', 15, 10), named('Taller 2', 5, 2.5), named('Taller 1', 5, 3.5), named('Taller 3', 5), named('Taller 4', 5),
+  named('Parcial', 25), named('Proyecto final', 20), named('Examen final', 20), total(),
+];
+const ex = exampleToPass(bdItems);
+assert.equal(ex.kind, 'split');
+assert.deepEqual(ex.small, { label: 'Taller', count: 2, each: 4, max: 5 });
+assert.deepEqual(ex.big, { names: ['Parcial', 'Proyecto final', 'Examen final'], needed: 46, max: 65 });
+// One kind of item left: the plain share.
+assert.deepEqual(exampleToPass([named('Final', 50), named('Parcial', 50, 40), total()]), { kind: 'plain', needed: 30, remaining: 50 });
+// Nothing to say when it is already reached, unreachable or unknown.
+assert.equal(exampleToPass([named('A', 70, 70), named('B', 30), total()]), null, 'ya llegó: no hay ejemplo');
+assert.equal(exampleToPass([named('A', 50, 10), named('B', 50), total()]), null, 'ya no alcanza: no hay ejemplo');
+assert.equal(exampleToPass([named('A', 30), total()]), null, 'no se sabe: no hay ejemplo');
+
 const worst = mostUrgent([
   { name: 'a', standing: done },
   { name: 'b', standing: bd },
   { name: 'c', standing: fresh },
 ]);
 assert.equal(worst.name, 'b', 'la tarjeta de Notas lleva la materia que más pide');
+
+assert.deepEqual(
+  sortByUrgency([{ name: 'a', standing: done }, { name: 'c', standing: fresh }, { name: 'b', standing: bd }]).map((c) => c.name),
+  ['b', 'c', 'a'],
+  'Notas lista primero la que más pide'
+);
+
+// Same verdict: the thinner margin over what is needed comes first (Ética 70 vs 70 before Métodos 73 vs 69).
+const margin = (name, raw) => ({ name, standing: courseStanding([item(15, raw), item(85), total()]) });
+assert.deepEqual(
+  sortByUrgency([margin('amplio', 15), margin('justo', 10.5), margin('medio', 12)]).map((c) => c.name),
+  ['justo', 'medio', 'amplio'],
+  'con el mismo veredicto va primero la que menos margen tiene'
+);
 
 console.log('✓ panel: ¿voy a pasar? por materia, y lo que no se sabe se dice');
