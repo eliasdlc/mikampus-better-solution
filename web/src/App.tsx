@@ -17,6 +17,7 @@ import { Carrera } from './panel/routes/Carrera.tsx';
 import { Dinero } from './panel/routes/Dinero.tsx';
 import { Inscripcion, InscripcionCiclo } from './panel/routes/Inscripcion.tsx';
 import { Tramites } from './panel/routes/Tramites.tsx';
+import { RetencionPage } from './panel/tramites/RetencionPage.tsx';
 import { Cambios } from './panel/routes/Cambios.tsx';
 import { Ajustes } from './panel/routes/Ajustes.tsx';
 import { Piezas } from './panel/routes/Piezas.tsx';
@@ -100,6 +101,7 @@ export function App() {
               <Route path="/inscripcion" element={<Inscripcion />} />
               <Route path="/inscripcion/ciclo" element={<InscripcionCiclo />} />
               <Route path="/tramites" element={<Tramites />} />
+              <Route path="/tramites/retencion/:id" element={<RetencionPage />} />
               <Route path="/cambios" element={<Cambios />} />
               <Route path="/ajustes/*" element={<Ajustes />} />
               {/* Every Panel piece on one page, to look at them while building.
