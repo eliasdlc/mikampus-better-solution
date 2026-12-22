@@ -15,10 +15,6 @@ import {
 // write that went out) and the student reads it, in the app or in the CLI. No
 // MCP tool and no agent token reaches this module.
 
-// Until the record, the MCP rarely wrote to this database. Now it adds a row
-// per call, so a write of the agent waits for that instant instead of failing.
-db.exec('PRAGMA busy_timeout = 2000');
-
 export const MAX_PAGE = 100;
 
 /** Adds one row. Throws when it cannot. */

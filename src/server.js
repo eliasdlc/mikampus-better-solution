@@ -62,7 +62,7 @@ import { createWriteLaneRouter } from './writeLane.js';
 import { createPanelRouter } from './panelApi.js';
 import { createPanelFocusRouter } from './panelFocus.js';
 import { createPanelEnrollmentRouter } from './panelEnrollment.js';
-import { createPermissionsRouter } from './permissionsApi.js';
+import { createAgentLogRouter, createPermissionsRouter } from './permissionsApi.js';
 import { createReadingRouter } from './readingPrefs.js';
 import { startCatalogCron, stopCatalogCron } from './cron.js';
 import { readEnrollmentWindows, syncEnrollmentWindows } from './peoplesoft/enrollmentWindows.js';
@@ -123,6 +123,7 @@ app.use('/api/panel', createPanelEnrollmentRouter());
 // What each AI agent may do. Only the student changes it: session plus CSRF
 // from the line above, and the router refuses the agent token.
 app.use('/api/agentes/permisos', createPermissionsRouter());
+app.use('/api/agentes/registro', createAgentLogRouter());
 app.use('/api/avisos', createDigestRouter());
 app.use('/api/reading', createReadingRouter());
 

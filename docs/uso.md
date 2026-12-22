@@ -35,7 +35,7 @@ Desde el código, `mikampus` es `node bin/mikampus.mjs`.
 | `mikampus status` | Si está corriendo, qué fuentes están atrasadas y cuándo fue la última copia |
 | `mikampus doctor` | Revisa Node, el navegador y las carpetas |
 | `mikampus open` | Abre la app en tu navegador |
-| `mikampus permisos` | Qué puede hacer cada agente de IA; `dar` y `quitar` lo cambian |
+| `mikampus permisos` | Qué puede hacer cada agente de IA; `dar` y `quitar` lo cambian, `registro` muestra lo que hizo |
 | `mikampus llavero estado` | Dónde vive cada contraseña; `mover` las pasa al llavero del sistema |
 | `mikampus backup` | Una copia verificada; `--to <carpeta>` la exporta a otro disco |
 | `mikampus restore <archivo>` | Vuelve a una copia, después de comprobarla |

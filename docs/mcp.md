@@ -289,6 +289,7 @@ el token del agente llega a esas rutas.
 mikampus permisos                                  # qué tiene cada conexión
 mikampus permisos dar connector pva_write          # 7 días
 mikampus permisos quitar connector pva_write       # desde la próxima llamada
+mikampus permisos registro                         # qué hizo y qué se le negó
 ```
 
 El detalle, con la lista de herramientas de cada área, está en

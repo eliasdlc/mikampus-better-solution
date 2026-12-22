@@ -16,7 +16,9 @@ import { AGENT_LOG_INSERT, agentLogValues } from '../shared/permissions.ts';
 // statement anyone can run through it.
 
 const LOCAL_USER_ID = 1;
-const BUSY_TIMEOUT_MS = 250;
+// Same wait as the agent (src/db.js). With 250 ms, three clients on a loaded
+// laptop lost 12 rows in 600.
+const BUSY_TIMEOUT_MS = 2000;
 const RETENTION_TRIGGER = 'agent_log_retention';
 const FUNCTIONS = new Set(['length', 'glob', 'typeof', 'unixepoch']);
 

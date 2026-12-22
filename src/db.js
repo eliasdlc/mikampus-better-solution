@@ -19,6 +19,9 @@ if (isLinkedWorktree() && isDefaultDatabase(DB_PATH)) assertNotWorktreeMigration
 // WAL mejora la concurrencia lectura/escritura (el server sirve endpoints
 // mientras un scraper de fondo escribe). foreign_keys va OFF por defecto en
 // SQLite; lo prendemos para que las FK de plan_items/sections se respeten.
+// The MCP adds a row per call to agent_log: a write here waits for that instant
+// instead of failing with "database is locked".
+db.exec('PRAGMA busy_timeout = 2000');
 db.exec('PRAGMA journal_mode = WAL');
 db.exec('PRAGMA foreign_keys = ON');
 
