@@ -79,7 +79,7 @@ async function open() {
   if (!(await health())?.ok) await start();
   const opener = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', baseUrl]] : process.platform === 'darwin' ? ['open', [baseUrl]] : ['xdg-open', [baseUrl]];
   const result = spawnSync(opener[0], opener[1], { stdio: 'ignore' });
-  if (result.error) console.log(`Abrí ${baseUrl} en tu navegador.`);
+  if (result.error) console.log(`Abre ${baseUrl} en tu navegador.`);
 }
 async function doctor() {
   const browser = await browserStatus();
@@ -93,8 +93,8 @@ async function doctor() {
     ['hay al menos una copia verificable', backup.copies.length > 0],
   ];
   for (const [name, ok] of checks) console.log(`${ok ? '✓' : '✗'} ${name}`);
-  if (!browser.installed) console.log('  → instalá Chrome/Chromium o corré `mikampus install-browser` (también desde el onboarding)');
-  if (backup.copies.length === 0) console.log('  → corré `mikampus backup` para crear la primera copia');
+  if (!browser.installed) console.log('  → instala Chrome/Chromium o corre `mikampus install-browser` (también desde el onboarding)');
+  if (backup.copies.length === 0) console.log('  → corre `mikampus backup` para crear la primera copia');
   if (checks.some(([, ok]) => !ok)) process.exitCode = 1;
 }
 function serviceDefinition() {
@@ -120,9 +120,9 @@ function installService(remove = false) {
   console.log(`${remove ? 'Servicio retirado' : 'Servicio instalado'}: ${def.file}`);
 }
 function restore(file) {
-  if (!file || !fs.existsSync(file)) throw new Error('Indicá un backup SQLite existente para restore');
+  if (!file || !fs.existsSync(file)) throw new Error('Indica un backup SQLite existente para restore');
   const lock = readAgentLock();
-  if (lock && processIsAlive(lock.pid)) throw new Error('Detené el agente antes de restaurar para evitar corrupción');
+  if (lock && processIsAlive(lock.pid)) throw new Error('Detén el agente antes de restaurar para evitar corrupción');
   // La misma verificación que se hace al crear la copia: integridad, esquema
   // legible por esta versión y contenido real. Restaurar sin verificar es cómo
   // se descubre a destiempo que el respaldo estaba vacío.
@@ -155,7 +155,7 @@ async function eraseData() {
   const preview = erasePreview();
   printErasePreview(preview);
   if (!process.argv.includes('--yes')) {
-    console.log('\nNada se borró todavía. Repetí con --yes para confirmar (agregá --keep-backups para conservar las copias).');
+    console.log('\nNada se borró todavía. Repite con --yes para confirmar (agrega --keep-backups para conservar las copias).');
     return;
   }
   await stop();
@@ -240,7 +240,7 @@ async function aulaAKino() {
  */
 async function teamsLogin() {
   const { teamsLogin: login, teamsStatePath } = await import('./teams/session.js');
-  console.log('Se va a abrir una ventana de Chromium en Teams. Entrá con tu cuenta de PUCMM.');
+  console.log('Se va a abrir una ventana de Chromium en Teams. Entra con tu cuenta de PUCMM.');
   console.log('Cuando la aplicacion cargue, la sesion se guarda sola y la ventana se cierra.\n');
   try {
     await login();
@@ -262,8 +262,8 @@ async function teamsStatus() {
     const state = await teamsSessionState();
     const messages = {
       alive: 'Teams: sesion viva.',
-      expired: 'Teams: sesion caducada. Corré `mikampus teams-login` en una maquina con pantalla.',
-      missing: 'Teams: sin sesion. Corré `mikampus teams-login` en una maquina con pantalla.',
+      expired: 'Teams: sesion caducada. Corre `mikampus teams-login` en una maquina con pantalla.',
+      missing: 'Teams: sin sesion. Corre `mikampus teams-login` en una maquina con pantalla.',
     };
     console.log(messages[state]);
     if (state !== 'alive') process.exitCode = 2;
@@ -271,7 +271,7 @@ async function teamsStatus() {
   }
   return import('./teams/session.js').then(({ hasTeamsSession, teamsStatePath }) => {
     if (!hasTeamsSession()) {
-      console.log('Teams: sin sesion. Corré `mikampus teams-login`.');
+      console.log('Teams: sin sesion. Corre `mikampus teams-login`.');
       return;
     }
     const stat = fs.statSync(teamsStatePath());
@@ -300,7 +300,7 @@ async function teamsSync() {
   const res = await sync({ dryRun, hours });
 
   if (res.needsLogin) {
-    console.error('teams-sync: no hay sesion de Teams. Corré `mikampus teams-login` una vez.');
+    console.error('teams-sync: no hay sesion de Teams. Corre `mikampus teams-login` una vez.');
     process.exitCode = 1;
     return;
   }
@@ -390,7 +390,7 @@ function diagnostics() {
     return;
   }
   const result = exportDiagnostics(process.argv[index + 1]);
-  console.log(`${result.files.length} archivo(s) exportado(s) a ${result.directory}. Revisalos antes de compartirlos.`);
+  console.log(`${result.files.length} archivo(s) exportado(s) a ${result.directory}. Revísalos antes de compartirlos.`);
 }
 async function update() {
   const index = process.argv.indexOf('--policy');

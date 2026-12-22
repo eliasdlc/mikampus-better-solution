@@ -28,7 +28,7 @@ assert.equal(s.accountLine(s.accountState([pva()], null, 'pva'), now, true), 'Le
 assert.equal(s.accountLine(s.accountState([portal({ lastSuccessAt: at(9, 5, 18) })], null, 'micampus'), now, false), 'Leído ayer, 9:05 a. m.');
 assert.equal(s.accountState([pva({ lastSuccessAt: null, lastStatus: null })], null, 'pva').kind, 'never');
 
-const gone = s.accountState([pva()], 'la PVA no está vinculada: agregá su contraseña para consultar el aula', 'pva');
+const gone = s.accountState([pva()], 'la PVA no está vinculada: agrega su contraseña para consultar el aula', 'pva');
 assert.equal(gone.kind, 'expired', 'sin la PVA vinculada hay que entrar otra vez');
 assert.equal(s.accountLine(gone, now, true), 'Se cerró la sesión. Lo último es de hoy, 1:48 p. m.', 'dice lo que sabe y no inventa cuándo venció');
 

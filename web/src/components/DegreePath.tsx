@@ -93,7 +93,7 @@ function Encabezado({
           <span className="tabular">{data.termsRemaining}</span>{' '}
           {data.termsRemaining === 1 ? 'ciclo' : 'ciclos'}
           {data.graduationTerm && (
-            <span className="text-muted text-base font-normal"> · cerrás en {data.graduationTerm}</span>
+            <span className="text-muted text-base font-normal">, cierras en{data.graduationTerm}</span>
           )}
         </div>
         <div className="text-muted tabular mt-0.5 text-xs">
@@ -168,7 +168,7 @@ function Cadena({ data }: { data: DegreePathResponse }) {
       <p className="text-muted mt-2 text-xs text-pretty">
         {manda
           ? 'Van obligatoriamente una detrás de otra y no les sobra ningún ciclo: reprobar cualquiera de ellas corre la graduación un ciclo completo. Reprobar una materia fuera de esta cadena, no.'
-          : `Van obligatoriamente una detrás de otra, pero hoy no fijan tu fecha: te frena la carga y les sobran ${data.termsRemaining - data.chainFloor} ${data.termsRemaining - data.chainFloor === 1 ? 'ciclo' : 'ciclos'} de holgura. Es la primera que empieza a mandar si te atrasás.`}
+          : `Van obligatoriamente una detrás de otra, pero hoy no fijan tu fecha: te frena la carga y les sobran ${data.termsRemaining - data.chainFloor} ${data.termsRemaining - data.chainFloor === 1 ? 'ciclo' : 'ciclos'} de holgura. Es la primera que empieza a mandar si te atrasas.`}
       </p>
     </div>
   );
@@ -249,7 +249,7 @@ function Ciclos({ data }: { data: DegreePathResponse }) {
       <p className="text-muted mt-3 text-xs text-pretty">
         El primer ciclo de la ruta asume que todo se oferta.{' '}
         <Link to="/inscripcion?recomendado=1" className="text-accent hover:underline">
-          Armá el plan real del próximo ciclo
+          Arma el plan real del próximo ciclo
         </Link>{' '}
         para verlo contra los grupos y horarios que existen.
       </p>

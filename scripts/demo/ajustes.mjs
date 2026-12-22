@@ -8,6 +8,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createReadingRouter } from '../../src/readingPrefs.js';
 import { createPermissionsRouter } from '../../src/permissionsApi.js';
+import { api as base } from './base.mjs';
+
+// The PVA side of `/api/sync`: base.mjs only carries the MiCampus schedule, and
+// its route answers with this same object.
+const [schedule] = base['/api/sync'].sources;
+base['/api/sync'].sources.push(
+  ...[
+    ['pvaCourses', 'PVA: materias'],
+    ['pvaCalendar', 'PVA: qué vence'],
+    ['pvaGrades', 'PVA: notas del aula'],
+    ['pvaAssignments', 'PVA: tareas'],
+    ['pvaSubmissions', 'PVA: estado de mis entregas'],
+  ].map(([key, label]) => ({ ...schedule, key, label, needsPortal: false, needsPva: true }))
+);
 
 const HOME = '/home/estudiante/.local/share/mikampus';
 const MB = 1_000_000;

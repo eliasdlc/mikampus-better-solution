@@ -46,7 +46,7 @@ function preguntar(rl, pregunta, { oculto = false } = {}) {
  */
 export async function askCredentials() {
   if (!process.stdin.isTTY) {
-    throw new Error('Los recon piden la contraseña por consola: corrélos en una terminal interactiva');
+    throw new Error('Los recon piden la contraseña por consola: córrelos en una terminal interactiva');
   }
   const rl = readline.createInterface({ input: process.stdin, output: process.stderr, terminal: true });
   try {

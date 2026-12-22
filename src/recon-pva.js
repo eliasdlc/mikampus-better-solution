@@ -85,7 +85,7 @@ async function getToken() {
   if (match) return match[1].trim();
 
   const { username, password } = await credentialsFromEnv();
-  if (!username || !password) throw new Error('Sin credenciales: definí PVA_USERNAME y PVA_PASSWORD, o PVA_TOKEN');
+  if (!username || !password) throw new Error('Sin credenciales: define PVA_USERNAME y PVA_PASSWORD, o PVA_TOKEN');
   const res = await fetch(`${BASE}/login/token.php`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },

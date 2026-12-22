@@ -340,7 +340,7 @@ export async function saveSubmission(
     return { ...preview, writeId, sent: false, dryRun: true };
   }
   if (preview.requiresConfirmation && !sameName(confirmName, preview.assignment.name)) {
-    const motivo = 'Esta tarea no tiene etapa de borrador: guardar es entregar. Escribí el nombre exacto de la tarea para confirmar.';
+    const motivo = 'Esta tarea no tiene etapa de borrador: guardar es entregar. Escribe el nombre exacto de la tarea para confirmar.';
     record({ ...base, status: 'rechazada', response: motivo });
     throw new Error(motivo);
   }
@@ -432,7 +432,7 @@ export async function submitForGrading(
   }
   if (preview.blockers.length) reject(preview.blockers.join(' '));
   if (!sameName(confirmName, preview.assignment.name)) {
-    reject('Escribí el nombre exacto de la tarea para entregar. Este paso no se deshace.');
+    reject('Escribe el nombre exacto de la tarea para entregar. Este paso no se deshace.');
   }
   // La declaración solo se manda cuando la tarea la exige: mandarla a ciegas es
   // aceptar en nombre de la persona algo que nadie le mostró (MAPA §3.9).

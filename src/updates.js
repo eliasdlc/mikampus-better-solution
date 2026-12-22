@@ -140,7 +140,7 @@ export async function runUpdate({ verify, stopAgent, install, migrate, health, n
         status: 'failed',
         error: error.message,
         recovery: state.backup
-          ? `Restaurá con \`mikampus restore ${state.backup}\` y volvé a la versión anterior.`
+          ? `Restaura con \`mikampus restore ${state.backup}\` y vuelve a la versión anterior.`
           : 'No se llegó a hacer la copia: los datos siguen como estaban antes del update.',
       };
       writeMetaJson(STATE_KEY, failed);

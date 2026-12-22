@@ -6,14 +6,14 @@ import { Card } from '../ui/Card.tsx';
 import { EmptyState } from '../ui/States.tsx';
 import { Tag } from '../ui/Tag.tsx';
 import type { Hoy, WeekDay, WeekItem } from './api.ts';
-import { Glyph, type GlyphName } from './Glyph.tsx';
+import { Icon, type IconName } from '../ui/Icon.tsx';
 import { readingTag } from './Notices.tsx';
 
 // "Esta semana": fixed, by day, never configured. What is due, the quiz window,
 // what can still be rescued and what was lost today, said without blame. What
 // mikampus does not know (how many attempts a quiz has) is left out, not guessed.
 
-const GLYPH: Record<WeekItem['kind'], GlyphName> = {
+const GLYPH: Record<WeekItem['kind'], IconName> = {
   due: 'entrega',
   quiz: 'cuestionario',
   rescue: 'rescate',
@@ -45,7 +45,7 @@ function Item({ item }: { item: WeekItem }) {
   const link = safeUrl(item.url);
   return (
     <li className="grid grid-cols-[20px_minmax(0,1fr)] gap-x-3 py-1.5">
-      <Glyph name={GLYPH[item.kind]} className="text-pv-body mt-0.5 size-5" />
+      <Icon name={GLYPH[item.kind]} className="text-pv-body mt-0.5 size-5" />
       <span className="min-w-0">
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="text-base leading-[22px] font-semibold">{itemTitle(item)}</span>

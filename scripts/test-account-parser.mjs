@@ -1,4 +1,4 @@
-// The account reader against invented fragments of MiCampus, served by the
+// The account reader against fragments of MiCampus with invented values, served by the
 // browser itself: every request to the portal is answered from fixtures/ and
 // anything else is refused, so nothing leaves the machine. The page records
 // every click, submit and request, and the reader must leave no trace: it only
@@ -55,8 +55,8 @@ assert.throws(() => toDayKey('31/02/2027', 'DMY'), PageShapeError, 'a day that d
 // The parsers, on raw shapes the extractor returns.
 const row = (fields, values) => Object.fromEntries(Object.keys(fields).map((name) => [name, { 0: values[name] }]));
 assert.throws(
-  () => parseChargesDue({ rows: row(account.CHARGE_FIELDS, { dueOn: '22/01/2027', description: 'Cuota 2 de 3', amount: '10.00' }) }),
-  (err) => err instanceof PageShapeError && err.missing.includes('SSF_CURRENCY_CD$0'),
+  () => parseChargesDue({ rows: row(account.CHARGE_FIELDS, { dueOn: '01/22/2027', unit: 'PUCMM', amount: '10.00' }) }),
+  (err) => err instanceof PageShapeError && err.missing.includes('SSF_DUE_CHRG_VW_CURRENCY_CD$0'),
   'a charge without its currency names the id'
 );
 assert.throws(
@@ -65,7 +65,28 @@ assert.throws(
   'a message that is not the empty one is not "nothing due"'
 );
 assert.throws(() => parseChargesDue({ rows: {}, message: null }), /ni el mensaje de vacío/, 'no rows and no message is an error');
-assert.throws(() => parseAccountBalance({ singles: {} }), (err) => err.missing.includes(account.BALANCE_FIELDS.amount));
+assert.throws(() => parseAccountBalance({ rows: {}, singles: {} }), (err) => err.missing.includes(account.BALANCE_TOTAL));
+assert.deepEqual(
+  parseAccountBalance({ rows: {}, singles: {}, message: 'You have no outstanding charges at this time.' }),
+  { balance: { cents: 0, currency: 'DOP' }, term: null },
+  'a zero balance only with the message of MiCampus'
+);
+const terms = (...due) => ({
+  rows: { term: { 0: 'Enero de 2027', 1: 'Septiembre de 2026' }, due: { ...due }, currency: { 0: 'DOP', 1: 'DOP' } },
+  singles: { total: '30.00' },
+});
+assert.equal(parseAccountBalance(terms('30.00', '0.00')).term, 'Enero de 2027', 'one term owes everything: the charges are its own');
+assert.equal(parseAccountBalance(terms('10.00', '20.00')).term, null, 'two terms owe: no charge is given a term by guessing');
+
+// 03/02 alone proves nothing: the language of the page decides, or it is an error.
+const lone = { rows: row(account.CHARGE_FIELDS, { dueOn: '03/02/2027', unit: 'PUCMM', amount: '10.00', currency: 'DOP' }) };
+assert.equal(parseChargesDue({ ...lone, english: true }).charges[0].dueOn, '2027-03-02', 'MiCampus in English writes the month first');
+assert.throws(() => parseChargesDue(lone), /día\/mes o mes\/día/);
+assert.equal(
+  parseChargesDue({ rows: { ...lone.rows, dueOn: { 0: '22/02/2027' } }, english: true }).charges[0].dueOn,
+  '2027-02-22',
+  'what the dates prove wins over the language'
+);
 assert.deepEqual(parsePaymentHistory({ rows: {}, message: 'No hay pagos registrados.' }).payments, []);
 
 // ── The reader on a page that records everything ───────────────────────────
@@ -130,13 +151,13 @@ try {
   assert.equal(read.error, undefined, `the invented account reads: ${read.error?.message}`);
   const { charges, payments, balance, chargesEmpty } = read.result;
   assert.deepEqual(charges, [
-    { description: 'Cuota 2 de 3', term: '2027-1', dueOn: '2027-01-22', cents: 1845000, currency: 'DOP' },
-    { description: 'Cuota 3 de 3', term: '2027-1', dueOn: '2027-02-19', cents: 1845000, currency: 'DOP' },
+    { description: 'Pago a PUCMM', term: 'Enero de 2027', dueOn: '2027-01-22', cents: 1845000, currency: 'DOP' },
+    { description: 'Pago a PUCMM', term: 'Enero de 2027', dueOn: '2027-02-19', cents: 1845000, currency: 'DOP' },
   ]);
   assert.equal(chargesEmpty, false);
   assert.deepEqual(payments.map((p) => [p.postedOn, p.description, p.cents]), [
-    ['2026-12-12', 'Cuota 1 de 2027-1', 1845000],
-    ['2026-09-18', 'Cuota 3 de 2026-3', 1760000],
+    ['2026-12-12', 'Pago en línea', 1845000],
+    ['2026-09-18', 'Pago en caja', 1760000],
   ]);
   assert.deepEqual(balance, { cents: 3690000, currency: 'DOP' });
 
@@ -169,7 +190,7 @@ try {
   const odd = await readWith({ ...full, [ACCOUNT_URLS.chargesDue]: UNEXPECTED }, { timeout: 1500 });
   assert.ok(odd.error instanceof PageShapeError, 'an unexpected page is an error');
   assert.match(odd.error.message, /Cargos pendientes/);
-  assert.ok(odd.error.missing.some((id) => id.startsWith('[id^="SSF_DUE_DT$"]')), 'and names the ids it looked for');
+  assert.ok(odd.error.missing.some((id) => id.startsWith('[id^="DUE$"]')), 'and names the ids it looked for');
   assert.ok(!/no debes|nothing due/i.test(odd.error.message), 'never "you owe nothing"');
 
   const denied = await readWith({ ...full, [ACCOUNT_URLS.balance]: NOT_AUTHORIZED }, { timeout: 1500 });
@@ -182,7 +203,7 @@ try {
   for (const detail of details) {
     assert.ok(!/18[,.]?450|36[,.]?900|17[,.]?600|1845000|3690000/.test(detail), 'no amount in the sync log');
   }
-  assert.ok(details.some((d) => /SSF_DUE_DT/.test(d)), 'the error line names the missing id');
+  assert.ok(details.some((d) => /SSF_DUE_CHRG_VW_CURRENCY_CD/.test(d)), 'the error line names the missing id');
 
   // The source never builds or keeps the route with the student's id.
   for (const file of ['src/peoplesoft/account.js', 'src/peoplesoft/evaluations.js']) {

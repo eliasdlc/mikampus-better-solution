@@ -141,7 +141,7 @@ export function Buscar() {
         <p className="text-closed text-sm">{(catalog.error as Error).message}</p>
       ) : courses.length === 0 ? (
         <p className="text-muted text-sm">
-          El catálogo está vacío. Traelo del portal con{' '}
+          El catálogo está vacío. Tráelo del portal con{' '}
           <code className="font-mono">node scripts/sync-catalog.mjs ICC</code> (unos minutos por materia).
         </p>
       ) : (
@@ -285,7 +285,7 @@ function AddToPlanButton({ course, section }: { course: CatalogCourse; section: 
           {plansQ.isLoading ? (
             <p className="text-muted px-3 py-2 text-xs">Cargando…</p>
           ) : (plansQ.data ?? []).length === 0 ? (
-            <p className="text-muted px-3 py-2 text-xs">No hay planes: creá uno en Planner.</p>
+            <p className="text-muted px-3 py-2 text-xs">No hay planes: crea uno en Planner.</p>
           ) : (
             plansQ.data!.map((p) => (
               <button

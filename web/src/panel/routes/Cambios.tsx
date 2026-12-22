@@ -4,7 +4,7 @@ import { dayOf } from '../ahora/time.ts';
 import { usePanelQuery } from '../ahora/usePanelQuery.ts';
 import { fetchCambios, markSeen, type Change, type ChangeKind } from '../cambios/api.ts';
 import { describeChange, groupChanges, placeOf, platformLabel, whenLabel } from '../cambios/text.ts';
-import { Glyph, type GlyphName } from '../hoy/Glyph.tsx';
+import { Icon, type IconName } from '../ui/Icon.tsx';
 import { Offline } from '../hoy/Notices.tsx';
 import { Card } from '../ui/Card.tsx';
 import { PageHeader } from '../ui/PageHeader.tsx';
@@ -17,7 +17,7 @@ import { Tag } from '../ui/Tag.tsx';
 // already marked in its own screen, so this is only the history. Opening one
 // marks it as seen in mikampus; nothing is marked as read in the PVA.
 
-const GLYPH: Record<ChangeKind, GlyphName> = {
+const GLYPH: Record<ChangeKind, IconName> = {
   grade_new: 'notas',
   grade_changed: 'notas',
   assignment_new: 'entrega',
@@ -38,7 +38,7 @@ function ChangeRow({ change, today, onOpen }: { change: Change; today: string; o
         onClick={() => onOpen(change.id)}
         className="text-pv-ink hover:bg-pv-ink/[0.055] grid min-h-[60px] grid-cols-[20px_minmax(0,1fr)_20px] items-start gap-x-3 py-2.5 no-underline"
       >
-        <Glyph name={GLYPH[change.kind]} className="text-pv-body mt-0.5 size-5" />
+        <Icon name={GLYPH[change.kind]} className="text-pv-body mt-0.5 size-5" />
         <span className="min-w-0">
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className={`text-base leading-[22px] ${change.isNew ? 'font-semibold' : 'font-normal'}`}>{headline}</span>
@@ -50,7 +50,7 @@ function ChangeRow({ change, today, onOpen }: { change: Change; today: string; o
             <span className="text-pv-ink ml-2 font-semibold">{place.label}</span>
           </span>
         </span>
-        <Glyph name="siguiente" className="text-pv-mute mt-0.5 size-5" />
+        <Icon name="abrir" className="text-pv-mute mt-0.5 size-5" />
       </Link>
     </li>
   );

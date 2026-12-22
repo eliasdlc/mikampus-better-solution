@@ -199,7 +199,7 @@ function Hero({
           ? `Todavía no sincronizaste ${current.label ?? 'el ciclo actual'}`
           : tieneHorario
             ? 'Ninguna de tus materias tiene horario asignado'
-            : `Todavía no tenés horario inscrito en ${current.label ?? 'este ciclo'}`;
+            : `Todavía no tienes horario inscrito en ${current.label ?? 'este ciclo'}`;
 
     return (
       <section className="border-line rounded-[var(--radius)] border border-dashed p-6">
@@ -210,10 +210,10 @@ function Hero({
             : !current
               ? 'No hay un ciclo corriendo ahora mismo. Abajo está lo que viene y cómo prepararlo.'
               : !synced
-                ? 'Todavía no trajimos el horario de este ciclo. Traelo desde Mi horario.'
+                ? 'Todavía no trajimos el horario de este ciclo. Tráelo desde Mi horario.'
                 : planes > 0
-                  ? `Tenés ${planes} ${planes === 1 ? 'plan armado' : 'planes armados'}: elegí grupos y mandalos al carrito.`
-                  : 'Armá tu ciclo en el planner y mandá las materias al carrito antes de la hora de inscripción.'}
+                  ? `Tienes ${planes} ${planes === 1 ? 'plan armado' : 'planes armados'}: elige grupos y mándalos al carrito.`
+                  : 'Arma tu ciclo en el planner y manda las materias al carrito antes de la hora de inscripción.'}
         </p>
         <Link
           to={current != null ? '/horario' : '/inscripcion'}
@@ -274,7 +274,7 @@ function Timeline({ blocks, now }: { blocks: Block[]; now: Date }) {
   if (!blocks.length) {
     return (
       <p className="border-line text-muted rounded-[var(--radius)] border border-dashed p-4 text-sm">
-        Hoy no tenés clases.
+        Hoy no tienes clases.
       </p>
     );
   }
@@ -435,7 +435,7 @@ function HoldsCard({
       ) : !syncedAt ? (
         <>
           <p className="mt-2 text-sm font-medium">Todavía no los consultaste.</p>
-          <p className="text-muted mt-1 text-xs">Confirmalos antes de preparar la inscripción.</p>
+          <p className="text-muted mt-1 text-xs">Confírmalos antes de preparar la inscripción.</p>
           <button
             type="button"
             onClick={() => sync.mutate()}
@@ -458,7 +458,7 @@ function HoldsCard({
           <div className="text-muted mt-1 text-xs">
             {/* El portal no dice qué bloquea (ver el recon de Fase 4): 'unknown'
                 no es "no bloquea", y la app no lo traduce a tranquilidad. */}
-            {bloqueantes > 0 ? `${bloqueantes} bloquea(n) la inscripción` : 'revisá si bloquean la inscripción'}
+            {bloqueantes > 0 ? `${bloqueantes} bloquea(n) la inscripción` : 'revisa si bloquean la inscripción'}
           </div>
           <ul className="border-line divide-line mt-3 border-t pt-2">
             {holds.slice(0, 3).map((hold, index) => (

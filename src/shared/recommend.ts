@@ -397,7 +397,7 @@ export function recommendCourses({
       recommendations: [],
       blocked: [],
       schedule: { valid: false, adjusted: false, omitted: [] },
-      caveats: ['Sincronizá tu pénsum para poder generar una recomendación.'],
+      caveats: ['Sincroniza tu pénsum para poder generar una recomendación.'],
     };
   }
 

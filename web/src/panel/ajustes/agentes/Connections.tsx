@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
 import { sentence } from '../../format.ts';
+import { Icon } from '../../ui/Icon.tsx';
 import { QuietButton, SecondaryKey } from '../../ui/Keys.tsx';
 import { Sheet } from '../../ui/Sheet.tsx';
 import { ListCard } from '../avisos/parts.tsx';
-import { Glyph } from '../glyphs.tsx';
 import { Command, Outcome } from '../pieces.tsx';
 import type { ConnectionKey, Permissions } from './api.ts';
 import { CONNECTION_PLACES, CONNECTION_TITLES, connectionState, moment, revokedKey, unbroken } from './rules.ts';
@@ -64,7 +64,7 @@ export function Connections({
         return (
           <li key={key} className="py-2.5">
             <div className="grid min-h-10 grid-cols-[20px_minmax(0,1fr)_auto] items-center gap-x-3">
-              <Glyph name="agente" className="text-pv-body mt-px size-5 self-start" />
+              <Icon name="agente" className="text-pv-body mt-px size-5 self-start" />
               <div className="min-w-0">
                 <span className={`block text-base leading-[22px] font-semibold ${state === 'connected' ? '' : 'text-pv-mute'}`}>{CONNECTION_TITLES[key]}</span>
                 <span className={`block text-sm leading-5 ${state === 'connected' ? 'text-pv-body' : 'text-pv-mute'}`}>

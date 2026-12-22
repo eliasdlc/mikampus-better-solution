@@ -29,16 +29,13 @@ const row = (label, dueOn, daysLeft, n, of, extra = {}) => ({
   ...extra,
 });
 
-// ── The six states never mix ───────────────────────────────────────────────
+// ── The five states never mix ───────────────────────────────────────────────
 const base = { reason: undefined, nothingDue: false, owed: null, due: [] };
-assert.equal(dineroState({ ...base, reason: 'sin_verificar' }), 'gated');
 assert.equal(dineroState({ ...base, reason: 'sin_lectura' }), 'unread');
 assert.equal(dineroState({ ...base, reason: 'monedas_distintas', due: [row('a', '2027-01-22', 3)] }), 'mixed');
 assert.equal(dineroState({ ...base, nothingDue: true, owed: { cents: 0, currency: null } }), 'nothing_due');
 assert.equal(dineroState({ ...base, owed: { cents: 0, currency: null } }), 'unsaid', 'sin cargos y MiCampus no dijo que no hay: no es "no debes nada"');
 assert.equal(dineroState({ ...base, due: [row('a', '2027-01-22', 3)] }), 'owed');
-// The reader switched off wins over whatever else the page carries.
-assert.equal(dineroState({ ...base, reason: 'sin_verificar', nothingDue: true, due: [row('a', '2027-01-22', 3)] }), 'gated');
 
 // ── Overdue and the words of a date ────────────────────────────────────────
 assert.equal(isOverdue({ daysLeft: -1 }), true);

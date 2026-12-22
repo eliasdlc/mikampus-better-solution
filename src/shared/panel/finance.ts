@@ -109,9 +109,10 @@ const NUMERIC = /^(\d{1,4})[/.-](\d{1,2})[/.-](\d{1,4})$/;
  * The order of the numeric dates of one page: the one the page declares, else
  * the one its own values prove (a 13 or more in a place). Two proofs that
  * disagree, or no proof at all, is an error: 03/09 is not read as March or
- * September by guessing.
+ * September by guessing. `fallback` is what the caller knows of the page beyond
+ * its values (the language it is written in); it only decides when they do not.
  */
-export function dateOrder(values: readonly string[], declared: DateOrder | null): DateOrder {
+export function dateOrder(values: readonly string[], declared: DateOrder | null, fallback: DateOrder | null = null): DateOrder {
   if (declared) return declared;
   const numeric = values.map((value) => NUMERIC.exec(value.trim())).filter((match) => match !== null);
   if (numeric.length === 0) return 'YMD';
@@ -122,6 +123,7 @@ export function dateOrder(values: readonly string[], declared: DateOrder | null)
   if (firstIsDay) return 'DMY';
   if (secondIsDay) return 'MDY';
   if (numeric.every((match) => match[1] === match[2])) return 'DMY';
+  if (fallback) return fallback;
   throw new PageShapeError('La página no dice si sus fechas son día/mes o mes/día', ['formato de fecha']);
 }
 

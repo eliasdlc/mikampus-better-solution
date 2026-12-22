@@ -46,7 +46,7 @@ function GradedRow({ item }: { item: GradedItem }) {
         </span>
       </div>
       {item.feedback && (
-        <p className="bg-pv-sf2 text-pv-body m-0 mb-2.5 rounded-[var(--pv-r-block)] px-3 py-2 text-sm leading-5">
+        <p className="bg-pv-sf2 text-pv-body m-0 mb-2.5 rounded-[var(--pv-r-block)] px-3 py-2 text-sm leading-5 break-words">
           Comentario: “{item.feedback}”
         </p>
       )}

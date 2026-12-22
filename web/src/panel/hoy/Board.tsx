@@ -3,10 +3,10 @@ import { Link } from 'react-router-dom';
 import { dayOf } from '../ahora/time.ts';
 import { moneyFromCents, relativeThenExact, sentence, shortDate } from '../format.ts';
 import { CardLink } from '../ui/Card.tsx';
-import { Icon } from '../ui/Icon.tsx';
+import { Icon, type IconName } from '../ui/Icon.tsx';
+import { pausedWords } from '../ui/paused.ts';
 import { Tag } from '../ui/Tag.tsx';
 import type { Card, CardKey } from './api.ts';
-import { Glyph, type GlyphName } from './Glyph.tsx';
 import { atWords, readAtLabel } from '../ahora/time.ts';
 import { platformName, readingTag } from './Notices.tsx';
 
@@ -19,9 +19,9 @@ import { platformName, readingTag } from './Notices.tsx';
 // no source yet in some installs: they draw their "sin dato" state and the shape
 // they take when `summary` brings it.
 
-const META: Record<CardKey, { title: string; to: string; glyph: GlyphName }> = {
+const META: Record<CardKey, { title: string; to: string; glyph: IconName }> = {
   dinero: { title: 'Dinero', to: '/dinero', glyph: 'pago' },
-  inscripcion: { title: 'Inscripción', to: '/inscripcion', glyph: 'inscripcion' },
+  inscripcion: { title: 'Inscripción', to: '/inscripcion', glyph: 'hoy' },
   tramites: { title: 'Trámites pendientes', to: '/tramites', glyph: 'tramite' },
   notas: { title: 'Notas', to: '/notas', glyph: 'notas' },
 };
@@ -152,7 +152,7 @@ function Body({ card, today }: { card: Card; today: Date }): ReactNode {
 
 /** What a card says when its data is not whole. */
 function Condition({ card }: { card: Card }): ReactNode {
-  if (card.state === 'paused' && !card.source?.readAt) return <Lines>Apagaste esta lectura y no hay nada guardado. Se enciende en Ajustes, Conexiones.</Lines>;
+  if (card.state === 'paused' && !card.source?.readAt) return <Lines>{pausedWords()}</Lines>;
   if (card.state === 'first_time') return <Lines>Todavía no leí esto. En la próxima lectura aparece aquí.</Lines>;
   if (card.state === 'no_data' && card.key !== 'dinero') return <Lines>Sin dato: mikampus todavía no puede leer esto.</Lines>;
   return null;
@@ -181,7 +181,7 @@ function SoonCard({ card, today }: { card: Card; today: Date }) {
   const failed = card.state === 'failed' && card.source;
   const condition = Condition({ card });
   return (
-    <CardLink to={to} title={title} meta={stale ? <Tag>{stale}</Tag> : <Glyph name="siguiente" />}>
+    <CardLink to={to} title={title} meta={stale ? <Tag>{stale}</Tag> : <Icon name="abrir" />}>
       <span className="flex items-end justify-between gap-4">
         <span className="flex min-w-0 flex-col gap-2">
           {failed && card.source && (
@@ -194,7 +194,7 @@ function SoonCard({ card, today }: { card: Card; today: Date }) {
           )}
           {condition ?? <Body card={card} today={today} />}
           {card.state === 'paused' && card.source?.readAt && (
-            <Lines>{sentence(`Apagaste esta lectura; lo que ves es de ${atWords(readAtLabel(card.source.readAt) ?? 'antes')}`)} Se enciende en Ajustes, Conexiones.</Lines>
+            <Lines>{pausedWords(atWords(readAtLabel(card.source.readAt) ?? 'antes'))}</Lines>
           )}
         </span>
         <Figure card={card} />
@@ -206,23 +206,33 @@ function SoonCard({ card, today }: { card: Card; today: Date }) {
 function LaterRow({ card, today }: { card: Card; today: Date }) {
   const { title, glyph } = META[card.key];
   const to = destination(card);
-  const text = card.state === 'paused' ? 'en pausa, la apagaste en Ajustes' : card.state === 'first_time' || card.state === 'no_data' ? 'sin dato todavía' : laterLine(card, today);
+  const enrolled = card.key === 'inscripcion' ? enrolledLine(card) : null;
+  const text = enrolled ? enrolled : card.state === 'paused' ? 'en pausa, la apagaste en Ajustes' : card.state === 'first_time' || card.state === 'no_data' ? 'sin dato todavía' : laterLine(card, today);
   return (
     <Link
       to={to}
       className="text-pv-ink hover:bg-pv-ink/[0.055] grid min-h-11 grid-cols-[20px_minmax(0,1fr)_auto] items-center gap-x-3 rounded-[var(--pv-r-key)] px-1 py-2 no-underline"
     >
-      <Glyph name={glyph} className="text-pv-body size-5" />
+      <Icon name={glyph} className="text-pv-body size-5" />
       <span className="min-w-0 text-base leading-[22px]">
         <span className="font-semibold">{title}</span>
         <span className="text-pv-body">: {text}</span>
       </span>
       <span className="text-pv-mute flex items-center gap-1 text-sm leading-5">
         {card.daysLeft !== null && <span className="font-mono">{daysFigure(card.daysLeft)}</span>}
-        <Glyph name="siguiente" />
+        <Icon name="abrir" />
       </span>
     </Link>
   );
+}
+
+/** Already enrolled in the next term: that is the news, whatever the window says. */
+function enrolledLine(card: Card): string | null {
+  const enrolled = obj(card.summary.enrolled);
+  const term = enrolled ? str(enrolled.term) : null;
+  if (!enrolled || !term) return null;
+  const credits = num(enrolled.credits);
+  return `lista para ${term.toLowerCase()}, ${credits === null ? plural(num(enrolled.courses) ?? 0, 'materia', 'materias') : plural(credits, 'crédito', 'créditos')}`;
 }
 
 function laterLine(card: Card, today: Date): string {

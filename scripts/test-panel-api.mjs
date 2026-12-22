@@ -218,7 +218,7 @@ try {
   assert.deepEqual(keys(hoy.board.soon), ['tramites', 'notas'], 'lo que pide acción sin fecha va arriba');
   assert.deepEqual(keys(hoy.board.later), ['dinero', 'inscripcion']);
   const dinero = hoy.board.later[0];
-  assert.equal(dinero.state, 'no_data', 'no hay tabla de pagos: sin dato');
+  assert.equal(dinero.state, 'first_time', 'la cuenta nunca se leyó: no es "no debes nada"');
   assert.equal(dinero.summary.owed, null, 'y ningún monto inventado');
   const tramites = hoy.board.soon[0];
   assert.equal(tramites.state, 'ok');
@@ -295,6 +295,11 @@ try {
   assert.deepEqual(notas.term, { label: '2027-1', startDate: '2027-01-11' });
   const oddItem = db.prepare("SELECT item_id AS id FROM pva_grade_item WHERE course_id = 501 AND itemtype = 'mod' LIMIT 1").get().id;
   db.prepare("INSERT INTO pva_grade_change (item_id, kind, new_raw_src, detected_at) VALUES (?, 'published', '5', ?)").run(oddItem, s('2027-01-19T12:00'));
+  assert.equal(odd.ended, false, 'sin fecha de fin sigue corriendo');
+  db.prepare('UPDATE pva_course SET enddate = ? WHERE course_id = 501').run(s('2027-01-01T00:00'));
+  const ended = (await call('GET', '/notas')).body;
+  assert.equal(ended.courses.find((entry) => entry.courseId === 501).ended, true, 'terminó hace más de dos semanas');
+  db.prepare('UPDATE pva_course SET enddate = NULL WHERE course_id = 501').run();
   const fresh = (await call('GET', '/notas')).body;
   assert.equal(fresh.courses.find((entry) => entry.courseId === 501).hasNewGrade, true);
   assert.equal(fresh.courses.find((entry) => entry.courseId === 502).hasNewGrade, false, 'solo la materia que la tiene');

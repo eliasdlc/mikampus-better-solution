@@ -23,6 +23,10 @@ if (isLinkedWorktree() && isDefaultDatabase(DB_PATH)) assertNotWorktreeMigration
 // instead of failing with "database is locked".
 db.exec('PRAGMA busy_timeout = 2000');
 db.exec('PRAGMA journal_mode = WAL');
+// In WAL mode NORMAL cannot corrupt the file: a power cut loses at most the
+// last instant, which the next sync reads again. FULL made every small write
+// wait for the disk with the whole server stopped behind it.
+db.exec('PRAGMA synchronous = NORMAL');
 db.exec('PRAGMA foreign_keys = ON');
 
 // Antes de crear nada: ¿esta base ya existía? El esquema baseline de abajo es

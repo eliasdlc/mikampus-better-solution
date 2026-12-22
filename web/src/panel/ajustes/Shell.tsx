@@ -2,13 +2,12 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { fetchStatus } from '../../lib/api.ts';
-import { Icon } from '../ui/Icon.tsx';
+import { Icon, type IconName } from '../ui/Icon.tsx';
 import { PageHeader } from '../ui/PageHeader.tsx';
 import { PERMISSIONS_KEY, fetchPermissions } from './agentes/api.ts';
 import { agentsLine } from './agentes/rules.ts';
 import { fetchCards, fetchReading, fetchSync } from './api.ts';
 import { fetchAvisos } from './avisos/api.ts';
-import { Glyph, type GlyphName } from './glyphs.tsx';
 import { accountState, avisosLine, cardsLine, connectionsLine, dataLine, type IndexLine } from './status.ts';
 
 // The shell of Ajustes (DESIGN.md, "Ajustes (ronda 4)"). On the phone, an index
@@ -18,7 +17,7 @@ import { accountState, avisosLine, cardsLine, connectionsLine, dataLine, type In
 
 export type Slug = 'conexiones' | 'agentes' | 'tarjetas' | 'avisos' | 'datos' | 'mas';
 
-export const SECTIONS: { slug: Exclude<Slug, 'mas'>; title: string; glyph: GlyphName | 'conexion' }[] = [
+export const SECTIONS: { slug: Exclude<Slug, 'mas'>; title: string; glyph: IconName }[] = [
   { slug: 'conexiones', title: 'Conexiones', glyph: 'conexion' },
   { slug: 'agentes', title: 'Agentes de IA', glyph: 'agente' },
   { slug: 'tarjetas', title: 'Tarjetas de Hoy', glyph: 'tablero' },
@@ -67,13 +66,11 @@ function useIndexLines(): Record<Slug, IndexLine> {
   };
 }
 
-function SectionIcon({ glyph, active }: { glyph: GlyphName | 'conexion'; active: boolean }) {
+// Only "Conexiones" fills when it is the open section: the others never had the
+// duotone layer drawn here, and adding it is a design change.
+function SectionIcon({ glyph, active }: { glyph: IconName; active: boolean }) {
   const tone = active ? 'text-pv-ac' : 'text-pv-body';
-  return glyph === 'conexion' ? (
-    <Icon name="conexion" duotone={active} className={`mt-0.5 size-5 ${tone}`} />
-  ) : (
-    <Glyph name={glyph} className={`mt-0.5 size-5 ${tone}`} />
-  );
+  return <Icon name={glyph} duotone={active && glyph === 'conexion'} className={`mt-0.5 size-5 ${tone}`} />;
 }
 
 /** The index: five sections in a card, then "Más opciones" as one quiet line. */
@@ -99,7 +96,7 @@ export function SettingsIndex({ current, wide }: { current: Slug | null; wide: b
                   <span className={`block text-base leading-[22px] ${active ? 'font-bold' : 'font-semibold'}`}>{section.title}</span>
                   <span className={`block text-sm leading-5 ${line.asks ? 'text-pv-ink font-semibold' : 'text-pv-body'}`}>{line.text}</span>
                 </span>
-                {!wide && <Glyph name="abrir" className="text-pv-body size-4 self-center" />}
+                {!wide && <Icon name="abrir" className="text-pv-body size-4 self-center" />}
               </Link>
             </li>
           );
@@ -116,7 +113,7 @@ export function SettingsIndex({ current, wide }: { current: Slug | null; wide: b
           {MORE.title}
           <span className="text-pv-mute sr-only lg:not-sr-only lg:block lg:text-sm">{lines.mas.text}</span>
         </span>
-        {!wide && <Glyph name="abrir" className="size-4" />}
+        {!wide && <Icon name="abrir" className="size-4" />}
       </Link>
     </nav>
   );

@@ -71,7 +71,7 @@ try {
   const sinSesion = await orchestrator.runSync(USER, { force: true, emit: () => {} });
   const horarioPausado = statusOf(sinSesion, 'mySchedule');
   assert.equal(horarioPausado.status, 'paused', 'sin sesión el horario queda pausado');
-  assert.match(horarioPausado.reason, /iniciá sesión/i, 'la pausa explica qué falta');
+  assert.match(horarioPausado.reason, /inicia sesión/i, 'la pausa explica qué falta');
   assert.equal(statusOf(sinSesion, 'terms').status, 'updated', 'lo que no necesita portal sigue corriendo');
   assert.equal(calls.filter((key) => key === 'mySchedule').length, 0, 'una pausa no ejecuta la operación');
 
@@ -289,25 +289,6 @@ try {
   assert.ok(!calls.includes('pvaIdentity'), 'sus dependientes no la arrastran de vuelta antes de la espera');
   await orchestrator.syncTick(USER, { now: Date.parse(identidad.retryAt) + 1_000, emit: () => {} });
   assert.ok(calls.includes('pvaIdentity'), 'y cumplida la espera se reintenta');
-
-  // Account and evaluation ship off: built, but never scheduled until the
-  // owner's first live reading takes them out of UNVERIFIED_SOURCES.
-  for (const key of ['account', 'evaluations']) {
-    assert.ok(orchestrator.UNVERIFIED_SOURCES[key], `${key} is named in UNVERIFIED_SOURCES with its reason`);
-    assert.match(orchestrator.UNVERIFIED_SOURCES[key], /primera lectura en vivo/);
-    assert.ok(!orchestrator.SOURCES.some((source) => source.key === key), `${key} is not in the registry while unverified`);
-    assert.equal(orchestrator.gatedSource(key)?.needsPortal, true, `${key} exists and needs MiCampus`);
-    assert.equal(orchestrator.isUnverifiedSource(key), true);
-    assert.throws(() => orchestrator.orderedSources([key]), /desconocida/, `${key} cannot be asked for by a request`);
-  }
-  db.prepare('DELETE FROM sync_sources').run();
-  calls.length = 0;
-  await orchestrator.runSync(USER, { force: true, emit: () => {} });
-  assert.ok(!calls.includes('account') && !calls.includes('evaluations'), 'a full sync never reaches them');
-  const restore = orchestrator.liftUnverifiedSources(['account']);
-  assert.equal(orchestrator.isUnverifiedSource('account'), false, 'a test can lift the gate in-process');
-  restore();
-  assert.equal(orchestrator.isUnverifiedSource('account'), true, 'and put it back');
 
   console.log(
     '✓ sync: orden por dependencias, una sola operación por fuente, relevancia por ciclo, prioridad de inscripción, reanudación sin replay y espera tras un fallo'

@@ -1,5 +1,6 @@
 import { getJSON, send } from '../../lib/api.ts';
 import type { DoneItem, PendingItem } from '../../../../src/shared/panel/procedures.ts';
+import type { Pause } from '../ui/paused.ts';
 
 // The answer of GET /api/panel/tramites (src/panelApi.js, rules in
 // src/shared/panel/procedures.ts). Every time is ISO with the Santo Domingo
@@ -12,13 +13,15 @@ export type SourceRead = {
   platform: string;
   status: 'ok' | 'stale' | 'failing' | 'never_synced' | 'not_applicable';
   lastSuccessAt: string | null;
+  /** The student turned this reading off in Ajustes. */
+  paused?: Pause;
 } | null;
 
 export type TramitesPage = {
   generatedAt: string;
   sources: { holds: SourceRead; evaluations: SourceRead };
-  /** `known: false` while the evaluation has no reading: `sin_verificar` (switched off) or `sin_lectura`. */
-  evaluations: { known: true } | { known: false; reason: 'sin_verificar' | 'sin_lectura'; message?: string };
+  /** `known: false` while the evaluation has no reading. */
+  evaluations: { known: true } | { known: false; reason: 'sin_lectura' };
   pending: PendingItem[];
   done: DoneItem[];
 };

@@ -83,7 +83,7 @@ export function saveCourseTotals(userId, payload, { now = Date.now() } = {}) {
 
 export async function syncCourseTotals(userId, { call = callPva, now = Date.now() } = {}) {
   const userid = moodleUserId(userId);
-  if (!userid) throw new Error('La PVA todavía no sabe quién sos: falta sincronizar la identidad');
+  if (!userid) throw new Error('La PVA todavía no sabe quién eres: falta sincronizar la identidad');
   const payload = await call('gradereport_overview_get_course_grades', { userid });
   return saveCourseTotals(userId, payload, { now });
 }

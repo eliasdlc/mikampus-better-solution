@@ -13,7 +13,7 @@ import { latestScheduledTerm } from './peoplesoft/mySchedule.js';
 import { readHolds } from './peoplesoft/holds.js';
 import { readEnrollmentWindows } from './peoplesoft/enrollmentWindows.js';
 import { readSourceFacts } from './sourceFacts.js';
-import { SOURCES, gatedSource } from './syncOrchestrator.js';
+import { SOURCES } from './syncOrchestrator.js';
 import { pausedSources } from './readingPrefs.js';
 import { assessSources } from './shared/sourceHealth.ts';
 import { DAY, dayKeyToMs, localDayKey, toLocalIso } from './shared/panel/time.ts';
@@ -25,7 +25,6 @@ import { dineroSummary, dueRows, estimateNextTerm } from './shared/panel/finance
 import { buildProcedures, evaluationsSummary } from './shared/panel/procedures.ts';
 import { ACCOUNT_LINKS, readAccount } from './peoplesoft/account.js';
 import { readEvaluations } from './peoplesoft/evaluations.js';
-import { UNVERIFIED_SOURCES, isUnverifiedSource } from './syncOrchestrator.js';
 import { degreePathFor } from './recommendations.js';
 
 const SECOND = 1000;
@@ -38,15 +37,9 @@ function sourceHealth(userId, now) {
   return new Map(assessSources(facts, now).map((health) => [health.key, health]));
 }
 
-// What the student turned off in Ajustes, the sources still waiting for their
-// first live reading included: a switch the student moved holds for them too.
-function turnedOff() {
-  const gated = Object.keys(UNVERIFIED_SOURCES).map(gatedSource).filter(Boolean);
-  return pausedSources([...SOURCES, ...gated.filter((source) => !SOURCES.includes(source))]);
-}
-
+// What the student turned off in Ajustes.
 function withPause(source) {
-  const paused = turnedOff().get(source.key);
+  const paused = pausedSources(SOURCES).get(source.key);
   return paused ? { ...source, paused } : source;
 }
 
@@ -61,7 +54,7 @@ function cardSource(health, key) {
 // The board card of a paused source: state `paused` and the switch, the last
 // reading kept in `source.readAt`.
 function withPausedCards(board) {
-  const paused = turnedOff();
+  const paused = pausedSources(SOURCES);
   const mark = (card) => {
     const pause = card.source ? paused.get(card.source.key) : null;
     return pause ? { ...card, state: 'paused', paused: pause } : card;
@@ -203,6 +196,29 @@ function readHoldEntries(userId) {
 
 const PLATFORM_OF_KIND = { deadline: 'pva', class: 'micampus', hold: 'micampus' };
 
+// Opening Hoy reads, and nearly every read finds the same thing. Writing it
+// again made the whole server wait for the disk (17 s on a busy one), so an
+// equal read writes nothing, except once a day to renew `read_at`, which the
+// monthly clean-up of deadlines looks at.
+function sameSnapshot(previous, entries, now) {
+  const known = new Map(previous.map((row) => [row.key, row]));
+  const same = entries.every((entry) => {
+    const row = known.get(entry.key);
+    return (
+      row !== undefined &&
+      row.kind === entry.kind &&
+      row.value === entry.value &&
+      row.label === entry.label &&
+      (row.courseId ?? null) === (entry.courseId ?? null) &&
+      now >= row.readAt && now - row.readAt < DAY
+    );
+  });
+  // Classes and holds are replaced whole: one that left is a change.
+  const replaced = new Set(entries.map((entry) => entry.kind).filter((kind) => kind !== 'deadline'));
+  const count = (rows) => rows.filter((row) => replaced.has(row.kind)).length;
+  return same && count(previous) === count(entries);
+}
+
 /**
  * Compares this read with the last one and writes what moved. A kind that came
  * back empty keeps its previous snapshot: an empty read is not a change.
@@ -211,8 +227,9 @@ const PLATFORM_OF_KIND = { deadline: 'pva', class: 'micampus', hold: 'micampus' 
  */
 export function recordSnapshot(userId, entries, now) {
   const previous = db
-    .prepare('SELECT subject_key AS key, kind, value, label, course_id AS courseId FROM panel_snapshot WHERE user_id = ?')
+    .prepare('SELECT subject_key AS key, kind, value, label, course_id AS courseId, read_at AS readAt FROM panel_snapshot WHERE user_id = ?')
     .all(userId);
+  if (sameSnapshot(previous, entries, now)) return [];
   const changes = diffSnapshot(previous, entries);
   const kinds = new Set(entries.map((entry) => entry.kind));
 
@@ -292,7 +309,7 @@ function newGradeItems(userId, now) {
 function readCourses(userId) {
   return db
     .prepare(
-      `SELECT course_id AS courseId, COALESCE(displayname, fullname) AS name, shortname
+      `SELECT course_id AS courseId, COALESCE(displayname, fullname) AS name, shortname, enddate AS endsAt
        FROM pva_course WHERE user_id = ? AND hidden = 0 AND missing_since IS NULL
        ORDER BY COALESCE(displayname, fullname)`
     )
@@ -329,8 +346,19 @@ function courseItems(userId, courseId) {
     }));
 }
 
-function courseSummary(course, items) {
-  return { courseId: course.courseId, name: course.name, shortname: course.shortname, standing: courseStanding(items) };
+// The PVA leaves a course of an earlier term in the list for months. It stays,
+// since the professor may still grade it, but two weeks after its end date it
+// no longer competes with what the student is taking.
+const ENDED_AFTER_MS = 14 * 24 * 60 * 60 * SECOND;
+
+function courseSummary(course, items, now) {
+  return {
+    courseId: course.courseId,
+    name: course.name,
+    shortname: course.shortname,
+    ended: course.endsAt != null && fromSeconds(course.endsAt) + ENDED_AFTER_MS < now,
+    standing: courseStanding(items),
+  };
 }
 
 function courseDetail(userId, course, now) {
@@ -351,28 +379,10 @@ function courseDetail(userId, course, now) {
   const pending = counted
     .filter((item) => item.raw === null || item.hidden)
     .map((item) => ({ id: item.id, name: item.name, dueAt: item.dueAt === null ? null : toLocalIso(item.dueAt), max: item.grademax }));
-  return { ...courseSummary(course, items), graded, pending };
+  return { ...courseSummary(course, items, now), graded, pending };
 }
 
 // ── Dinero and Trámites ────────────────────────────────────────────────────
-
-// The account and the evaluation are not in SOURCE_DESCRIPTORS until their
-// first live reading (UNVERIFIED_SOURCES in src/syncOrchestrator.js), so their
-// health is read from sync_log here: the last outcome, and when it last worked.
-function readerSource(userId, health, key) {
-  const listed = cardSource(health, key);
-  if (listed) return listed;
-  const last = db
-    .prepare('SELECT status FROM sync_log WHERE user_id = ? AND kind = ? ORDER BY id DESC LIMIT 1')
-    .get(userId, key);
-  const ok = db
-    .prepare("SELECT finished_at AS at FROM sync_log WHERE user_id = ? AND kind = ? AND status = 'ok' ORDER BY id DESC LIMIT 1")
-    .get(userId, key);
-  const status = !last ? 'never_synced' : last.status === 'ok' ? 'ok' : 'failing';
-  return withPause({ key, platform: 'micampus', status, lastSuccessAt: ok?.at ?? null });
-}
-
-const gated = (key) => ({ reason: 'sin_verificar', message: UNVERIFIED_SOURCES[key] });
 
 // Credits enrolled this term, one value per course: a lab section is not a
 // second course. Null when any course does not say its credits.
@@ -392,6 +402,20 @@ export function enrolledCredits(userId, term) {
   return rows.reduce((sum, row) => sum + Number(row.credits), 0);
 }
 
+// Between terms the enrollment that matters is already done: the next term and
+// its credits. Null when the student is not enrolled in it (or it is unknown).
+function enrolledNext(userId, now) {
+  const next = readTerms(new Date(now)).next;
+  if (!next) return null;
+  const count = db
+    .prepare(
+      `SELECT COUNT(DISTINCT course_id) AS n FROM enrollments
+       WHERE user_id = ? AND status = 'enrolled' AND term IN (?, ?)`
+    )
+    .get(userId, next.code ?? '', next.label ?? '').n;
+  return count > 0 ? { term: next.label, courses: count, credits: enrolledCredits(userId, next) } : null;
+}
+
 // The next term of the curriculum: the first term of the degree path.
 function nextTermCredits(userId, label) {
   try {
@@ -404,8 +428,7 @@ function nextTermCredits(userId, label) {
 }
 
 function accountView(userId, now, health) {
-  if (isUnverifiedSource('account')) return { source: null, ...gated('account'), account: null };
-  const source = readerSource(userId, health, 'account');
+  const source = cardSource(health, 'account');
   const account = readAccount(userId);
   return account ? { source, account } : { source, reason: 'sin_lectura', account: null };
 }
@@ -418,7 +441,7 @@ function dineroCard(userId, now, health) {
       source: view.source,
       dueAt: null,
       payment: false,
-      summary: { owed: null, currency: null, next: null, reason: view.reason, ...(view.message ? { message: view.message } : {}) },
+      summary: { owed: null, currency: null, next: null, reason: view.reason },
     };
   }
   const summary = dineroSummary(view.account.charges);
@@ -432,8 +455,7 @@ function dineroCard(userId, now, health) {
 }
 
 function evaluationsView(userId, health) {
-  if (isUnverifiedSource('evaluations')) return { source: null, ...gated('evaluations'), evaluations: null };
-  const source = readerSource(userId, health, 'evaluations');
+  const source = cardSource(health, 'evaluations');
   // An empty list is only "none" after a reading that worked.
   if (!source.lastSuccessAt) return { source, reason: 'sin_lectura', evaluations: null };
   return { source, evaluations: readEvaluations(userId) };
@@ -447,7 +469,6 @@ function dineroPage(userId, now) {
     return {
       ...base,
       reason: view.reason,
-      ...(view.message ? { message: view.message } : {}),
       owed: null,
       balance: null,
       due: [],
@@ -496,7 +517,7 @@ function tramitesPage(userId, now) {
     sources: { holds: cardSource(health, 'holds'), evaluations: view.source },
     evaluations: view.evaluations
       ? { known: true }
-      : { known: false, reason: view.reason, ...(view.message ? { message: view.message } : {}) },
+      : { known: false, reason: view.reason },
     pending,
     done,
   };
@@ -518,7 +539,9 @@ function boardInputs(userId, now, health) {
   const window = readEnrollmentWindows(userId).windows.find((w) => String(w.endsAt).slice(0, 10) >= today) ?? null;
   const windowStart = window ? (window.precision === 'date' ? dayKeyToMs(window.startsAt) : Date.parse(window.startsAt)) : null;
 
-  const courses = readCourses(userId).map((course) => courseSummary(course, courseItems(userId, course.courseId)));
+  const courses = readCourses(userId)
+    .map((course) => courseSummary(course, courseItems(userId, course.courseId), now))
+    .filter((course) => !course.ended);
   const worst = mostUrgent(courses);
 
   const evaluations = evaluationsView(userId, health);
@@ -536,6 +559,7 @@ function boardInputs(userId, now, health) {
         window: window ? { termCode: window.termCode, startsAt: window.startsAt, endsAt: window.endsAt, precision: window.precision } : null,
         blockingHolds: blocking,
         unknownHolds,
+        enrolled: enrolledNext(userId, now),
       },
     },
     {
@@ -739,7 +763,7 @@ export function createPanelRouter({ clock = () => Date.now() } = {}) {
       const fresh = newGradeItems(req.userId, now);
       const courses = readCourses(req.userId).map((course) => {
         const items = courseItems(req.userId, course.courseId);
-        return { ...courseSummary(course, items), hasNewGrade: items.some((item) => fresh.has(item.id)) };
+        return { ...courseSummary(course, items, now), hasNewGrade: items.some((item) => fresh.has(item.id)) };
       });
       const current = readTerms(new Date(now)).current;
       res.json({

@@ -76,13 +76,13 @@ export function OwedCard({ page, state }: { page: DineroPage; state: DineroState
   const cycle = dueCycle(page.due);
   const meta = cycle ? `ciclo ${cycle}` : undefined;
 
-  if (state === 'gated' || state === 'unread') {
+  if (state === 'unread') {
     return (
       <Card title="Lo que debes">
         <p className="text-pv-ink m-0 text-lg leading-[26px] font-semibold">Todavía no leo tu cuenta de MiCampus.</p>
         <p className="text-pv-body m-0 text-base leading-6">
-          {state === 'gated'
-            ? 'Esta lectura se enciende después de una primera prueba en vivo. Hasta entonces no sé qué debes ni para cuándo, y no lo supongo.'
+          {page.source?.paused
+            ? 'Aún no se ha guardado ninguna lectura de tu cuenta.'
             : 'Aún no se ha guardado ninguna lectura de tu cuenta. Se lee con la próxima sincronización.'}
         </p>
         <p className="text-pv-body m-0 text-base leading-6">Lo que debes y lo que has pagado está en MiCampus.</p>
@@ -153,7 +153,7 @@ function Quiet({ children }: { children: ReactNode }) {
 }
 
 export function HistoryCard({ page, state }: { page: DineroPage; state: DineroState }) {
-  const blind = state === 'gated' || state === 'unread';
+  const blind = state === 'unread';
   const rows = recentPayments(page.history);
   return (
     <Card title="Historial de pagos">
@@ -180,7 +180,7 @@ export function HistoryCard({ page, state }: { page: DineroPage; state: DineroSt
 
 export function EstimateCard({ page, state }: { page: DineroPage; state: DineroState }) {
   const estimate: Estimate | null = page.nextTerm;
-  const blind = state === 'gated' || state === 'unread';
+  const blind = state === 'unread';
 
   if (blind || !estimate) {
     return (

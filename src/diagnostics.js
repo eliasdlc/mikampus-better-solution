@@ -116,7 +116,7 @@ export function listDiagnostics() {
 // devuelve exactamente qué se copió para que pueda revisarlo antes de adjuntar
 // nada: una captura del portal sigue siendo PII fuera de app-data.
 export function exportDiagnostics(targetDir) {
-  if (!targetDir) throw new Error('Indicá a qué carpeta exportar los diagnósticos');
+  if (!targetDir) throw new Error('Indica a qué carpeta exportar los diagnósticos');
   const resolved = path.resolve(targetDir);
   fs.mkdirSync(resolved, { recursive: true });
   const exported = [];

@@ -64,7 +64,7 @@ import { CONNECTION_HEADER, own, TOOL_AREAS } from './shared/permissions.ts';
 //      si el digest no es el mismo (cambió el texto, un archivo, o el carrito
 //      del portal ya no es el que se mostró) se rechaza y el token se quema.
 //
-// El sí lo da Elias en la conversación, al ver el preview. El token no es esa
+// El sí lo da el estudiante en la conversación, al ver el preview. El token no es esa
 // confirmación: es lo que garantiza que lo que se ejecuta es exactamente lo
 // que él vio.
 //
@@ -120,12 +120,12 @@ export function consumeToken(token, kind, digest, { now = Date.now() } = {}) {
   const key = sha256(String(token ?? ''));
   const entry = tokens.get(key);
   tokens.delete(key);
-  if (!entry) throw laneError('confirmToken desconocido o ya usado. Pedí un preview nuevo.', 409);
-  if (entry.expiresAt <= now) throw laneError('El confirmToken venció. Pedí un preview nuevo y mostráselo a Elias.', 409);
+  if (!entry) throw laneError('confirmToken desconocido o ya usado. Pide un preview nuevo.', 409);
+  if (entry.expiresAt <= now) throw laneError('El confirmToken venció. Pide un preview nuevo y muéstraselo al estudiante.', 409);
   if (entry.kind !== kind) throw laneError('Ese confirmToken es de otra acción.', 409);
   if (entry.digest !== digest) {
     throw laneError(
-      'El contenido cambió desde el preview (texto, archivos, destino o el estado del portal). No se ejecutó nada: pedí un preview nuevo.',
+      'El contenido cambió desde el preview (texto, archivos, destino o el estado del portal). No se ejecutó nada: pide un preview nuevo.',
       409
     );
   }
@@ -289,7 +289,7 @@ export const ACTIONS = {
     prepare(ctx, args) {
       const files = resolveFiles(args.files ?? []);
       const preview = previewSubmission(ctx.userId, args.assignmentId, { body: args.text ?? '', files, purpose: 'guardar' });
-      if (!preview) return { blockers: ['Esa tarea no está en el aula sincronizada. Corré sync_now con pvaAssignments.'] };
+      if (!preview) return { blockers: ['Esa tarea no está en el aula sincronizada. Corre sync_now con pvaAssignments.'] };
       const blockers = [...preview.blockers];
       if (!preview.drafts && preview.requiresStatement) {
         blockers.push(
@@ -328,7 +328,7 @@ export const ACTIONS = {
         body: args.text ?? '',
         files: prepared.files,
         // La confirmación escrita del flujo web es el nombre de la tarea; acá
-        // la confirmación es el token atado al preview que Elias aprobó.
+        // la confirmación es el token atado al preview que el estudiante aprobó.
         confirmName: prepared.assignmentName,
         dryRun: false,
         origin: 'mcp',
@@ -351,10 +351,10 @@ export const ACTIONS = {
     schema: z.object({ assignmentId: z.number().int() }),
     prepare(ctx, args) {
       const preview = previewSubmission(ctx.userId, args.assignmentId, { purpose: 'entregar' });
-      if (!preview) return { blockers: ['Esa tarea no está en el aula sincronizada. Corré sync_now con pvaAssignments.'] };
+      if (!preview) return { blockers: ['Esa tarea no está en el aula sincronizada. Corre sync_now con pvaAssignments.'] };
       const blockers = [...preview.blockers];
       if (!preview.drafts) blockers.push('Esta tarea no tiene etapa de borrador: lo que se guardó ya está entregado.');
-      else if (preview.current?.status !== 'draft') blockers.push('No hay un borrador guardado que enviar. Corré sync_now con pvaSubmissions si acabás de guardar.');
+      else if (preview.current?.status !== 'draft') blockers.push('No hay un borrador guardado que enviar. Corre sync_now con pvaSubmissions si acabas de guardar.');
       if (preview.requiresStatement) {
         blockers.push(
           'Esta tarea exige aceptar la declaración de autoría de la PVA. mikampus no acepta declaraciones por nadie: envíala tú en la plataforma.'
@@ -403,7 +403,7 @@ export const ACTIONS = {
     schema: z.object({ postId: z.number().int(), subject: z.string().max(255).optional(), message: z.string().min(1).max(20_000) }),
     prepare(ctx, args) {
       const post = postForWrite(ctx.userId, args.postId);
-      if (!post) return { blockers: ['No conozco ese post. Buscalo con get_pva_forum o get_pva_discussions y usá su postId.'] };
+      if (!post) return { blockers: ['No conozco ese post. Búscalo con get_pva_forum o get_pva_discussions y usa su postId.'] };
       const blockers = post.forumType === 'news' ? ['Es el foro de anuncios del profesor: no se responde ahí.'] : [];
       return {
         blockers,
@@ -509,7 +509,7 @@ export const ACTIONS = {
     schema: z
       .object({ notificationIds: z.array(z.number().int()).max(100).optional(), allUnread: z.boolean().optional() })
       .refine((value) => Boolean(value.notificationIds?.length) !== Boolean(value.allUnread), {
-        message: 'Pasá notificationIds o allUnread: true, uno de los dos',
+        message: 'Pasa notificationIds o allUnread: true, uno de los dos',
       }),
     prepare(ctx, args) {
       const { items, missing } = notificationsForRead(ctx.userId, args.allUnread ? null : args.notificationIds);
@@ -593,7 +593,7 @@ export const ACTIONS = {
       const cart = readCart(ctx.userId);
       const row = cart.rows.find((entry) => (args.classNbr ? entry.classNbr === args.classNbr : entry.courseCode === args.courseCode?.toUpperCase()));
       return {
-        blockers: [...mutationBlockers(), ...(row ? [] : ['Eso no está en el carrito local. Corré sync_now con cart si lo acabás de agregar.'])],
+        blockers: [...mutationBlockers(), ...(row ? [] : ['Eso no está en el carrito local. Corre sync_now con cart si lo acabas de agregar.'])],
         reversible: 'yes',
         undo: 'Se vuelve a agregar con micampus_add_to_cart, si la sección sigue teniendo cupo.',
         preview: { destino: 'MiCampus, carrito', quitar: row ?? null, carritoLeidoHaceMin: minutesSince(cart.syncedAt), efecto: 'Saca la materia del carrito. No toca tu matrícula.' },
@@ -618,7 +618,7 @@ export const ACTIONS = {
     prepare(ctx) {
       const cart = readCart(ctx.userId);
       const blockers = [...mutationBlockers()];
-      if (!cart.rows.length) blockers.push('El carrito local está vacío. Corré sync_now con cart si no lo leíste hoy.');
+      if (!cart.rows.length) blockers.push('El carrito local está vacío. Corre sync_now con cart si no lo leíste hoy.');
       const age = minutesSince(cart.syncedAt);
       return {
         blockers,
@@ -642,7 +642,7 @@ export const ACTIONS = {
       return rows;
     },
     async execute(ctx) {
-      const result = await scheduler.runEnrollNow(ctx.userId, 'mcp: confirmado por Elias');
+      const result = await scheduler.runEnrollNow(ctx.userId, 'mcp: confirmado por el estudiante');
       return {
         ok: result.ok && result.results.length > 0 && result.results.every((row) => row.success),
         portalResponse: clip(result.ok ? result.results.map((row) => `${row.classLabel}: ${row.message}`) : result.reason),
@@ -685,7 +685,7 @@ export const ACTIONS = {
           materia: course ? `${course.code} ${course.title}` : code,
           secciones: course?.sections.map((section) => ({ classNbr: section.classNbr, seccion: section.section, componente: section.component })) ?? [],
           plazos: deadlines,
-          efecto: 'Da de baja la materia completa (todas sus secciones). Según la fecha puede quedar una W en el récord: mirá plazos.',
+          efecto: 'Da de baja la materia completa (todas sus secciones). Según la fecha puede quedar una W en el récord: mira plazos.',
         },
         bind: { code, sections: course?.sections.map((section) => section.classNbr) ?? [] },
         code,
@@ -852,7 +852,7 @@ export async function prepareAction(ctx, kind, args) {
 }
 
 export async function executeAction(ctx, kind, args, confirmToken) {
-  if (!confirmToken) throw laneError('Falta el confirmToken: primero va el preview (dryRun) y el sí explícito de Elias.', 400);
+  if (!confirmToken) throw laneError('Falta el confirmToken: primero va el preview (dryRun) y el sí explícito del estudiante.', 400);
   // refresh: lo que depende del portal (el carrito) se relee antes de comparar.
   const { action, args: parsed, prepared, digest } = await prepareFor(ctx, kind, args, { refresh: true });
   consumeToken(confirmToken, kind, digest);

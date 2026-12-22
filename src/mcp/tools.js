@@ -575,7 +575,7 @@ function findCourses({ term, codes, query, onlyPending, fitsSchedule, maxResults
   if (!planningTerm) {
     return envelope({
       data: { term: null, courses: [], totalMatches: 0, truncated: false },
-      summary: 'No hay un ciclo de planificación resuelto: pasá el ciclo explícito.',
+      summary: 'No hay un ciclo de planificación resuelto: pasa el ciclo explícito.',
       freshness: read.freshnessFor(['catalog'], { now: now.getTime() }),
       warnings: [],
       unknown: [{ kind: 'ciclo_de_planificacion', reason: 'Ningún ciclo guardado se resolvió como actual ni próximo.' }],
@@ -647,7 +647,7 @@ function findCourses({ term, codes, query, onlyPending, fitsSchedule, maxResults
         'El campus de una sección solo se conoce si el portal lo escribió; donde campusKnown es false, mikampus no lo sabe.',
       catalogNote: coverage.note,
     },
-    summary: `${filtered.length} materia(s) en ${planningTerm}${term ? '' : ' (por defecto el próximo ciclo; pasá term para otro)'}${filtered.length > limited.length ? `, se devuelven ${limited.length}` : ''}.${fitsSchedule && !enrolledMeetings ? ' Sin permiso para leer el horario, no se filtró por choques.' : ''}`,
+    summary: `${filtered.length} materia(s) en ${planningTerm}${term ? '' : ' (por defecto el próximo ciclo; pasa term para otro)'}${filtered.length > limited.length ? `, se devuelven ${limited.length}` : ''}.${fitsSchedule && !enrolledMeetings ? ' Sin permiso para leer el horario, no se filtró por choques.' : ''}`,
     freshness: read.freshnessFor(['catalog', 'mySchedule'], { now: now.getTime() }),
     warnings: coverage.warnings,
     unknown: [{ kind: 'prerrequisitos', reason: 'El portal no expone prerrequisitos por materia: mikampus no los conoce.' }],
@@ -663,7 +663,7 @@ function suggestLoad({ term, maxCredits, now, scope }) {
   if (!planningTerm) {
     return envelope({
       data: null,
-      summary: 'No hay un ciclo de planificación resuelto: pasá el ciclo explícito.',
+      summary: 'No hay un ciclo de planificación resuelto: pasa el ciclo explícito.',
       freshness: read.freshnessFor(['catalog', 'advisement'], { now: now.getTime() }),
       warnings: [],
       unknown: [{ kind: 'ciclo_de_planificacion', reason: 'Ningún ciclo guardado se resolvió como actual ni próximo.' }],
@@ -1581,7 +1581,7 @@ function pending({ days, overdueDays, term, includeDone, now }) {
   if (result.counts.noAccess) {
     warnings.push({
       kind: 'pva_sin_acceso',
-      detail: `${result.counts.noAccess} actividad(es) existen pero la PVA responde que no tenés acceso (suele ser una restricción del profesor). El sync ya no las consulta.`,
+      detail: `${result.counts.noAccess} actividad(es) existen pero la PVA responde que no tienes acceso (suele ser una restricción del profesor). El sync ya no las consulta.`,
     });
   }
   if (result.counts.quizzesWithoutTracking) {

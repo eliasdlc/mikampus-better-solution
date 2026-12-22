@@ -4,7 +4,8 @@ import { Card } from '../ui/Card.tsx';
 import { MainKey, SecondaryKey } from '../ui/Keys.tsx';
 import { PageHeader } from '../ui/PageHeader.tsx';
 import { Skeleton } from '../ui/Skeleton.tsx';
-import { EmptyState, OfflineState } from '../ui/States.tsx';
+import { pausedSource } from '../ui/paused.ts';
+import { EmptyState, OfflineState, PausedState } from '../ui/States.tsx';
 import { fetchTramites } from '../tramites/api.ts';
 import { DoneFold, EvaluationCard, HoldCard, UnknownEvaluationCard } from '../tramites/Cards.tsx';
 import { HoldsCard } from '../tramites/HoldsCard.tsx';
@@ -34,6 +35,7 @@ export function Tramites() {
 
   const truth = evaluationsTruth(page.evaluations);
   const holds = holdsOf(page.pending);
+  const paused = pausedSource(page.sources.holds, page.sources.evaluations);
   // "Nada pendiente" is the card's to say, and only with both readings (isAllClear).
   const hint = page.pending.length > 0 ? summaryLine(page.pending) : undefined;
   // The orange key is the first pending item's; if nothing is pending it is the way out.
@@ -45,6 +47,7 @@ export function Tramites() {
       <PageHeader title="Trámites" back={{ to: '/hoy' }} hint={hint} />
       <div className="flex flex-col gap-4">
         {query.isError && <OfflineState readAt={readAtWords(page.sources.evaluations ?? page.sources.holds, now)} action={retry} />}
+        {paused && <PausedState readAt={readAtWords(paused, now)} />}
         <div className="grid items-start gap-4 min-[1100px]:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
           <div className="flex flex-col gap-4">
             {page.pending.map((item, index) =>
@@ -60,8 +63,8 @@ export function Tramites() {
               <Card title="Evaluación profesoral">
                 <p className="text-pv-ink m-0 text-lg leading-[26px] font-semibold">Todavía no leo tu evaluación profesoral.</p>
                 <p className="text-pv-body m-0 text-base leading-6">
-                  {truth === 'gated'
-                    ? 'Esta lectura se enciende después de una primera prueba en vivo. Hasta entonces no sé si tienes evaluaciones pendientes, y no lo supongo.'
+                  {page.sources.evaluations?.paused
+                    ? 'Aún no se ha guardado ninguna lectura.'
                     : 'Aún no se ha guardado ninguna lectura. Se lee con la próxima sincronización.'}{' '}
                   Se llena en MiCampus.
                 </p>

@@ -13,7 +13,7 @@ import { QuietButton, RedKey, SecondaryKey } from '../ui/Keys.tsx';
 import { Sheet } from '../ui/Sheet.tsx';
 import { Skeleton } from '../ui/Skeleton.tsx';
 import { OfflineState } from '../ui/States.tsx';
-import { Glyph } from './glyphs.tsx';
+import { Icon } from '../ui/Icon.tsx';
 import { Command, Field, Group, Outcome, Panel } from './pieces.tsx';
 import { sentence } from '../format.ts';
 import { bytes, passwordPlace, whenRead } from './status.ts';
@@ -81,7 +81,7 @@ export function MisDatos() {
               meta="Notas, horario, plan e historial, en la carpeta que elijas."
               action={
                 <SecondaryKey onClick={() => setSheet('export')}>
-                  <Glyph name="exportar" className="-ml-1 size-5" />
+                  <Icon name="exportar" className="-ml-1 size-5" />
                   Exportar
                 </SecondaryKey>
               }
@@ -94,7 +94,7 @@ export function MisDatos() {
         <Group title="Dónde viven">
           <div className="bg-pv-sf flex flex-col gap-3 rounded-[var(--pv-r-card)] p-4 shadow-[inset_0_0_0_1px_var(--pv-cardln)] lg:p-5">
             <p className="text-pv-body m-0 flex items-start gap-3 text-[15px] leading-[22px]">
-              <Glyph name="datos" className="mt-px size-5" />
+              <Icon name="datos" className="mt-px size-5" />
               <span>
                 <strong className="text-pv-ink font-semibold">
                   {preview.data ? `En esta laptop, ${bytes(preview.data.totalBytes)}.` : 'En esta laptop.'}
@@ -103,7 +103,7 @@ export function MisDatos() {
               </span>
             </p>
             <p className="text-pv-body m-0 flex items-start gap-3 text-[15px] leading-[22px]">
-              <Glyph name="llave" className="mt-px size-5" />
+              <Icon name="llave" className="mt-px size-5" />
               <span>
                 {place.text} No entran en las copias ni en lo que exportas.
               </span>
@@ -115,7 +115,7 @@ export function MisDatos() {
         <Group title="Borrar todo" hint="Lo único aquí que no se deshace. La universidad no se entera: tus notas y tu inscripción siguen en su sitio.">
           <div>
             <SecondaryKey onClick={() => setSheet('erase')}>
-              <Glyph name="borrar" className="-ml-1 size-5" />
+              <Icon name="borrar" className="-ml-1 size-5" />
               Borrar todo de esta laptop
             </SecondaryKey>
           </div>
@@ -187,7 +187,7 @@ function ExportForm({ onDone }: { onDone?: () => void }) {
       <Field label="Carpeta o disco" value={directory} onChange={setDirectory} placeholder="/media/usb/mikampus" mono />
       <div>
         <SecondaryKey type="submit" disabled={!directory.trim() || exportTo.isPending}>
-          <Glyph name="exportar" className="-ml-1 size-5" />
+          <Icon name="exportar" className="-ml-1 size-5" />
           {exportTo.isPending ? 'Exportando' : 'Exportar'}
         </SecondaryKey>
       </div>
@@ -266,7 +266,7 @@ function EraseSheet({ open, onClose, preview }: { open: boolean; onClose: () => 
             ) : (
               <div>
                 <SecondaryKey onClick={() => setExporting(true)}>
-                  <Glyph name="exportar" className="-ml-1 size-5" />
+                  <Icon name="exportar" className="-ml-1 size-5" />
                   Exportar antes
                 </SecondaryKey>
               </div>

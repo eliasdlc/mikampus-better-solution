@@ -39,7 +39,7 @@ const TICKET_TTL_MS = 3 * 60_000;
 const MAX_ATTEMPTS = 3;
 
 const ENABLE_PUSH =
-  'Abrí mikampus en el teléfono, entrá a Ajustes > Notificaciones y activá las notificaciones en ese dispositivo.';
+  'Abre mikampus en el teléfono, entra a Ajustes, Avisos, y activa las notificaciones en ese dispositivo.';
 
 // Un canal de confirmación caído no puede degradar a "confirmado": cuando no hay
 // dónde entregar el código, la acción no se propone. Esta clase existe para que

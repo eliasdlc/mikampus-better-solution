@@ -46,7 +46,7 @@ function agentTokenValue() {
 async function agentBaseUrl() {
   const state = agentState();
   if (!state.running || !state.port) {
-    throw new Error('El agente de mikampus no está corriendo: arrancalo y volvé a confirmar. No se ejecutó nada.');
+    throw new Error('El agente de mikampus no está corriendo: arráncalo y vuelve a confirmar. No se ejecutó nada.');
   }
   const base = `http://127.0.0.1:${state.port}`;
   const response = await fetch(`${base}/api/health`, {

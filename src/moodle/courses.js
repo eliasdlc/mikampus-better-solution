@@ -103,7 +103,7 @@ export function saveCourses(userId, courses, { now = Date.now() } = {}) {
 
 export async function syncCourses(userId, { call = callPva, now = Date.now() } = {}) {
   const userid = moodleUserId(userId);
-  if (!userid) throw new Error('La PVA todavía no sabe quién sos: falta sincronizar la identidad');
+  if (!userid) throw new Error('La PVA todavía no sabe quién eres: falta sincronizar la identidad');
   const courses = await call('core_enrol_get_users_courses', { userid });
   const result = saveCourses(userId, courses, { now });
   logSync({

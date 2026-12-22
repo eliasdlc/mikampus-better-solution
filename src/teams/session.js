@@ -111,7 +111,7 @@ async function signedIn(page, timeoutMs) {
 export async function withTeamsPage(fn, { env = process.env } = {}) {
   const file = teamsStatePath(env);
   if (!hasTeamsSession(env)) {
-    const err = new Error('No hay sesión de Teams: corré `mikampus teams-login` una vez');
+    const err = new Error('No hay sesión de Teams: corre `mikampus teams-login` una vez');
     err.needsTeamsLogin = true;
     throw err;
   }

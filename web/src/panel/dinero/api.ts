@@ -1,5 +1,6 @@
 import { getJSON } from '../../lib/api.ts';
 import type { Estimate } from '../../../../src/shared/panel/finance.ts';
+import type { Pause } from '../ui/paused.ts';
 
 // The answer of GET /api/panel/dinero (src/panelApi.js, rules in
 // src/shared/panel/finance.ts). Amounts are integer cents with their currency;
@@ -12,6 +13,8 @@ export type SourceRead = {
   platform: string;
   status: 'ok' | 'stale' | 'failing' | 'never_synced' | 'not_applicable';
   lastSuccessAt: string | null;
+  /** The student turned this reading off in Ajustes. */
+  paused?: Pause;
 } | null;
 
 export type DueRow = {
@@ -30,8 +33,8 @@ export type DineroPage = {
   generatedAt: string;
   source: SourceRead;
   links: { pay: string; history: string };
-  /** Why there is no reading: `sin_verificar` (reader switched off), `sin_lectura`, `monedas_distintas`. */
-  reason?: 'sin_verificar' | 'sin_lectura' | 'monedas_distintas';
+  /** Why there is no reading: `sin_lectura`, `monedas_distintas`. */
+  reason?: 'sin_lectura' | 'monedas_distintas';
   message?: string;
   owed: { cents: number; currency: string | null } | null;
   /** True only when MiCampus itself said there is nothing due. */

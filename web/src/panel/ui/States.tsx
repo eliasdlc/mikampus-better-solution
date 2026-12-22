@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 import { sentence } from '../format.ts';
 import { Icon, type IconName } from './Icon.tsx';
+import { SecondaryKey } from './Keys.tsx';
+import { pausedWords } from './paused.ts';
 
 // The four states every card and page has besides "loaded" (A07). Each one says
 // what is true and what the student can do next; none of them apologizes, uses a
@@ -53,6 +55,18 @@ export function OfflineState({ readAt, action }: { readAt?: string; action?: Rea
   return (
     <Block icon="sinred" title="Sin conexión con mikampus" action={action}>
       {readAt ? sentence(`Lo que ves es de ${readAt}`) : 'Todavía no hay nada guardado para mostrar.'}
+    </Block>
+  );
+}
+
+/**
+ * The student turned this reading off: what is shown is what was saved before,
+ * said with the words of the board of Hoy, with the way to the switch.
+ */
+export function PausedState({ readAt }: { readAt?: string }) {
+  return (
+    <Block icon="espera" title="En pausa" action={<SecondaryKey to="/ajustes/conexiones">Ir a Conexiones</SecondaryKey>}>
+      {pausedWords(readAt)}
     </Block>
   );
 }

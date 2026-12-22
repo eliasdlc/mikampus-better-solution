@@ -135,7 +135,7 @@ export async function loginWithPortal({ username, password, pvaPassword }) {
   if (!user || !password) throw Object.assign(new Error('Faltan usuario o contraseña'), { status: 400 });
   if (loginBlocked(user)) {
     throw Object.assign(
-      new Error('Demasiados intentos fallidos: esperá 15 minutos antes de reintentar'),
+      new Error('Demasiados intentos fallidos: espera 15 minutos antes de reintentar'),
       { status: 429 }
     );
   }
@@ -323,11 +323,11 @@ export function authMiddleware(req, res, next) {
 
   // Presencia, sin leer el llavero: un llavero bloqueado no saca a nadie, y el
   // middleware no lanza un proceso por request.
-  if (!hasCredential()) return res.status(401).json({ error: 'No hay credencial guardada: iniciá sesión' });
+  if (!hasCredential()) return res.status(401).json({ error: 'No hay credencial guardada: inicia sesión' });
 
   const token = cookieValue(req.headers.cookie, SESSION_COOKIE);
   const session = sessionFor(token);
-  if (!session) return res.status(401).json({ error: 'Sesión inválida o vencida: iniciá sesión' });
+  if (!session) return res.status(401).json({ error: 'Sesión inválida o vencida: inicia sesión' });
 
   if (!SAFE_METHODS.has(req.method) && req.headers[CSRF_HEADER] !== session.csrfToken) {
     return res.status(403).json({ error: 'Falta o no coincide el token CSRF' });

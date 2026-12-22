@@ -16,7 +16,6 @@ const express = (await import('express')).default;
 const { db, clearPersonalData } = await import('../src/db.js');
 const { createPanelRouter } = await import('../src/panelApi.js');
 const { saveEvaluations } = await import('../src/peoplesoft/evaluations.js');
-const { liftUnverifiedSources } = await import('../src/syncOrchestrator.js');
 
 const USER = 1;
 const now = Date.parse('2027-01-19T13:50:00-04:00');
@@ -46,27 +45,18 @@ const evaluation = (course, state, stateText, closesOn = '2027-01-22') => ({
 try {
   db.prepare("INSERT INTO holds (user_id, code, title, description, severity) VALUES (?, 'H1', 'Acta de nacimiento', 'Retención de Registro', 'unknown')").run(USER);
   db.prepare("INSERT INTO sync_log (user_id, kind, status, started_at, finished_at) VALUES (?, 'holds', 'ok', '2027-01-19 17:40:00', '2027-01-19 17:48:00')").run(USER);
-  saveEvaluations(USER, [evaluation('Redes I', 'pending', 'Pendiente')], now);
 
-  // ── Switched off ─────────────────────────────────────────────────────────
+  // ── Never read: unknown, not "none pending" ──────────────────────────
   let page = await get('/tramites');
-  assert.equal(page.evaluations.known, false);
-  assert.equal(page.evaluations.reason, 'sin_verificar');
-  assert.match(page.evaluations.message, /primera lectura en vivo/);
+  assert.equal(page.evaluations.reason, 'sin_lectura');
   assert.deepEqual(page.pending.map((item) => item.kind), ['hold'], 'the holds still show, the evaluation does not');
   assert.equal(page.pending[0].blocksEnrollment, null, '"unknown" is not "does not block"');
   assert.equal(page.pending[0].description, 'Retención de Registro', 'what MiCampus says about it');
   let hoy = await get('/hoy');
   assert.equal(card(hoy).summary.evaluations, null);
-  assert.equal(card(hoy).summary.evaluationsReason, 'sin_verificar');
+  assert.equal(card(hoy).summary.evaluationsReason, 'sin_lectura');
 
-  // ── On, never read: unknown, not "none pending" ──────────────────────────
-  const restore = liftUnverifiedSources(['evaluations']);
-  page = await get('/tramites');
-  assert.equal(page.evaluations.reason, 'sin_lectura');
-  assert.equal(card(await get('/hoy')).summary.evaluations, null);
-
-  // ── On, with a reading ───────────────────────────────────────────────────
+  // ── With a reading ───────────────────────────────────────────────────
   db.prepare("INSERT INTO sync_log (user_id, kind, status, started_at, finished_at) VALUES (?, 'evaluations', 'ok', '2027-01-19 17:40:00', '2027-01-19 17:48:00')").run(USER);
   saveEvaluations(
     USER,
@@ -111,7 +101,6 @@ try {
   clearPersonalData(USER);
   assert.equal(db.prepare('SELECT count(*) AS n FROM professor_evaluations').get().n, 0, 'erased with the personal data');
   assert.equal(db.prepare("SELECT count(*) AS n FROM sync_log WHERE kind = 'evaluations'").get().n, 0);
-  restore();
 } finally {
   server.close();
   await rm(dir, { recursive: true, force: true });
