@@ -69,10 +69,10 @@ export function legacyPlanTarget(pathname: string, search: string | URLSearchPar
 // Es pura por la misma razón que legacyPlanTarget: se prueba sin montar router.
 
 const FIXED: Record<string, string> = {
-  '/horario': '/hoy',
+  '/horario': '/hoy/semana',
   '/aula': '/hoy/aula',
   '/aula/escondidas': '/hoy/aula/escondidas',
-  '/academico': '/notas',
+  '/academico': '/notas/historial',
   '/trayectoria': '/carrera',
   '/ciclo': '/inscripcion/ciclo',
   '/holds': '/tramites',
@@ -84,10 +84,10 @@ export function legacyRouteTarget(pathname: string, search: string | URLSearchPa
 
   let target: string | undefined = FIXED[path];
   if (!target) {
-    // La materia del aula pasa a ser la materia de Notas. "escondidas" ya se
-    // resolvió arriba, así que acá cualquier segmento es un id.
+    // El contenido de una materia del aula cuelga de esa materia en Notas.
+    // "escondidas" ya se resolvió arriba, así que acá cualquier segmento es un id.
     const course = path.match(/^\/aula\/([^/]+)$/);
-    if (course) target = `/notas/${course[1]}`;
+    if (course) target = `/notas/${course[1]}/aula`;
   }
   if (!target) return null;
 

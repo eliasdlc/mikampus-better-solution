@@ -9,7 +9,8 @@ import { useAuth } from './lib/auth.tsx';
 import { fetchOnboarding } from './lib/api.ts';
 import { legacyPlanTarget, legacyRouteTarget } from './lib/legacyRoutes.ts';
 import { Ahora } from './panel/routes/Ahora.tsx';
-import { Hoy, HoyAula, HoyAulaEscondidas } from './panel/routes/Hoy.tsx';
+import { Hoy } from './panel/routes/Hoy.tsx';
+import { HoyAula, HoyAulaEscondidas, HoySemana, NotasCursoAula, NotasHistorial } from './panel/routes/Kept.tsx';
 import { Notas } from './panel/routes/Notas.tsx';
 import { NotasCurso } from './panel/routes/NotasCurso.tsx';
 import { Carrera } from './panel/routes/Carrera.tsx';
@@ -85,12 +86,15 @@ export function App() {
                   está lista. */}
               <Route path="/" element={<Ahora />} />
               <Route path="/hoy" element={<Hoy />} />
-              {/* El Aula dejó de ser un destino: es una página empujada de Hoy.
-                  "escondidas" va antes de cualquier :id. */}
+              {/* Lo que el diseño nuevo no pinta y no se puede perder vive como
+                  página empujada de su destino (routes/Kept.tsx). */}
+              <Route path="/hoy/semana" element={<HoySemana />} />
               <Route path="/hoy/aula" element={<HoyAula />} />
               <Route path="/hoy/aula/escondidas" element={<HoyAulaEscondidas />} />
               <Route path="/notas" element={<Notas />} />
+              <Route path="/notas/historial" element={<NotasHistorial />} />
               <Route path="/notas/:courseId" element={<NotasCurso />} />
+              <Route path="/notas/:courseId/aula" element={<NotasCursoAula />} />
               <Route path="/carrera" element={<Carrera />} />
               <Route path="/dinero" element={<Dinero />} />
               <Route path="/inscripcion" element={<Inscripcion />} />
@@ -98,9 +102,9 @@ export function App() {
               <Route path="/tramites" element={<Tramites />} />
               <Route path="/cambios" element={<Cambios />} />
               <Route path="/ajustes/*" element={<Ajustes />} />
-              {/* Todas las piezas del Panel en una página, para mirarlas. No
-                  está en la navegación. */}
-              <Route path="/piezas" element={<Piezas />} />
+              {/* Every Panel piece on one page, to look at them while building.
+                  Development only: the build does not carry it. */}
+              {import.meta.env.DEV && <Route path="/piezas" element={<Piezas />} />}
 
               {/* Planear se fusionó dentro del workspace de Inscripción (P2).
                   Los redirects conservan el plan abierto y mandan a la etapa
