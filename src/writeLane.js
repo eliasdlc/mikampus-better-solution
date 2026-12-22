@@ -41,7 +41,7 @@ import {
   refetchNotificationReads,
 } from './moodle/messages.js';
 import { ALERT_KINDS, alertPrefs, setAlertPrefs } from './moodle/alerts.js';
-import { noteAgentEvent } from './agentLog.js';
+import { assertRecordable, noteAgentEvent } from './agentLog.js';
 import { checkLaneCall } from './permissions.js';
 import { CONNECTION_HEADER, own, TOOL_AREAS } from './shared/permissions.ts';
 
@@ -146,9 +146,13 @@ function assertGranted(req, name, args) {
 }
 
 // A write that went out, for the student's record: only its name and its end.
-function noteWrite(ctx, kind, ok) {
+function writeRow(ctx, kind, ok) {
   const outcome = ok === true ? 'done' : ok === false ? 'failed' : 'unknown';
-  noteAgentEvent(ctx.userId, { what: 'write', connection: ctx.connection, tool: kind, area: own(TOOL_AREAS, kind), phase: 'execute', outcome });
+  return { what: 'write', connection: ctx.connection, tool: kind, area: own(TOOL_AREAS, kind), phase: 'execute', outcome };
+}
+
+function noteWrite(ctx, kind, ok) {
+  noteAgentEvent(ctx.userId, writeRow(ctx, kind, ok));
 }
 
 function laneError(message, status = 400, extra = {}) {
@@ -859,6 +863,13 @@ export async function executeAction(ctx, kind, args, confirmToken) {
   if (prepared.blockers?.length) {
     logAction({ userId: ctx.userId, action: `mcp:${kind}`, detail: 'rechazada antes de salir', response: prepared.blockers.join(' '), ok: false });
     throw laneError(prepared.blockers.join(' '), 409, { blockers: prepared.blockers });
+  }
+
+  // What cannot be recorded does not go out (docs/permisos-de-agentes.md).
+  try {
+    assertRecordable(ctx.userId, writeRow(ctx, kind, null));
+  } catch {
+    throw laneError('No pude anotar esta acción en el registro de agentes, así que no la mandé. Pide un preview nuevo en un momento.', 503);
   }
 
   const detail = summaryLine(kind, prepared.preview);

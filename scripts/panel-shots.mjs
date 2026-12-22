@@ -4,7 +4,7 @@
 //   npm run build && node scripts/panel-shots.mjs /hoy /notas
 //   node scripts/panel-shots.mjs /hoy --sizes 390 --themes light --out /tmp/shots
 //   node scripts/panel-shots.mjs --serve        a URL to click through instead
-//   --full captures the whole page
+//   --full captures the whole page, --scale 2 doubles the pixels
 //
 // It never loads src/server.js: that starts the sync loop, which would try to
 // log into the real portals with the invented credential. It mounts only the
@@ -30,6 +30,7 @@ const { values, positionals } = parseArgs({
     themes: { type: 'string', default: 'light,dark' },
     out: { type: 'string', default: path.join(tmpdir(), 'mikampus-panel-shots') },
     full: { type: 'boolean', default: false },
+    scale: { type: 'string', default: '1' },
     serve: { type: 'boolean', default: false },
   },
 });
@@ -120,6 +121,7 @@ if (values.serve) {
         const context = await browser.newContext({
           viewport: { width, height: heights[width] ?? 900 },
           colorScheme: theme,
+          deviceScaleFactor: Number(values.scale),
           locale: 'es-DO',
           timezoneId: 'America/Santo_Domingo',
           serviceWorkers: 'block',

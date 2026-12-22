@@ -10,6 +10,7 @@ import {
   markPvaAutolinkRejected,
   clearPvaAutolinkRejected,
 } from './credentialStore.js';
+import { forgetTeamsSession } from './teams/session.js';
 import { linkPvaCredential, forgetPvaSession, hasPvaCredential } from './moodle/session.js';
 
 // El login de mikampus ES el login del portal: no hay cuenta paralela. El
@@ -231,8 +232,9 @@ function adoptIdentity(username) {
     revokeAllSessions(LOCAL_USER_ID);
     deleteAllUserData(LOCAL_USER_ID);
     // La contraseña y el token de la PVA son de la persona anterior: irse de la
-    // cuenta también es irse de la PVA.
+    // cuenta también es irse de la PVA y de Teams.
     forgetPvaSession();
+    forgetTeamsSession();
     db.prepare('INSERT OR IGNORE INTO users (id) VALUES (?)').run(LOCAL_USER_ID);
   }
   adoptLocalUsername(username);
@@ -240,12 +242,14 @@ function adoptIdentity(username) {
 
 // Cerrar sesión vacía el archivo de credencial: sin eso, la próxima apertura
 // volvería a entrar sola. Se van las dos fuentes, y con la PVA se va su token,
-// que es lo único de mikampus que sigue valiendo aunque nadie lo use.
+// que sigue valiendo aunque nadie lo use. La sesión de Teams son cookies de la
+// misma persona, así que se va también.
 export async function logout(token) {
   const session = sessionFor(token);
   revokeSession(token);
   deleteCredential();
   forgetPvaSession();
+  forgetTeamsSession();
   if (session) await resetSession(session.userId);
 }
 

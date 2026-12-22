@@ -12,9 +12,11 @@ import { App } from './App.tsx';
 import { SSEProvider } from './lib/sse.tsx';
 import { applyTheme, resolveTheme } from './lib/theme.ts';
 import { AuthProvider } from './lib/auth.tsx';
+import { reloadOnMissingChunk } from './lib/lazyPage.ts';
 
 // Aplicar el tema antes del primer render evita el flash de tema claro.
 applyTheme(resolveTheme());
+reloadOnMissingChunk();
 
 // El service worker (shell offline, requisito para instalar la PWA) solo existe
 // en contexto seguro: localhost lo es, http://192.168.x.x NO. Abierta desde el

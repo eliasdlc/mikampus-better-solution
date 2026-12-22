@@ -179,6 +179,14 @@ try {
     assert.equal(pvaCalls.length, 0, 'y no salió nada');
 
     const again = await lane.prepareAction(CTX, 'pva_save_submission', args);
+    // What the record cannot hold does not go out, and its token is spent.
+    db.exec("CREATE TRIGGER sin_registro BEFORE INSERT ON agent_log BEGIN SELECT RAISE(ABORT, 'sin registro'); END");
+    const unrecorded = await lane.prepareAction(CTX, 'pva_save_submission', args);
+    const sent = pvaCalls.filter((entry) => entry.wsfunction === 'mod_assign_save_submission').length;
+    await assert.rejects(lane.executeAction(CTX, 'pva_save_submission', args, unrecorded.confirmToken), /No pude anotar esta acción/);
+    assert.equal(pvaCalls.filter((entry) => entry.wsfunction === 'mod_assign_save_submission').length, sent, 'sin registro no sale nada');
+    db.exec('DROP TRIGGER sin_registro');
+
     const result = await lane.executeAction(CTX, 'pva_save_submission', args, again.confirmToken);
     assert.equal(result.executed, true);
     assert.equal(result.verified, true, result.verification);

@@ -65,7 +65,12 @@ try {
   const rescue = new DatabaseSync(migrated.backup, { readOnly: true });
   assert.equal(rescue.prepare('SELECT id FROM courses').get().id, 7, 'la copia pre-upgrade tiene los datos previos');
   rescue.close();
-  assert.equal(minCompatibleVersion(vieja), 1, 'la migración declara hasta qué versión anterior sigue siendo legible');
+  assert.equal(minCompatibleVersion(vieja), 22, 'la migración declara hasta qué versión anterior sigue siendo legible');
+  // An app from before the grants (schema 21) would let every agent write. The
+  // ledger only reads the newest row, so each later migration has to say it too.
+  for (const migration of MIGRATIONS.filter((m) => m.version >= 22)) {
+    assert.ok(migration.minCompatibleVersion >= 22, `migration ${migration.version} must declare minCompatibleVersion 22 or more`);
+  }
   vieja.close();
 
   // ── Una migración que falla no deja cambios a medias ──────────────────────

@@ -22,7 +22,17 @@ export function recordAgentEvent(userId, row, { now = Date.now() } = {}) {
   db.prepare(AGENT_LOG_INSERT).run(...agentLogValues({ at: now, ...row, userId }));
 }
 
-/** The same, for what already happened: a missing row does not undo it. */
+/** Throws when a row could not be added now. It adds none. */
+export function assertRecordable(userId, row, { now = Date.now() } = {}) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    recordAgentEvent(userId, row, { now });
+  } finally {
+    db.exec('ROLLBACK');
+  }
+}
+
+/** Adds one row for what already happened: a missing row does not undo it. */
 export function noteAgentEvent(userId, row, options) {
   try {
     recordAgentEvent(userId, row, options);

@@ -460,7 +460,7 @@ node scripts/sync-catalog.mjs ICC MAT      # títulos + secciones por carrera`}<
             <P>El proyecto tiene tres redes de seguridad, y las tres corren sin tocar el portal:</P>
             <Code>{`npm test                                       # parsers + DB + grid + ICS contra fixtures
 npm run build && node scripts/check-budget.mjs # bundle inicial < 250KB gz
-npm run smoke                                  # screenshots 390/768/1440px, falla si algo desborda`}</Code>
+npm run panel:shots -- /hoy                    # capturas con datos inventados, falla si algo desborda`}</Code>
             <P>
               Si un cambio tuyo necesita HTML nuevo del portal, no lo pegues a mano: los scripts de recon (
               <K>npm run recon:catalog</K>, <K>recon:schedule</K>, …) vuelcan la pantalla real y{' '}

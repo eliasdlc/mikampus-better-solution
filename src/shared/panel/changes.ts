@@ -51,11 +51,16 @@ export type DetectedChange = {
   after: string | null;
 };
 
+// A student normally has no holds, and "read, and there are none" is not "never
+// read": without this entry the first hold would seed the snapshot in silence.
+export const NO_HOLDS: SnapshotEntry = { key: 'hold:none', kind: 'hold', value: '', label: 'Sin retenciones', courseId: null };
+
 /**
  * What changed between the last snapshot and this read. With no previous
  * snapshot of a kind there is nothing to compare: the first read seeds it and
  * reports nothing, or the history would open with every date of the term.
- * The caller keeps the previous snapshot of a kind that comes back empty.
+ * The caller keeps the previous snapshot of a kind that comes back empty, and
+ * sends NO_HOLDS when the holds were read and there are none.
  * A deadline that appears is not reported here (pva_alert already says "tarea
  * nueva"); one that disappears is not a move either.
  */
@@ -66,7 +71,7 @@ export function diffSnapshot(previous: readonly SnapshotEntry[], current: readon
   const changes: DetectedChange[] = [];
 
   for (const entry of current) {
-    if (!seeded.has(entry.kind)) continue;
+    if (!seeded.has(entry.kind) || entry.key === NO_HOLDS.key) continue;
     const old = before.get(entry.key);
     const base = { subjectKey: entry.key, label: entry.label, courseId: entry.courseId };
     if (!old) {
@@ -82,7 +87,7 @@ export function diffSnapshot(previous: readonly SnapshotEntry[], current: readon
   // not every class dropped at once: it is not reported.
   const present = new Set(current.map((entry) => entry.kind));
   for (const old of previous) {
-    if (after.has(old.key) || !present.has(old.kind)) continue;
+    if (after.has(old.key) || !present.has(old.kind) || old.key === NO_HOLDS.key) continue;
     const base = { subjectKey: old.key, label: old.label, courseId: old.courseId };
     if (old.kind === 'class') changes.push({ ...base, kind: 'schedule_changed', before: old.value, after: null });
     if (old.kind === 'hold') changes.push({ ...base, kind: 'hold_removed', before: old.value, after: null });

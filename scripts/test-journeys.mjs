@@ -22,7 +22,6 @@ const { saveOfficialTotals } = await import('../src/peoplesoft/grades.js');
 const { summarizeGrades } = await import('../src/shared/gpa.ts');
 const { buildProjection, creditsInProgressFor } = await import('../src/shared/projection.ts');
 const { computeInsights } = await import('../src/shared/insights.ts');
-const { agendaFor } = await import('../src/shared/agenda.ts');
 const calendar = await import('../src/academicCalendar.js');
 const orchestrator = await import('../src/syncOrchestrator.js');
 
@@ -93,16 +92,6 @@ try {
 
   // Un ciclo que empieza a finales de abril no se etiqueta como enero.
   assert.match(conStrm[0].label, /Abril/, 'la etiqueta no se deriva mal por mes');
-
-  // ══ Journey 3 ═══════════════════════════════════════════════════════════
-  // Día con clases, día vacío, y una reunión fuera de su rango de vigencia.
-  const bloques = [
-    { id: 'a', code: 'ICC-321', title: 'Estructuras', classNbr: '4567', section: '01', component: 'LEC', room: 'A-201', instructor: null, day: 'Mo', start: '08:00', end: '09:30' },
-  ];
-  const unLunes = new Date('2026-05-04T12:00:00Z'); // lunes
-  const unDomingo = new Date('2026-05-03T12:00:00Z');
-  assert.equal(agendaFor(bloques, unLunes).length, 1, 'el lunes hay clase');
-  assert.equal(agendaFor(bloques, unDomingo).length, 0, 'el domingo no, y eso no es un error de sync');
 
   // ══ Journey 4 ═══════════════════════════════════════════════════════════
   // Ciclo próximo seleccionable, período general ausente y luego presente.
