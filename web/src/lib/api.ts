@@ -110,14 +110,14 @@ export class ApiError extends Error {
 // Todas las respuestas del backend se validan contra los esquemas Zod
 // compartidos: si un scraper devolvió basura, el error aparece acá con nombre,
 // no como un render roto tres componentes más abajo.
-async function getJSON(url: string): Promise<unknown> {
+export async function getJSON(url: string): Promise<unknown> {
   const res = await fetch(url);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw failed(res, data);
   return data;
 }
 
-async function send(url: string, method: string, body?: unknown): Promise<unknown> {
+export async function send(url: string, method: string, body?: unknown): Promise<unknown> {
   const res = await fetch(url, {
     method,
     headers: {
