@@ -394,7 +394,7 @@ export function readDrop(userId, classNbr, now) {
   const before = credits.every((value) => Number.isFinite(value)) ? credits.reduce((sum, value) => sum + value, 0) : null;
   const main = course.sections.find((section) => section.id) ?? null;
   return {
-    course: { code: course.code, title: course.title, credits: course.credits, termLabel: course.term.label, sections: course.sections },
+    course: { code: course.code, title: course.title, credits: course.credits, termLabel: course.term.label, termCode: course.term.code, sections: course.sections },
     today,
     credits: { before, after: before === null || course.credits === null ? null : before - course.credits },
     seats: main ? sectionView({ ...main, instructor: null }, now).seats.latest : null,
@@ -788,7 +788,7 @@ export function readReviews(userId, now) {
   return {
     generatedAt: toLocalIso(now),
     term,
-    waiting: pending ? { kind: pending.kind, state: pending.state } : null,
+    waiting: pending ? { kind: pending.kind, state: pending.state, reading: reading.has(userId) } : null,
     review: view(review, now),
     drop: view(lastSent('drop'), now),
     stopped: view(stopped, now),

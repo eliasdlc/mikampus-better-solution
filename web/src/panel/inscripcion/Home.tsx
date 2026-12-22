@@ -9,9 +9,12 @@ import { Icon } from '../ui/Icon.tsx';
 import { atWords } from '../ahora/time.ts';
 import { time } from '../format.ts';
 import { choicesOf, type Enrollment } from './api.ts';
-import { courseMeetings } from '../../../../src/shared/panel/enrollment.ts';
+import { courseMeetings, type EnrollmentPhase } from '../../../../src/shared/panel/enrollment.ts';
 import { fastestDrop, keepHour, openTitle, planState, readWhen, sentence, visorOf, weekSummary } from './copy.ts';
 import { BlockerLines, CostCard, CourseList, Line, Lines, SectionHeading, Steps } from './Parts.tsx';
+import { Answers, AnswerWeek, DropList, Enrolled, EnrolledList, Partial, Prepared, Stopped, Waiting } from './Answer.tsx';
+import { pendingOut } from './reviewCopy.ts';
+import { useReviews } from './reviews.ts';
 import { useEnrollment, useSavePlan } from './useEnrollment.ts';
 import { Week } from './Week.tsx';
 
@@ -19,7 +22,9 @@ import { Week } from './Week.tsx';
 // proposal ready to accept or change, never with an empty search. Far from the
 // appointment it proposes courses; with the offer out it proposes sections
 // without clashes and draws the week. One key saves the plan in mikampus and
-// says that it enrolls nothing. Nothing on this page writes to MiCampus.
+// says that it enrolls nothing. Nothing on this page writes to MiCampus: that is
+// the review (Review.tsx). Once something was sent, the page is what MiCampus
+// answered (Answer.tsx).
 
 const MORE = '/inscripcion/mas';
 
@@ -136,8 +141,19 @@ function WeekCard({ data }: { data: Enrollment }) {
   );
 }
 
+const MoreCard = () => (
+  <CardLink to={MORE} title="Más opciones" meta={<Icon name="atras" className="size-5 rotate-180" />}>
+    <span className="text-pv-body text-sm leading-5">La hoja para Secretaría, las fechas del ciclo, el carrito y dar de baja.</span>
+  </CardLink>
+);
+
+const GRID =
+  'flex flex-col gap-4 min-[1100px]:grid min-[1100px]:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] min-[1100px]:items-start min-[1100px]:gap-6';
+const COLUMN = 'contents min-[1100px]:flex min-[1100px]:flex-col min-[1100px]:gap-4';
+
 export function EnrollmentHome() {
   const query = useEnrollment();
+  const reviews = useReviews();
   const now = new Date();
   const data = query.data;
 
@@ -158,7 +174,14 @@ export function EnrollmentHome() {
 
   const offline = query.failed ? <OfflineState readAt={query.readAt ? atWords(time(query.readAt)).replace(/\.$/, '') : undefined} /> : null;
 
-  if (!data.term || data.proposal.courses.length === 0) {
+  // Something was sent: this page is what MiCampus answered. Waiting goes first,
+  // because until it is known nothing else can be sent.
+  const sent = reviews.data;
+  const out = sent ? pendingOut(sent) : [];
+  const enrolledNow = Boolean(sent?.enrolled.courses.length);
+  const answered = sent && !sent.waiting && (out.length > 0 || enrolledNow) ? sent : null;
+
+  if (!sent?.waiting && !answered && (!data.term || data.proposal.courses.length === 0)) {
     return (
       <>
         {header}
@@ -177,6 +200,41 @@ export function EnrollmentHome() {
     );
   }
 
+  if (sent?.waiting || answered) {
+    const steps: EnrollmentPhase = answered && out.length === 0 ? 'enrolled' : 'open';
+    return (
+      <>
+        <PageHeader title="Inscripción" back={{ to: '/hoy' }} hint={<Steps phase={steps} />} />
+        <div className={GRID}>
+          <div className={COLUMN}>
+            <div className="order-1 flex flex-col gap-4">
+              {offline}
+              {sent?.stopped && <Stopped review={sent.stopped} />}
+              {!answered ? <Waiting reviews={sent!} /> : out.length > 0 ? <Partial reviews={answered} out={out} /> : <Enrolled reviews={answered} now={now} />}
+              {answered && <Prepared agents={answered.agents} />}
+            </div>
+            {answered && (
+              <div className="order-3 flex flex-col gap-4">
+                {out.length > 0 ? <Answers review={answered.review!} /> : <EnrolledList reviews={answered} />}
+                {out.length === 0 && <DropList list={answered.droppable} />}
+              </div>
+            )}
+          </div>
+          <div className={COLUMN}>
+            {answered && (
+              <div className="order-2">
+                <AnswerWeek reviews={answered} out={out} />
+              </div>
+            )}
+            <div className="order-4 flex flex-col gap-4">
+              <MoreCard />
+            </div>
+          </div>
+        </div>
+      </>
+    );
+  }
+
   const n = data.proposal.courses.length;
   const published = data.offer.published && data.phase !== 'enrolled';
   const seatsRead = readWhen(data.sources.seats, now);
@@ -188,10 +246,12 @@ export function EnrollmentHome() {
   return (
     <>
       {header}
-      <div className="flex flex-col gap-4 min-[1100px]:grid min-[1100px]:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] min-[1100px]:items-start min-[1100px]:gap-6">
-        <div className="contents min-[1100px]:flex min-[1100px]:flex-col min-[1100px]:gap-4">
+      <div className={GRID}>
+        <div className={COLUMN}>
           <div className="order-1 flex flex-col gap-4">
             {offline}
+            {sent?.stopped && <Stopped review={sent.stopped} />}
+            {sent && <Prepared agents={sent.agents} />}
             <Hero data={data} now={now} />
           </div>
           <div className="order-3 flex flex-col gap-2.5">
@@ -203,7 +263,7 @@ export function EnrollmentHome() {
                 hint={
                   data.phase === 'enrolled'
                     ? undefined
-                    : `Las que tu pénsum pone en ${data.term.label ?? 'el próximo ciclo'}.${
+                    : `Las que tu pénsum pone en ${data.term?.label ??'el próximo ciclo'}.${
                         conditional > 0 ? ` ${conditional === 1 ? 'Una cuenta' : `${conditional === 2 ? 'Dos' : conditional === 3 ? 'Tres' : conditional} cuentan`} con que apruebes lo que llevas.` : ''
                       }`
                 }
@@ -212,7 +272,7 @@ export function EnrollmentHome() {
             <CourseList courses={data.proposal.courses} phase={data.phase} saved={data.proposal.saved} showWhy={data.phase !== 'open'} />
           </div>
         </div>
-        <div className="contents min-[1100px]:flex min-[1100px]:flex-col min-[1100px]:gap-4">
+        <div className={COLUMN}>
           {published && (
             <div className="order-2">
               <WeekCard data={data} />
@@ -229,7 +289,7 @@ export function EnrollmentHome() {
                 <div className="bg-pv-bg flex items-start gap-2.5 rounded-[var(--pv-r-visor)] px-3.5 py-3">
                   <Icon name="espera" className="mt-px size-5" />
                   <p className="m-0 text-sm leading-5">
-                    <strong className="font-semibold">MiCampus todavía no publica la oferta de {data.term.label ?? 'tu próximo ciclo'}.</strong>{' '}
+                    <strong className="font-semibold">MiCampus todavía no publica la oferta de {data.term?.label ??'tu próximo ciclo'}.</strong>{' '}
                     Tampoco dice cuándo sale. Cuando la lea, te propongo secciones.
                   </p>
                 </div>
@@ -243,9 +303,7 @@ export function EnrollmentHome() {
               </Card>
             )}
             <CostCard data={data} />
-            <CardLink to={MORE} title="Más opciones" meta={<Icon name="atras" className="size-5 rotate-180" />}>
-              <span className="text-pv-body text-sm leading-5">La hoja para Secretaría, las fechas del ciclo, el carrito y dar de baja.</span>
-            </CardLink>
+            <MoreCard />
           </div>
         </div>
       </div>

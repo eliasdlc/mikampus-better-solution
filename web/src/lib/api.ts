@@ -24,13 +24,11 @@ import {
   accountInfoSchema,
   cartValidationResponseSchema,
   enrollmentWindowsResponseSchema,
-  dropResultSchema,
   type AccountInfo,
   type GoalsResponse,
   type InsightsResponse,
   type CartValidationResponse,
   type EnrollmentWindowsResponse,
-  type DropResult,
   type AppState,
   type CartResponse,
   type CatalogResponse,
@@ -98,11 +96,17 @@ export function setUnauthorizedHandler(handler: (() => void) | null) {
 
 function failed(res: Response, data: unknown): ApiError {
   if (res.status === 401 && !res.url.endsWith('/api/auth/me')) onUnauthorized?.();
-  return new ApiError((data as { error?: string }).error || `HTTP ${res.status}`, res.status);
+  const { error, code } = data as { error?: string; code?: string };
+  return new ApiError(error || `HTTP ${res.status}`, res.status, code ?? null);
 }
 
 export class ApiError extends Error {
-  constructor(message: string, public readonly status: number) {
+  constructor(
+    message: string,
+    public readonly status: number,
+    /** The name of the refusal, when the route gives one (src/enrollmentReview.js). */
+    public readonly code: string | null = null
+  ) {
     super(message);
   }
 }
@@ -346,26 +350,12 @@ const dropDeadlinesSchema = z.object({
 });
 export type DropDeadlines = z.infer<typeof dropDeadlinesSchema>;
 
-export async function fetchDropDeadlines(term?: string): Promise<DropDeadlines> {
-  const qs = term ? `?term=${encodeURIComponent(term)}` : '';
-  return dropDeadlinesSchema.parse(await getJSON(`/api/my-schedule/drop-deadlines${qs}`));
-}
-
 // Cuesta una navegación por clase inscrita, así que nunca es automático: lo
-// pide la persona y el banner dice lo que tarda.
+// pide la persona desde la página de la baja.
 export async function syncDropDeadlines(term?: string): Promise<DropDeadlines> {
   return dropDeadlinesSchema.parse(
     await send('/api/my-schedule/drop-deadlines/sync', 'POST', term ? { term } : undefined)
   );
-}
-
-export async function dropScheduleCourse(input: {
-  term: string;
-  courseCode: string;
-  classNbr?: string | null;
-  confirmCode: string;
-}): Promise<DropResult> {
-  return dropResultSchema.parse(await send('/api/my-schedule/drop', 'POST', input));
 }
 
 // Qué mira el watcher: el cupo de TU sección, los grupos nuevos que abra la
@@ -382,9 +372,6 @@ export function setWatcher(input: { enabled: boolean; scope?: WatcherScope; inte
 export async function setWatcherInterval(intervalMs: number): Promise<AppState> {
   const data = await send('/api/watch', 'PATCH', { intervalMs });
   return appStateSchema.parse((data as { state: unknown }).state);
-}
-export function enrollNow() {
-  return send('/api/enroll', 'POST');
 }
 
 // Reusa el endpoint existente: reabre la búsqueda en vivo y clickea "Select"

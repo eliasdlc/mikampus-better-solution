@@ -153,7 +153,7 @@ const CAPACIDADES = {
   'mandar-al-carrito': { label: 'Mandar materias al carrito', donde: '/inscripcion' },
   inscribir: { label: 'Inscribir el carrito', donde: '/inscripcion' },
   'vigilar-cupo': { label: 'Vigilar un cupo', donde: '/inscripcion' },
-  'dar-de-baja': { label: 'Dar de baja una materia', donde: '/horario' },
+  'dar-de-baja': { label: 'Dar de baja una materia', donde: '/inscripcion/mas' },
   'retiro-total': { label: 'Retirar el ciclo completo', donde: null },
   // Apuntaban a /mesa, que no tenía ni recomendador ni export: la pantalla de
   // capacidades prometía algo que el destino no cumplía. Los tres viven en la

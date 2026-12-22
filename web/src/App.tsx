@@ -18,6 +18,7 @@ import { Dinero } from './panel/routes/Dinero.tsx';
 import {
   Inscripcion,
   InscripcionAnterior,
+  InscripcionBaja,
   InscripcionCiclo,
   InscripcionHoja,
   InscripcionMas,
@@ -112,6 +113,7 @@ export function App() {
               <Route path="/inscripcion/materias" element={<InscripcionMaterias />} />
               <Route path="/inscripcion/seccion/:courseId" element={<InscripcionSeccion />} />
               <Route path="/inscripcion/revisar" element={<InscripcionRevisar />} />
+              <Route path="/inscripcion/baja/:classNbr" element={<InscripcionBaja />} />
               <Route path="/inscripcion/hoja" element={<InscripcionHoja />} />
               <Route path="/inscripcion/mas" element={<InscripcionMas />} />
               <Route path="/inscripcion/anterior" element={<InscripcionAnterior />} />

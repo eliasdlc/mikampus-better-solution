@@ -1,48 +1,192 @@
-import { Card } from '../ui/Card.tsx';
-import { MainKey, QuietButton } from '../ui/Keys.tsx';
-import { meetingsLine } from './copy.ts';
+import { useEffect, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { ApiError } from '../../lib/api.ts';
+import { MainKey, QuietButton, SecondaryKey } from '../ui/Keys.tsx';
+import { Sheet } from '../ui/Sheet.tsx';
+import { Skeleton } from '../ui/Skeleton.tsx';
+import { Line, Lines } from './Parts.tsx';
+import { addsLine, cartLines, courses, itemSeats, mainItems } from './reviewCopy.ts';
+import { ClassRows, KeyRow, SeatsMark, Sunken } from './ReviewParts.tsx';
+import { confirmEnroll, useMadeReview, useRefreshReviews, type Ask, type Made, type Review as MadeReview } from './reviews.ts';
 
-// "Revisar e inscribir" (`/inscripcion/revisar`). The review that lists exactly
-// what changes in MiCampus is the next slice; until then this page says it is
-// not ready and links to the enrollment page of MiCampus. The next slice
-// replaces this file: the plan is its only input.
+// "Esto cambia en MiCampus" (`/inscripcion/revisar`): the only place that
+// enrolls. The server reads the cart and its seats now and gives back the exact
+// list; confirming sends the id of that list and nothing else. It is worth 10
+// minutes and once. Leaving never enrolls.
 
-export type ReviewPlan = {
-  term: string | null;
-  credits: number | null;
-  courses: { code: string; title: string; credits: number | null; section: { section: string | null; meetings: Parameters<typeof meetingsLine>[0] } | null }[];
-  /** The enrollment page of MiCampus, where the student enrolls by hand. */
-  enrollUrl: string;
-};
+const HOME = '/inscripcion';
 
-export function Review({ plan }: { plan: ReviewPlan }) {
-  const n = plan.courses.length;
+/** Counts on this side with the time the server said was left, never with its clock. */
+export function useExpired(review: MadeReview | null | undefined): boolean {
+  const [expired, setExpired] = useState<string | null>(null);
+  useEffect(() => {
+    if (!review) return;
+    const id = window.setTimeout(() => setExpired(review.id), review.expiresInMs);
+    return () => window.clearTimeout(id);
+  }, [review]);
+  return Boolean(review && expired === review.id);
+}
+
+export function ExpiredBox({ minutes, nothing }: { minutes: number; nothing: string }) {
   return (
-    <div className="flex max-w-[720px] flex-col gap-4">
-      <Card title="La revisión todavía no está lista">
-        <p className="text-pv-body m-0 text-base leading-6">
-          Aquí vas a ver la lista exacta de lo que cambia en MiCampus antes de confirmar. Todavía no la tengo: por ahora inscribes tú en
-          MiCampus, con tu plan a la vista.
-        </p>
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center [&>*]:w-full sm:[&>*]:w-auto">
-          <MainKey href={plan.enrollUrl}>Abrir la inscripción en MiCampus</MainKey>
-          <QuietButton to="/inscripcion">Volver a mi plan</QuietButton>
-        </div>
-      </Card>
-      <Card title={`Tu plan${plan.term ? ` de ${plan.term}` : ''}`} meta={`${n} ${n === 1 ? 'materia' : 'materias'}${plan.credits == null ? '' : `, ${plan.credits} créditos`}`}>
-        <ul className="m-0 flex list-none flex-col p-0 [&>li+li]:shadow-[0_-1px_0_var(--pv-ln)]">
-          {plan.courses.map((course) => (
-            <li key={course.code} className="py-2.5">
-              <span className="block text-base leading-[22px] font-semibold">{course.title}</span>
-              <span className="text-pv-body block text-sm leading-5">
-                {course.section
-                  ? `Sección ${course.section.section ?? 'sin número'}, ${meetingsLine(course.section.meetings)}`
-                  : 'Sin sección elegida'}
-              </span>
-            </li>
+    <>
+      <Sunken icon="espera" lead={nothing}>
+        Los cupos pudieron cambiar mientras tanto.
+      </Sunken>
+      <p className="text-pv-mute m-0 text-sm leading-5">Cada revisión vale {minutes} min y una sola vez.</p>
+    </>
+  );
+}
+
+function CartDifference({ cart, onAsk }: { cart: Made['cart']; onAsk: (ask: Ask) => void }) {
+  const lines = cartLines(cart);
+  const entered = cart.extra.some((course) => course.entered);
+  return (
+    <>
+      <p className="m-0 text-[15px] leading-[22px]">MiCampus inscribe todo lo que esté en el carrito, así que primero tiene que ser lo que quieres.</p>
+      <Lines label="Lo que no coincide">
+        {lines.map((line) => (
+          <Line key={line.key} icon="falla" lead={line.lead}>
+            {line.rest}
+          </Line>
+        ))}
+      </Lines>
+      <KeyRow>
+        <MainKey onClick={() => onAsk({ mode: 'arrange' })}>Poner mi plan en el carrito</MainKey>
+        {cart.rows > 0 && !entered && <QuietButton onClick={() => onAsk({ mode: 'asCart' })}>Revisar el carrito como está</QuietButton>}
+      </KeyRow>
+      <p className="text-pv-mute m-0 text-sm leading-5">Cambiar el carrito no inscribe nada. Después ves la lista exacta.</p>
+    </>
+  );
+}
+
+function ReviewList({ review, noSection, onConfirm, onBack }: { review: MadeReview; noSection: Made['cart']['noSection']; onConfirm: () => void; onBack: () => void }) {
+  return (
+    <>
+      <p className="m-0 text-[15px] leading-[22px]">{addsLine(review)}</p>
+      <ClassRows
+        label="Lo que se agrega"
+        rows={review.items.map((item) => ({
+          key: item.classNbr,
+          glyph: 'plus',
+          title: item.title,
+          section: item.section,
+          practice: item.practice,
+          meetings: item.meetings,
+          trailing: <SeatsMark {...itemSeats(item)} />,
+        }))}
+      />
+      {noSection.length > 0 && (
+        <Lines>
+          {noSection.map((course) => (
+            <Line key={course.code} icon="aviso" lead={`${course.title} se queda fuera:`}>
+              no tiene sección elegida.
+            </Line>
           ))}
-        </ul>
-      </Card>
-    </div>
+        </Lines>
+      )}
+      <Sunken lead="Nada más cambia:">
+        no paga, no formaliza y no da de baja.
+        <span className="mt-1.5 block">MiCampus contesta una por una; alguna puede no entrar. Esta revisión vale {review.lifeMinutes} min.</span>
+      </Sunken>
+      <KeyRow>
+        <MainKey onClick={onConfirm}>Inscribir {courses(mainItems(review.items).length)}</MainKey>
+        <QuietButton onClick={onBack}>Volver sin inscribir</QuietButton>
+      </KeyRow>
+    </>
+  );
+}
+
+export function Review() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const refresh = useRefreshReviews();
+  // "Revisar e inscribir la 073" comes with its section; the rest, with the plan.
+  const [ask, setAsk] = useState<Ask>((location.state as { ask?: Ask } | null)?.ask ?? { mode: 'plan' });
+  const made = useMadeReview(ask);
+  const review = made.data?.review ?? null;
+  const timedOut = useExpired(review);
+  const back = () => navigate(HOME, { replace: true });
+  const send = useMutation({
+    mutationFn: (id: string) => confirmEnroll(id),
+    // Whatever happened, the page behind says it: entered, partly, or not known.
+    onSuccess: () => {
+      refresh();
+      back();
+    },
+    onError: () => refresh(),
+  });
+  const again = () => {
+    send.reset();
+    if (ask.mode === 'plan') void made.refetch();
+    else setAsk({ mode: 'plan' });
+  };
+
+  const refusal = send.error instanceof ApiError ? send.error : null;
+  const expired = !send.isPending && (refusal ? refusal.code === 'expired' : timedOut);
+  const failure = made.error ?? (send.error && !expired ? send.error : null);
+  const code = failure instanceof ApiError ? failure.code : null;
+  const reading = made.isFetching;
+
+  let title = 'Esto cambia en MiCampus';
+  let body;
+  if (send.isPending && review) {
+    title = 'Inscribiendo en MiCampus';
+    body = (
+      <>
+        <Sunken icon="leyendo" lead={`Enviando ${courses(mainItems(review.items).length)}.`}>
+          MiCampus contesta una por una y puede tardar un minuto.
+        </Sunken>
+        <p className="text-pv-body m-0 text-[15px] leading-[22px]">Puedes cerrar esto: el envío sigue, y en Inscripción te digo qué contestó.</p>
+      </>
+    );
+  } else if (reading) {
+    title = 'Leyendo tu carrito';
+    body = (
+      <>
+        <Sunken icon="leyendo" lead="Leo en MiCampus lo que se va a enviar y sus cupos de ahora.">
+          Puede tardar un minuto. Todavía no cambia nada.
+        </Sunken>
+        <Skeleton lines={5} card={false} label="Leyendo tu carrito" />
+      </>
+    );
+  } else if (expired && review) {
+    title = `Pasaron ${review.lifeMinutes} minutos`;
+    body = (
+      <>
+        <ExpiredBox minutes={review.lifeMinutes} nothing="No se inscribió nada." />
+        <KeyRow>
+          <MainKey onClick={again}>Revisar otra vez</MainKey>
+          <QuietButton onClick={back}>Volver sin inscribir</QuietButton>
+        </KeyRow>
+      </>
+    );
+  } else if (failure) {
+    const waits = code === 'busy' || code === 'uncertain';
+    const nothingLeft = code === 'empty' || code === 'already_in';
+    title = waits ? 'Hay un envío sin terminar' : nothingLeft ? 'No hay nada que enviar' : 'No se inscribió nada';
+    body = (
+      <>
+        <Sunken icon={waits ? 'espera' : 'falla'}>{failure.message}</Sunken>
+        <KeyRow>
+          {waits || nothingLeft ? <MainKey onClick={back}>Volver a Inscripción</MainKey> : <MainKey onClick={again}>Revisar otra vez</MainKey>}
+          {!waits && <SecondaryKey to="/inscripcion/materias">Cambiar materias</SecondaryKey>}
+        </KeyRow>
+      </>
+    );
+  } else if (review) {
+    body = <ReviewList review={review} noSection={made.data!.cart.noSection} onConfirm={() => send.mutate(review.id)} onBack={back} />;
+  } else if (made.data) {
+    title = 'Tu carrito no es tu plan';
+    body = <CartDifference cart={made.data.cart} onAsk={setAsk} />;
+  }
+
+  return (
+    <Sheet open onClose={back} title={title}>
+      <div aria-live="polite" className="flex flex-col gap-3.5">
+        {body}
+      </div>
+    </Sheet>
   );
 }
