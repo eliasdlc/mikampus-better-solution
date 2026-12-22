@@ -17,7 +17,7 @@ function useNarrow(): boolean {
   return narrow;
 }
 
-const credits = (value: number | null) => (value === null ? 'sin dato' : `${value} cr`);
+const credits = (value: number | null) => (value === null ? 'sin dato' : `${value}\u202fcr`);
 
 // The glyph says the state in shape (and the word is in the card header), so
 // meaning never rides on color: a check, a half circle or an empty ring.

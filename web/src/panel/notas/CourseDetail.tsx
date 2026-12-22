@@ -1,4 +1,5 @@
 import { useMemo, type ReactNode } from 'react';
+import { parseServerDate } from '../../lib/time.ts';
 import { shortDate } from '../format.ts';
 import { SecondaryKey } from '../ui/Keys.tsx';
 import { Card } from '../ui/Card.tsx';
@@ -69,7 +70,7 @@ function PendingRow({ item, now }: { item: PendingItem; now: Date }) {
 
 // Due dates ascending, the ones without a date last; the gradebook order breaks ties.
 function byDue(items: readonly PendingItem[]): PendingItem[] {
-  const at = (item: PendingItem) => (item.dueAt ? new Date(item.dueAt).getTime() : Infinity);
+  const at = (item: PendingItem) => (item.dueAt ? parseServerDate(item.dueAt).getTime() : Infinity);
   return [...items].sort((a, b) => at(a) - at(b));
 }
 

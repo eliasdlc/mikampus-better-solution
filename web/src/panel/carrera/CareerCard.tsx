@@ -4,7 +4,7 @@ import { Card } from '../ui/Card.tsx';
 import { Tag } from '../ui/Tag.tsx';
 import { ReadLine } from '../notas/ReadLine.tsx';
 
-const pct = (value: number) => `${value} %`;
+const pct = (value: number) => `${value}\u202f%`;
 
 const LEGEND = [
   { key: 'taken', label: 'Aprobado', swatch: 'bg-pv-d1' },
