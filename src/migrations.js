@@ -294,7 +294,75 @@ export const MIGRATIONS = [
     minCompatibleVersion: 1,
     up: createPvaForumPostTable,
   },
+  {
+    version: 21,
+    name: 'panel',
+    // Tablas nuevas con prefijo propio: una app de esquema 20 no las conoce.
+    minCompatibleVersion: 1,
+    up: createPanelTables,
+  },
 ];
+
+
+/**
+ * Lo que el Panel guarda por su cuenta (src/panelApi.js).
+ *
+ * - panel_card_pref: qué tarjetas del Tablero se ocultan. No hay columna de
+ *   orden a propósito: el orden lo pone la fecha (DESIGN.md, Elegir tarjetas).
+ * - panel_snapshot: la última lectura de fechas de entrega, clases y
+ *   retenciones. Esas tablas no guardan el valor anterior, así que un cambio
+ *   ("fecha movida") se detecta comparando contra esta foto.
+ * - panel_change: lo que esa comparación encontró, con la hora en que mikampus
+ *   lo notó.
+ * - panel_change_seen: qué cambios ya abrió el estudiante. Vive solo en
+ *   mikampus: abrir un cambio aquí nunca marca nada como leído en la PVA.
+ *
+ * Las horas de estas tablas van en milisegundos (Date.now()), no en los
+ * segundos de las tablas pva_*: son del agente, no de Moodle.
+ */
+export function createPanelTables(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS panel_card_pref (
+      user_id    INTEGER NOT NULL,
+      card_key   TEXT    NOT NULL CHECK (card_key IN ('dinero','inscripcion','tramites','notas')),
+      hidden     INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0,1)),
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, card_key)
+    );
+
+    CREATE TABLE IF NOT EXISTS panel_snapshot (
+      user_id     INTEGER NOT NULL,
+      subject_key TEXT    NOT NULL,              -- 'deadline:<event>' | 'class:<section>' | 'hold:<code>'
+      kind        TEXT    NOT NULL CHECK (kind IN ('deadline','class','hold')),
+      value       TEXT    NOT NULL,
+      label       TEXT    NOT NULL,
+      course_id   INTEGER,
+      read_at     INTEGER NOT NULL,
+      PRIMARY KEY (user_id, subject_key)
+    );
+
+    CREATE TABLE IF NOT EXISTS panel_change (
+      change_id    INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id      INTEGER NOT NULL,
+      kind         TEXT    NOT NULL CHECK (kind IN ('date_moved','schedule_changed','hold_added','hold_removed')),
+      platform     TEXT    NOT NULL CHECK (platform IN ('pva','micampus')),
+      subject_key  TEXT    NOT NULL,
+      label        TEXT    NOT NULL,
+      course_id    INTEGER,
+      before_value TEXT,
+      after_value  TEXT,
+      detected_at  INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_panel_change_recent ON panel_change (user_id, detected_at DESC);
+
+    CREATE TABLE IF NOT EXISTS panel_change_seen (
+      user_id    INTEGER NOT NULL,
+      change_key TEXT    NOT NULL,                -- 'grade:<id>' | 'alert:<id>' | 'panel:<id>'
+      seen_at    INTEGER NOT NULL,
+      PRIMARY KEY (user_id, change_key)
+    );
+  `);
+}
 
 
 /**

@@ -59,6 +59,7 @@ import * as plans from './plans.js';
 import * as goals from './goals.js';
 import * as scheduler from './scheduler.js';
 import { createWriteLaneRouter } from './writeLane.js';
+import { createPanelRouter } from './panelApi.js';
 import { startCatalogCron, stopCatalogCron } from './cron.js';
 import { readEnrollmentWindows, syncEnrollmentWindows } from './peoplesoft/enrollmentWindows.js';
 import { dropClass } from './peoplesoft/dropClass.js';
@@ -110,6 +111,7 @@ const secureCookies = auth.secureCookies;
 // archivo solo expone la puerta HTTP.
 
 app.use('/api', auth.localRequestGuard, auth.authMiddleware);
+app.use('/api/panel', createPanelRouter());
 
 // ── Onboarding (Fase 4 §1 y §2): primer uso sin terminal ────────────────────
 // Público: corre antes de que exista una cuenta. No expone datos personales, y

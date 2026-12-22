@@ -1,0 +1,84 @@
+// "¿Voy a pasar?": the verdict per course against 70 of 100, and the cases
+// where the gradebook does not let mikampus know, which are said, never guessed.
+// Every course and number is invented. Pure.
+import assert from 'node:assert/strict';
+import { courseStanding, mostUrgent } from '../src/shared/panel/standing.ts';
+
+let next = 1;
+const item = (grademax, raw = null, extra = {}) => ({
+  id: next++,
+  name: `Item ${next}`,
+  itemtype: 'mod',
+  grademin: 0,
+  grademax,
+  scaleid: null,
+  gradable: true,
+  hidden: false,
+  raw,
+  gradedAt: raw === null ? null : 1,
+  dueAt: null,
+  feedback: null,
+  ...extra,
+});
+const total = (grademax = 100) => item(grademax, null, { itemtype: 'course' });
+const round = (value) => Math.round(value);
+
+// The mock's Bases de datos II: 16 of 25 graded, needs 54 of 75 (72 %).
+const bd = courseStanding([item(15, 10), item(5, 2.5), item(5, 3.5), item(5), item(5), item(25), item(20), item(20), total()]);
+assert.equal(bd.verdict, 'pide_subir');
+assert.equal(bd.earned, 16);
+assert.equal(bd.graded, 25);
+assert.equal(bd.remaining, 75);
+assert.equal(bd.needed, 54);
+assert.equal(round(bd.averagePct), 64);
+assert.equal(round(bd.neededPct), 72);
+
+// 70 now and 70 needed: justo. 73 now and 69 needed: still justo (under 5 points).
+assert.equal(courseStanding([item(20, 14), item(80), total()]).verdict, 'justo');
+assert.equal(courseStanding([item(15, 11), item(85), total()]).verdict, 'justo');
+// 80 now and 68 needed: a tu ritmo.
+assert.equal(courseStanding([item(15, 12), item(85), total()]).verdict, 'a_tu_ritmo');
+
+// More needed than what is left: ya no alcanza.
+const lost = courseStanding([item(60, 5), item(40), total()]);
+assert.equal(lost.verdict, 'ya_no_alcanza');
+assert.equal(lost.neededPct, null);
+
+// Everything graded and passed: nothing more is needed.
+const done = courseStanding([item(50, 40), item(50, 45), total()]);
+assert.equal(done.verdict, 'a_tu_ritmo');
+assert.equal(done.needed, 0);
+
+// A hidden grade is not graded yet.
+const hidden = courseStanding([item(50, 50, { hidden: true }), item(50, 30), total()]);
+assert.equal(hidden.graded, 50);
+assert.equal(hidden.earned, 30);
+
+// The cases that cannot be known. Each says why and gives no number.
+const unknown = (items) => {
+  const s = courseStanding(items);
+  assert.equal(s.verdict, 'no_se_sabe');
+  assert.equal(s.needed === null || s.reason === 'nada_evaluado', true);
+  return s.reason;
+};
+assert.equal(unknown([total()]), 'sin_items');
+assert.equal(unknown([item(50, 40), item(50)]), 'sin_total');
+assert.equal(unknown([item(30, 20), item(30), total()]), 'pesos_no_cuadran', 'los ítems no suman el total');
+assert.equal(unknown([item(50, 40, { scaleid: 3 }), item(50), total()]), 'escala');
+assert.equal(unknown([item(50, 40, { grademin: 10 }), item(50), total()]), 'minimo_distinto');
+const fresh = courseStanding([item(50), item(50), total()]);
+assert.equal(fresh.reason, 'nada_evaluado', 'sin nada evaluado no hay ritmo que comparar');
+assert.equal(fresh.neededPct, 70, 'pero sí se sabe cuánto hace falta');
+// A total on another scale is fine when the items add up to it.
+assert.equal(courseStanding([item(10, 9), item(10), total(20)]).verdict, 'a_tu_ritmo');
+// Items that do not count (outcomes, ungradable) stay out of the sums.
+assert.equal(courseStanding([item(100, 80), item(50, null, { gradable: false }), item(5, null, { itemtype: 'outcome' }), total()]).verdict, 'a_tu_ritmo');
+
+const worst = mostUrgent([
+  { name: 'a', standing: done },
+  { name: 'b', standing: bd },
+  { name: 'c', standing: fresh },
+]);
+assert.equal(worst.name, 'b', 'la tarjeta de Notas lleva la materia que más pide');
+
+console.log('✓ panel: ¿voy a pasar? por materia, y lo que no se sabe se dice');
